@@ -49,21 +49,29 @@ workflows:
           echo "JAVA_HOME=$JDK25_HOME" >> "$CM_ENV"
           echo "PATH=$JDK25_HOME/bin:$PATH" >> "$CM_ENV"
 
-          # Scale Gradle + in-process Kotlin/Native heap above the 4g project default
-          # (~75% of host RAM, clamped to 6g..12g) so linkReleaseFrameworkIosArm64 does not OOM.
+          # Configure Gradle + in-process Kotlin/Native heap above the 4g project default
+          # so linkReleaseFrameworkIosArm64 does not hit Java heap space OOM on 8GB mac_mini_m2.
           TOTAL_MEM_GB="$(( $(sysctl -n hw.memsize) / 1024 / 1024 / 1024 ))"
-          HEAP_GB="$(( TOTAL_MEM_GB * 3 / 4 ))"
-          if [ "$HEAP_GB" -lt 6 ]; then HEAP_GB=6; fi
-          if [ "$HEAP_GB" -gt 12 ]; then HEAP_GB=12; fi
-          echo "Detected ${TOTAL_MEM_GB}GB RAM; configuring Gradle daemon heap = ${HEAP_GB}g"
+          if [ "$TOTAL_MEM_GB" -le 10 ]; then
+            HEAP_GB=7
+          else
+            HEAP_GB="$(( TOTAL_MEM_GB * 3 / 4 ))"
+            if [ "$HEAP_GB" -gt 12 ]; then HEAP_GB=12; fi
+          fi
+          echo "Detected ${TOTAL_MEM_GB}GB RAM; configuring Gradle daemon heap = ${HEAP_GB}g (G1GC)"
+          echo "GRADLE_HEAP_GB=$HEAP_GB" >> "$CM_ENV"
 
-          mkdir -p "$HOME/.gradle"
-          cat > "$HOME/.gradle/gradle.properties" <<EOF
-          org.gradle.jvmargs=-Xmx${HEAP_GB}g -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC -Dfile.encoding=UTF-8
+          GRADLE_HOME_DIR="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          mkdir -p "$GRADLE_HOME_DIR"
+          cat > "$GRADLE_HOME_DIR/gradle.properties" <<EOF
+          org.gradle.jvmargs=-Xmx${HEAP_GB}g -XX:MaxMetaspaceSize=1g -XX:+UseG1GC -Dfile.encoding=UTF-8
           org.gradle.workers.max=1
           org.gradle.parallel=false
+          org.gradle.configuration-cache=false
           kotlin.native.jvmArgs=-Xmx${HEAP_GB}g
           EOF
+          echo "Wrote $GRADLE_HOME_DIR/gradle.properties:"
+          cat "$GRADLE_HOME_DIR/gradle.properties"
 
       - name: Validate resources and iOS build scripts
         script: |
@@ -77,6 +85,7 @@ workflows:
           set -euo pipefail
           chmod +x gradlew scripts/build_ios.sh scripts/ios_version.sh
           ./gradlew :shared:linkReleaseFrameworkIosArm64 \
+            "-Dorg.gradle.jvmargs=-Xmx${GRADLE_HEAP_GB}g -XX:MaxMetaspaceSize=1g -XX:+UseG1GC -Dfile.encoding=UTF-8" \
             --no-configuration-cache \
             --max-workers=1 \
             --no-parallel
