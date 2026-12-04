@@ -6,8 +6,7 @@ workflows:
     environment:
       xcode: latest
       vars:
-        GRADLE_OPTS: "-Dorg.gradle.jvmargs=-XX:MaxRAMPercentage=60.0 -XX:+UseParallelGC -Dkotlin.daemon.jvm.options=-XX:MaxRAMPercentage=60.0"
-        ORG_GRADLE_PROJECT_org.gradle.workers.max: "2"
+        ORG_GRADLE_PROJECT_org.gradle.workers.max: "1"
         ORG_GRADLE_PROJECT_metrolist.verifyPackaging: "false"
         CONFIGURATION: "Release"
     cache:
@@ -22,7 +21,7 @@ workflows:
           git submodule sync --recursive
           git submodule update --init --recursive
 
-      - name: Set up JDK 25
+      - name: Set up JDK 25 and Gradle memory
         script: |
           set -euo pipefail
           JDK25_HOME="$(/usr/libexec/java_home -v 25 2>/dev/null || true)"
@@ -50,6 +49,22 @@ workflows:
           echo "JAVA_HOME=$JDK25_HOME" >> "$CM_ENV"
           echo "PATH=$JDK25_HOME/bin:$PATH" >> "$CM_ENV"
 
+          # Scale Gradle + in-process Kotlin/Native heap above the 4g project default
+          # (~75% of host RAM, clamped to 6g..12g) so linkReleaseFrameworkIosArm64 does not OOM.
+          TOTAL_MEM_GB="$(( $(sysctl -n hw.memsize) / 1024 / 1024 / 1024 ))"
+          HEAP_GB="$(( TOTAL_MEM_GB * 3 / 4 ))"
+          if [ "$HEAP_GB" -lt 6 ]; then HEAP_GB=6; fi
+          if [ "$HEAP_GB" -gt 12 ]; then HEAP_GB=12; fi
+          echo "Detected ${TOTAL_MEM_GB}GB RAM; configuring Gradle daemon heap = ${HEAP_GB}g"
+
+          mkdir -p "$HOME/.gradle"
+          cat > "$HOME/.gradle/gradle.properties" <<EOF
+          org.gradle.jvmargs=-Xmx${HEAP_GB}g -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC -Dfile.encoding=UTF-8
+          org.gradle.workers.max=1
+          org.gradle.parallel=false
+          kotlin.native.jvmArgs=-Xmx${HEAP_GB}g
+          EOF
+
       - name: Validate resources and iOS build scripts
         script: |
           set -euo pipefail
@@ -61,7 +76,10 @@ workflows:
         script: |
           set -euo pipefail
           chmod +x gradlew scripts/build_ios.sh scripts/ios_version.sh
-          ./gradlew :shared:linkReleaseFrameworkIosArm64 --no-configuration-cache
+          ./gradlew :shared:linkReleaseFrameworkIosArm64 \
+            --no-configuration-cache \
+            --max-workers=1 \
+            --no-parallel
 
       - name: Build Unsigned iOS IPA
         script: |
