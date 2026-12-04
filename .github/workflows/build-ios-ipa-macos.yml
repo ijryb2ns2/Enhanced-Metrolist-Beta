@@ -13,7 +13,7 @@ concurrency:
 jobs:
   package-ios-ipa:
     name: Package Unsigned iOS IPA
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 60
     env:
       CONFIGURATION: Release
