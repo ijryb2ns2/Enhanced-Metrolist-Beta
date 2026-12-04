@@ -796,6 +796,23 @@ class AutoMixDeckFilter(
         }
     }
 
+    fun update(state: AutoMixDeckDspState) = configure(state)
+
+    fun processPcmFloat(
+        samples: FloatArray,
+        sampleCount: Int,
+    ) {
+        if (!lsEnabled && !hpEnabled && !lpEnabled) return
+        val channels = channelCount.coerceAtLeast(1)
+        val count = min(sampleCount, samples.size)
+        var i = 0
+        while (i < count) {
+            val ch = i % channels
+            samples[i] = processSample(ch, samples[i].toDouble()).toFloat()
+            i++
+        }
+    }
+
     fun processSample(channel: Int, input: Double): Double {
         if (!lsEnabled && !hpEnabled && !lpEnabled) return input
         val ch = channel.coerceIn(0, lsZ1.lastIndex)

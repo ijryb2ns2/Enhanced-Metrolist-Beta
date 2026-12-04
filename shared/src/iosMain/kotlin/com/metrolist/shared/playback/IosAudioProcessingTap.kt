@@ -221,7 +221,7 @@ private fun prepareIosAudioTap(
     state.supportsFloat32 = format.mBitsPerChannel == 32u && format.mFormatFlags and kAudioFormatFlagIsFloat != 0u
     state.samples = FloatArray(frames * channels)
     state.equalizer = ParametricEqualizer(state.sampleRate, channels)
-    state.autoMixFilter = AutoMixDeckFilter(state.sampleRate, channels)
+    state.autoMixFilter = AutoMixDeckFilter(state.sampleRate.toDouble(), channels)
     val details =
         mapOf(
             "tapSampleRate" to format.mSampleRate.toString(),

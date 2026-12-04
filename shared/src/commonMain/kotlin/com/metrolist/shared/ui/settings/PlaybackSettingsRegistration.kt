@@ -289,7 +289,8 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                 choice(
                     id = "autoMixPreset",
                     title = stringResource(Res.string.automix_preset),
-                    selectedValue = settings.autoMixPreset,
+                    valueLabel = presetChoices.firstOrNull { it.id == settings.autoMixPreset }?.label,
+                    selectedChoiceId = settings.autoMixPreset,
                     choices = presetChoices,
                 ) {
                     val preset = AutoMixPreset.fromKey(it)
@@ -305,7 +306,8 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                 choice(
                     id = "autoMixBars",
                     title = stringResource(Res.string.automix_bars),
-                    selectedValue = settings.autoMixBars.toString(),
+                    valueLabel = barChoices.firstOrNull { it.id == settings.autoMixBars.toString() }?.label,
+                    selectedChoiceId = settings.autoMixBars.toString(),
                     choices = barChoices,
                 ) {
                     settings.autoMixBars = it.toIntOrNull() ?: 4
@@ -328,7 +330,8 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                 choice(
                     id = "autoMixVolumeCurve",
                     title = stringResource(Res.string.automix_volume),
-                    selectedValue = settings.autoMixVolumeCurve,
+                    valueLabel = volumeCurveChoices.firstOrNull { it.id == settings.autoMixVolumeCurve }?.label,
+                    selectedChoiceId = settings.autoMixVolumeCurve,
                     choices = volumeCurveChoices,
                 ) {
                     settings.autoMixVolumeCurve = it
@@ -351,7 +354,8 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                 choice(
                     id = "autoMixEqMode",
                     title = stringResource(Res.string.automix_eq),
-                    selectedValue = settings.autoMixEqMode,
+                    valueLabel = eqModeChoices.firstOrNull { it.id == settings.autoMixEqMode }?.label,
+                    selectedChoiceId = settings.autoMixEqMode,
                     choices = eqModeChoices,
                 ) {
                     settings.autoMixEqMode = it
@@ -374,7 +378,8 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                 choice(
                     id = "autoMixEffect",
                     title = stringResource(Res.string.automix_effects),
-                    selectedValue = settings.autoMixEffect,
+                    valueLabel = effectChoices.firstOrNull { it.id == settings.autoMixEffect }?.label,
+                    selectedChoiceId = settings.autoMixEffect,
                     choices = effectChoices,
                 ) {
                     settings.autoMixEffect = it
