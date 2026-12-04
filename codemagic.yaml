@@ -68,7 +68,8 @@ workflows:
           org.gradle.workers.max=1
           org.gradle.parallel=false
           org.gradle.configuration-cache=false
-          kotlin.native.jvmArgs=-Xmx${HEAP_GB}g
+          kotlin.native.jvmargs=-Xmx${HEAP_GB}g -XX:+UseG1GC
+          kotlin.daemon.jvmargs=-Xmx${HEAP_GB}g -XX:+UseG1GC
           EOF
           echo "Wrote $GRADLE_HOME_DIR/gradle.properties:"
           cat "$GRADLE_HOME_DIR/gradle.properties"

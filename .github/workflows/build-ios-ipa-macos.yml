@@ -31,7 +31,7 @@ jobs:
     env:
       CONFIGURATION: Release
       ORG_GRADLE_PROJECT_metrolist.verifyPackaging: "false"
-      ORG_GRADLE_PROJECT_org.gradle.workers.max: "2"
+      ORG_GRADLE_PROJECT_org.gradle.workers.max: "1"
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -44,22 +44,47 @@ jobs:
           cache-scope: ios-package-macos-1
           persist-configuration-cache: 'false'
 
-      - name: Configure Gradle memory for macOS runner
+      - name: Configure Gradle & Kotlin/Native memory
         run: |
           java -version
-          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}"
-          cat > "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties" <<'EOF'
-          org.gradle.jvmargs=-Xmx8g -XX:MaxMetaspaceSize=1g -XX:+UseG1GC -Dfile.encoding=UTF-8
-          org.gradle.workers.max=2
+          TOTAL_MEM_GB="$(( $(sysctl -n hw.memsize) / 1024 / 1024 / 1024 ))"
+          if [ "$TOTAL_MEM_GB" -ge 14 ]; then
+            HEAP_GB=10
+          elif [ "$TOTAL_MEM_GB" -ge 12 ]; then
+            HEAP_GB=9
+          else
+            HEAP_GB=6
+          fi
+          echo "Detected ${TOTAL_MEM_GB}GB RAM; setting Gradle + kotlin.native.jvmargs heap = ${HEAP_GB}g"
+          echo "GRADLE_HEAP_GB=$HEAP_GB" >> "$GITHUB_ENV"
+
+          # Patch project gradle.properties directly so no 4g default can survive
+          grep -v -E '^(org\.gradle\.jvmargs|org\.gradle\.workers\.max|org\.gradle\.parallel|org\.gradle\.configuration-cache|kotlin\.native\.jvmargs|kotlin\.daemon\.jvmargs)=' gradle.properties > gradle.properties.tmp
+          mv gradle.properties.tmp gradle.properties
+          cat >> gradle.properties <<EOF
+          org.gradle.jvmargs=-Xmx${HEAP_GB}g -XX:MaxMetaspaceSize=1536m -XX:+UseG1GC -Dfile.encoding=UTF-8
+          org.gradle.workers.max=1
+          org.gradle.parallel=false
           org.gradle.configuration-cache=false
-          kotlin.native.jvmArgs=-Xmx8g
+          kotlin.native.jvmargs=-Xmx${HEAP_GB}g -XX:+UseG1GC
+          kotlin.daemon.jvmargs=-Xmx${HEAP_GB}g -XX:+UseG1GC
+          EOF
+
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}"
+          cat > "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties" <<EOF
+          org.gradle.jvmargs=-Xmx${HEAP_GB}g -XX:MaxMetaspaceSize=1536m -XX:+UseG1GC -Dfile.encoding=UTF-8
+          org.gradle.workers.max=1
+          org.gradle.parallel=false
+          org.gradle.configuration-cache=false
+          kotlin.native.jvmargs=-Xmx${HEAP_GB}g -XX:+UseG1GC
+          kotlin.daemon.jvmargs=-Xmx${HEAP_GB}g -XX:+UseG1GC
           EOF
 
       - name: Cache Kotlin Native
         uses: actions/cache@v4
         with:
           path: ~/.konan
-          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/*.gradle.kts', 'gradle.properties', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'shared/src/iosMain/cinterop/**') }}
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/*.gradle.kts', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'shared/src/iosMain/cinterop/**') }}
           restore-keys: |
             konan-${{ runner.os }}-${{ runner.arch }}-
 
@@ -74,7 +99,12 @@ jobs:
         id: compile_framework
         run: |
           chmod +x gradlew scripts/build_ios.sh scripts/ios_version.sh
-          ./gradlew :shared:linkReleaseFrameworkIosArm64 --no-configuration-cache
+          ./gradlew :shared:linkReleaseFrameworkIosArm64 \
+            "-Dorg.gradle.jvmargs=-Xmx${GRADLE_HEAP_GB}g -XX:MaxMetaspaceSize=1536m -XX:+UseG1GC -Dfile.encoding=UTF-8" \
+            "-Pkotlin.native.jvmargs=-Xmx${GRADLE_HEAP_GB}g -XX:+UseG1GC" \
+            --no-configuration-cache \
+            --max-workers=1 \
+            --no-parallel
 
       - name: Build Unsigned iOS IPA
         id: build_ipa
@@ -111,7 +141,7 @@ jobs:
     env:
       CONFIGURATION: Release
       ORG_GRADLE_PROJECT_metrolist.verifyPackaging: "false"
-      ORG_GRADLE_PROJECT_org.gradle.workers.max: "2"
+      ORG_GRADLE_PROJECT_org.gradle.workers.max: "1"
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -124,22 +154,46 @@ jobs:
           cache-scope: ios-package-macos-2
           persist-configuration-cache: 'false'
 
-      - name: Configure Gradle memory for macOS runner
+      - name: Configure Gradle & Kotlin/Native memory
         run: |
           java -version
-          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}"
-          cat > "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties" <<'EOF'
-          org.gradle.jvmargs=-Xmx8g -XX:MaxMetaspaceSize=1g -XX:+UseG1GC -Dfile.encoding=UTF-8
-          org.gradle.workers.max=2
+          TOTAL_MEM_GB="$(( $(sysctl -n hw.memsize) / 1024 / 1024 / 1024 ))"
+          if [ "$TOTAL_MEM_GB" -ge 14 ]; then
+            HEAP_GB=10
+          elif [ "$TOTAL_MEM_GB" -ge 12 ]; then
+            HEAP_GB=9
+          else
+            HEAP_GB=6
+          fi
+          echo "Detected ${TOTAL_MEM_GB}GB RAM; setting Gradle + kotlin.native.jvmargs heap = ${HEAP_GB}g"
+          echo "GRADLE_HEAP_GB=$HEAP_GB" >> "$GITHUB_ENV"
+
+          grep -v -E '^(org\.gradle\.jvmargs|org\.gradle\.workers\.max|org\.gradle\.parallel|org\.gradle\.configuration-cache|kotlin\.native\.jvmargs|kotlin\.daemon\.jvmargs)=' gradle.properties > gradle.properties.tmp
+          mv gradle.properties.tmp gradle.properties
+          cat >> gradle.properties <<EOF
+          org.gradle.jvmargs=-Xmx${HEAP_GB}g -XX:MaxMetaspaceSize=1536m -XX:+UseG1GC -Dfile.encoding=UTF-8
+          org.gradle.workers.max=1
+          org.gradle.parallel=false
           org.gradle.configuration-cache=false
-          kotlin.native.jvmArgs=-Xmx8g
+          kotlin.native.jvmargs=-Xmx${HEAP_GB}g -XX:+UseG1GC
+          kotlin.daemon.jvmargs=-Xmx${HEAP_GB}g -XX:+UseG1GC
+          EOF
+
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}"
+          cat > "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties" <<EOF
+          org.gradle.jvmargs=-Xmx${HEAP_GB}g -XX:MaxMetaspaceSize=1536m -XX:+UseG1GC -Dfile.encoding=UTF-8
+          org.gradle.workers.max=1
+          org.gradle.parallel=false
+          org.gradle.configuration-cache=false
+          kotlin.native.jvmargs=-Xmx${HEAP_GB}g -XX:+UseG1GC
+          kotlin.daemon.jvmargs=-Xmx${HEAP_GB}g -XX:+UseG1GC
           EOF
 
       - name: Cache Kotlin Native
         uses: actions/cache@v4
         with:
           path: ~/.konan
-          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/*.gradle.kts', 'gradle.properties', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'shared/src/iosMain/cinterop/**') }}
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/*.gradle.kts', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'shared/src/iosMain/cinterop/**') }}
           restore-keys: |
             konan-${{ runner.os }}-${{ runner.arch }}-
 
@@ -154,7 +208,12 @@ jobs:
         id: compile_framework
         run: |
           chmod +x gradlew scripts/build_ios.sh scripts/ios_version.sh
-          ./gradlew :shared:linkReleaseFrameworkIosArm64 --no-configuration-cache
+          ./gradlew :shared:linkReleaseFrameworkIosArm64 \
+            "-Dorg.gradle.jvmargs=-Xmx${GRADLE_HEAP_GB}g -XX:MaxMetaspaceSize=1536m -XX:+UseG1GC -Dfile.encoding=UTF-8" \
+            "-Pkotlin.native.jvmargs=-Xmx${GRADLE_HEAP_GB}g -XX:+UseG1GC" \
+            --no-configuration-cache \
+            --max-workers=1 \
+            --no-parallel
 
       - name: Build Unsigned iOS IPA
         id: build_ipa
@@ -189,7 +248,7 @@ jobs:
     env:
       CONFIGURATION: Release
       ORG_GRADLE_PROJECT_metrolist.verifyPackaging: "false"
-      ORG_GRADLE_PROJECT_org.gradle.workers.max: "2"
+      ORG_GRADLE_PROJECT_org.gradle.workers.max: "1"
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -202,22 +261,46 @@ jobs:
           cache-scope: ios-package-macos-3
           persist-configuration-cache: 'false'
 
-      - name: Configure Gradle memory for macOS runner
+      - name: Configure Gradle & Kotlin/Native memory
         run: |
           java -version
-          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}"
-          cat > "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties" <<'EOF'
-          org.gradle.jvmargs=-Xmx8g -XX:MaxMetaspaceSize=1g -XX:+UseG1GC -Dfile.encoding=UTF-8
-          org.gradle.workers.max=2
+          TOTAL_MEM_GB="$(( $(sysctl -n hw.memsize) / 1024 / 1024 / 1024 ))"
+          if [ "$TOTAL_MEM_GB" -ge 14 ]; then
+            HEAP_GB=10
+          elif [ "$TOTAL_MEM_GB" -ge 12 ]; then
+            HEAP_GB=9
+          else
+            HEAP_GB=6
+          fi
+          echo "Detected ${TOTAL_MEM_GB}GB RAM; setting Gradle + kotlin.native.jvmargs heap = ${HEAP_GB}g"
+          echo "GRADLE_HEAP_GB=$HEAP_GB" >> "$GITHUB_ENV"
+
+          grep -v -E '^(org\.gradle\.jvmargs|org\.gradle\.workers\.max|org\.gradle\.parallel|org\.gradle\.configuration-cache|kotlin\.native\.jvmargs|kotlin\.daemon\.jvmargs)=' gradle.properties > gradle.properties.tmp
+          mv gradle.properties.tmp gradle.properties
+          cat >> gradle.properties <<EOF
+          org.gradle.jvmargs=-Xmx${HEAP_GB}g -XX:MaxMetaspaceSize=1536m -XX:+UseG1GC -Dfile.encoding=UTF-8
+          org.gradle.workers.max=1
+          org.gradle.parallel=false
           org.gradle.configuration-cache=false
-          kotlin.native.jvmArgs=-Xmx8g
+          kotlin.native.jvmargs=-Xmx${HEAP_GB}g -XX:+UseG1GC
+          kotlin.daemon.jvmargs=-Xmx${HEAP_GB}g -XX:+UseG1GC
+          EOF
+
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}"
+          cat > "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties" <<EOF
+          org.gradle.jvmargs=-Xmx${HEAP_GB}g -XX:MaxMetaspaceSize=1536m -XX:+UseG1GC -Dfile.encoding=UTF-8
+          org.gradle.workers.max=1
+          org.gradle.parallel=false
+          org.gradle.configuration-cache=false
+          kotlin.native.jvmargs=-Xmx${HEAP_GB}g -XX:+UseG1GC
+          kotlin.daemon.jvmargs=-Xmx${HEAP_GB}g -XX:+UseG1GC
           EOF
 
       - name: Cache Kotlin Native
         uses: actions/cache@v4
         with:
           path: ~/.konan
-          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/*.gradle.kts', 'gradle.properties', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'shared/src/iosMain/cinterop/**') }}
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/*.gradle.kts', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'shared/src/iosMain/cinterop/**') }}
           restore-keys: |
             konan-${{ runner.os }}-${{ runner.arch }}-
 
@@ -230,7 +313,12 @@ jobs:
       - name: Compile iOS Release Framework
         run: |
           chmod +x gradlew scripts/build_ios.sh scripts/ios_version.sh
-          ./gradlew :shared:linkReleaseFrameworkIosArm64 --no-configuration-cache
+          ./gradlew :shared:linkReleaseFrameworkIosArm64 \
+            "-Dorg.gradle.jvmargs=-Xmx${GRADLE_HEAP_GB}g -XX:MaxMetaspaceSize=1536m -XX:+UseG1GC -Dfile.encoding=UTF-8" \
+            "-Pkotlin.native.jvmargs=-Xmx${GRADLE_HEAP_GB}g -XX:+UseG1GC" \
+            --no-configuration-cache \
+            --max-workers=1 \
+            --no-parallel
 
       - name: Build Unsigned iOS IPA
         run: |
