@@ -204,12 +204,14 @@ import com.metrolist.shared.ui.TokenLoginScreen
 import com.metrolist.shared.ui.YouTubeSyncSnackbar
 import com.metrolist.shared.ui.components.AccountPopupDialog
 import com.metrolist.shared.ui.components.AlertDialog
+import com.metrolist.shared.ui.components.AppArtworkBackdrop
 import com.metrolist.shared.ui.components.BottomSheet
 import com.metrolist.shared.ui.components.COLLAPSED_ANCHOR
 import com.metrolist.shared.ui.components.ChipShelf
 import com.metrolist.shared.ui.components.DynamicNotificationPill
 import com.metrolist.shared.ui.components.EXPANDED_ANCHOR
 import com.metrolist.shared.ui.components.HomeLoadingPlaceholder
+import com.metrolist.shared.ui.components.LocalAppArtworkBackdropActive
 import com.metrolist.shared.ui.components.MiniPlayer
 import com.metrolist.shared.ui.components.PopupContent
 import com.metrolist.shared.ui.components.PopupVisibility
@@ -217,6 +219,8 @@ import com.metrolist.shared.ui.components.RefreshIndicator
 import com.metrolist.shared.ui.components.SongSwipeActions
 import com.metrolist.shared.ui.components.SwipeBackLayout
 import com.metrolist.shared.ui.components.UnavailableSongSnackbar
+import com.metrolist.shared.ui.components.appBackdropSurfaceColor
+import com.metrolist.shared.ui.components.appBackdropTopBarContainerColor
 import com.metrolist.shared.ui.components.images.AsyncImage
 import com.metrolist.shared.ui.components.isLikedAsState
 import com.metrolist.shared.ui.components.lyrics.LyricsTranslationSnackbar
@@ -823,11 +827,17 @@ fun MobileApp(
         pureBlack = pureBlack,
         seedFromArtwork = artworkSeedColor != null,
     ) {
+        val appBackdropThumbnail =
+            playbackState.currentSong
+                ?.thumbnail
+                ?.takeIf { Settings.shared.blurredAppBackground && it.isNotBlank() }
+        val appBackdropActive = appBackdropThumbnail != null
         NavigationContentProvider(
             LocalNavigationContainerState provides containers,
             LocalPlaybackController provides playbackController,
             LocalContentObscured provides
                 (playerState.currentSong != null && playerSheetSettled),
+            LocalAppArtworkBackdropActive provides appBackdropActive,
         ) {
             val isTopLevelRoute =
                 routeStack.isEmpty() &&
@@ -836,6 +846,12 @@ fun MobileApp(
                             selectedTab == MobileRoute.Library ||
                             selectedTab == MobileRoute.EasterEgg
                     )
+            if (appBackdropActive) {
+                AppArtworkBackdrop(
+                    thumbnailUrl = appBackdropThumbnail,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
             AdaptiveNavigationScaffold(
                 layout = adaptiveLayout,
                 items = navigationItems,
@@ -847,7 +863,7 @@ fun MobileApp(
                 onFloatingNavigationHeightChanged = { floatingNavBarHeight = it },
                 navigationSuiteType = adaptiveLayout.navigationSuiteType,
                 navigationItemVerticalArrangement = Arrangement.Center,
-                containerColor = MaterialTheme.colorScheme.surface,
+                containerColor = appBackdropSurfaceColor(),
             ) {
                 Scaffold(
                     snackbarHost = {
@@ -865,7 +881,7 @@ fun MobileApp(
                     },
                     // The floating bar already reserves the bottom system inset.
                     modifier = Modifier.consumeWindowInsets(PaddingValues(bottom = floatingContentInset)),
-                    containerColor = MaterialTheme.colorScheme.surface,
+                    containerColor = appBackdropSurfaceColor(),
                     topBar = {
                         if (isTopLevelRoute) {
                             TopAppBar(
@@ -972,11 +988,13 @@ fun MobileApp(
                                 colors =
                                     TopAppBarDefaults.topAppBarColors(
                                         containerColor =
-                                            if (pureBlack) {
-                                                Color.Black
-                                            } else {
-                                                MaterialTheme.colorScheme.surfaceContainer
-                                            },
+                                            appBackdropTopBarContainerColor(
+                                                if (pureBlack) {
+                                                    Color.Black
+                                                } else {
+                                                    MaterialTheme.colorScheme.surfaceContainer
+                                                },
+                                            ),
                                         titleContentColor = MaterialTheme.colorScheme.onSurface,
                                         actionIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                     ),
@@ -1856,7 +1874,7 @@ fun MobileApp(
                     SwipeBackLayout(
                         enabled = routeStack.isNotEmpty(),
                         onBack = ::back,
-                        previousContent = { Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) },
+                        previousContent = { Box(Modifier.fillMaxSize().background(appBackdropSurfaceColor())) },
                     ) {
                         val navigationMotion = rememberNavigationMotion()
                         NavSharedTransitionLayout {

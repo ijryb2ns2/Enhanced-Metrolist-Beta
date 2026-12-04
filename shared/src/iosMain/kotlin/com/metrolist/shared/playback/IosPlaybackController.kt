@@ -14,6 +14,7 @@ import com.metrolist.shared.db.withDatabaseTransaction
 import com.metrolist.shared.deviceconnect.DcScrobbleSession
 import com.metrolist.shared.listentogether.ListenTogetherManager
 import com.metrolist.shared.listentogether.listenTogetherControls
+import com.metrolist.shared.model.MUSIC_VIDEO_TYPE_OMV
 import com.metrolist.shared.model.RadioQueueChip
 import com.metrolist.shared.model.RadioQueuePage
 import com.metrolist.shared.model.RadioRecommendationHistory
@@ -1274,16 +1275,18 @@ internal class IosPlaybackController(
                         } else {
                             withContext(videoPlaybackDispatcher) { musicVideoResolver.resolveMusicVideo(song) }
                         } as? MusicVideoResult.Found ?: return@launch
-                    if (resolvedVideo.videoId != song.id && resolvedVideo.positionMap == null) return@launch
                     val videoSong =
                         if (resolvedVideo.videoId == song.id) {
                             song
                         } else {
-                            withContext(videoPlaybackDispatcher) {
-                                videoSongLookup?.invoke(resolvedVideo.videoId)
-                                    ?: repository().getSongMetadata(resolvedVideo.videoId)
-                            }
-                        } ?: return@launch
+                            val fetched =
+                                withContext(videoPlaybackDispatcher) {
+                                    videoSongLookup?.invoke(resolvedVideo.videoId)
+                                        ?: repository().getSongMetadata(resolvedVideo.videoId)
+                                }
+                            val base = fetched ?: song.copy(id = resolvedVideo.videoId, endpointParams = null)
+                            if (base.isVideoSong) base else base.copy(musicVideoType = MUSIC_VIDEO_TYPE_OMV)
+                        }
                     val hints =
                         videoSong.toContentHints(wantVideo = true).withIosAudioCapabilities(
                             allowHls = true,

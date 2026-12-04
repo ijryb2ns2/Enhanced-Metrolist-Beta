@@ -1,0 +1,73 @@
+workflows:
+  ios-unsigned-ipa:
+    name: Metrolist iOS Unsigned IPA
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      xcode: latest
+      vars:
+        GRADLE_OPTS: "-Dorg.gradle.jvmargs=-XX:MaxRAMPercentage=60.0 -XX:+UseParallelGC -Dkotlin.daemon.jvm.options=-XX:MaxRAMPercentage=60.0"
+        ORG_GRADLE_PROJECT_org.gradle.workers.max: "2"
+        ORG_GRADLE_PROJECT_metrolist.verifyPackaging: "false"
+        CONFIGURATION: "Release"
+    cache:
+      cache_paths:
+        - ~/.gradle/caches
+        - ~/.gradle/wrapper
+        - ~/.konan
+    scripts:
+      - name: Initialize git submodules
+        script: |
+          set -euo pipefail
+          git submodule sync --recursive
+          git submodule update --init --recursive
+
+      - name: Set up JDK 25
+        script: |
+          set -euo pipefail
+          JDK25_HOME="$(/usr/libexec/java_home -v 25 2>/dev/null || true)"
+          if [ -z "$JDK25_HOME" ]; then
+            echo "Installing Temurin JDK 25..."
+            if brew install --cask temurin@25; then
+              JDK25_HOME="$(/usr/libexec/java_home -v 25 2>/dev/null || true)"
+            fi
+          fi
+          if [ -z "$JDK25_HOME" ]; then
+            ARCH="$(uname -m)"
+            ADOPTIUM_ARCH="aarch64"
+            if [ "$ARCH" = "x86_64" ]; then
+              ADOPTIUM_ARCH="x64"
+            fi
+            JDK_DIR="$HOME/.jdks/temurin-25"
+            mkdir -p "$JDK_DIR"
+            curl -fsSL "https://api.adoptium.net/v3/binary/latest/25/ga/mac/${ADOPTIUM_ARCH}/jdk/hotspot/normal/eclipse" -o /tmp/temurin25.tar.gz
+            tar -xzf /tmp/temurin25.tar.gz -C "$JDK_DIR" --strip-components=1
+            rm -f /tmp/temurin25.tar.gz
+            JDK25_HOME="$JDK_DIR/Contents/Home"
+          fi
+          echo "Using JAVA_HOME=$JDK25_HOME"
+          "$JDK25_HOME/bin/java" -version
+          echo "JAVA_HOME=$JDK25_HOME" >> "$CM_ENV"
+          echo "PATH=$JDK25_HOME/bin:$PATH" >> "$CM_ENV"
+
+      - name: Validate resources and iOS build scripts
+        script: |
+          set -euo pipefail
+          python3 scripts/check_compose_resource_escapes.py
+          bash -n scripts/build_ios.sh
+          python3 scripts/test_build_ios.py
+
+      - name: Compile iOS Release Framework
+        script: |
+          set -euo pipefail
+          chmod +x gradlew scripts/build_ios.sh scripts/ios_version.sh
+          ./gradlew :shared:linkReleaseFrameworkIosArm64 --no-configuration-cache
+
+      - name: Build Unsigned iOS IPA
+        script: |
+          set -euo pipefail
+          ./scripts/build_ios.sh --ipa
+          ls -lh dist/Metrolist.ipa
+
+    artifacts:
+      - dist/Metrolist.ipa

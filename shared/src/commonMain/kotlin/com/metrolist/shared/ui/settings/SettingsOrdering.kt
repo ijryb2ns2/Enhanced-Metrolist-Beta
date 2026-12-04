@@ -59,6 +59,7 @@ internal fun List<SettingsGroupRegistration>.prioritized(page: SettingsPageId): 
                         "materialYou",
                         "themeColor",
                         "dynamicTheme",
+                        "blurredAppBackground",
                         "paletteStyle",
                         "fonts",
                         "appIcon",

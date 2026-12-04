@@ -309,6 +309,8 @@ class MusicPlayer internal constructor(
     private var audioProcessingReady = true
     private var audioTapInstalled = false
     private var audioTapGain = MutableStateFlow(1f)
+    private var audioTapAutoMixDsp = MutableStateFlow(AutoMixDeckDspState.BYPASS)
+    private var activeAutoMixPlan: AutoMixPlan? = null
     private val activePitchAvailability = MutableStateFlow(MutableStateFlow(false))
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -329,6 +331,7 @@ class MusicPlayer internal constructor(
         var audioProcessingReady: Boolean = true,
         var audioTapInstalled: Boolean = false,
         val audioTapGain: MutableStateFlow<Float> = MutableStateFlow(1f),
+        val audioTapAutoMixDsp: MutableStateFlow<AutoMixDeckDspState> = MutableStateFlow(AutoMixDeckDspState.BYPASS),
         val pitchAvailability: MutableStateFlow<Boolean> = MutableStateFlow(canUseIosAudioProcessingTap(resource, resource.url)),
         var observations: List<IosKeyValueObservation> = emptyList(),
         var positionObserver: Any? = null,
@@ -348,6 +351,7 @@ class MusicPlayer internal constructor(
         val durationMs: Long,
         val audioTapInstalled: Boolean,
         val audioTapGain: MutableStateFlow<Float>,
+        val audioTapAutoMixDsp: MutableStateFlow<AutoMixDeckDspState>,
         val pitchAvailability: MutableStateFlow<Boolean>,
         val capture: IosPlaybackCapture?,
     )
@@ -820,6 +824,7 @@ class MusicPlayer internal constructor(
                             durationMs = _duration.value,
                             audioTapInstalled = audioTapInstalled,
                             audioTapGain = audioTapGain,
+                            audioTapAutoMixDsp = audioTapAutoMixDsp,
                             pitchAvailability = activePitchAvailability.value,
                             capture = playbackCapture?.also { it.users++ },
                         )
@@ -888,6 +893,9 @@ class MusicPlayer internal constructor(
         if (playbackCapture === capture) playbackCache?.release(capture) else playbackCapture = capture
         audioTapInstalled = reusablePrepared?.audioTapInstalled ?: false
         audioTapGain = reusablePrepared?.audioTapGain ?: MutableStateFlow(1f)
+        audioTapAutoMixDsp = reusablePrepared?.audioTapAutoMixDsp ?: MutableStateFlow(AutoMixDeckDspState.BYPASS)
+        audioTapAutoMixDsp.value = AutoMixDeckDspState.BYPASS
+        activeAutoMixPlan = null
         activePitchAvailability.value = reusablePrepared?.pitchAvailability ?: MutableStateFlow(canUseIosAudioProcessingTap(resource, url))
         audioProcessingReady = reusablePrepared?.audioProcessingReady ?: !canUseIosAudioProcessingTap(resource, url)
         if (reusablePrepared == null && !audioProcessingReady) {
@@ -898,6 +906,7 @@ class MusicPlayer internal constructor(
                 audioTapGain,
                 playbackPitch,
                 activePitchAvailability.value,
+                audioTapAutoMixDsp,
             ) { installed ->
                 scope.launch(Dispatchers.Main.immediate) {
                     // currentItem may return a different Kotlin wrapper, so compare the native items.
@@ -914,7 +923,10 @@ class MusicPlayer internal constructor(
             }
         }
         observePlayerItem(playerItem)
-        resource?.let { startSilenceAnalysis(song, it) }
+        resource?.let {
+            startSilenceAnalysis(song, it)
+            startAutoMixAnalysisIfLocal(song, it)
+        }
         if (preservePlaybackInstance) {
             playbackReporter.onPlaybackRecovered(
                 previousPlaybackInstanceId = playbackInstanceId,
@@ -1056,6 +1068,9 @@ class MusicPlayer internal constructor(
                         audioProcessingReady = prepared.audioProcessingReady
                         audioTapInstalled = prepared.audioTapInstalled
                         audioTapGain = prepared.audioTapGain
+                        audioTapAutoMixDsp = prepared.audioTapAutoMixDsp
+                        audioTapAutoMixDsp.value = AutoMixDeckDspState.BYPASS
+                        activeAutoMixPlan = null
                         activePitchAvailability.value = prepared.pitchAvailability
                         resourceReloadGeneration++
                         isResourceReloadSeekPending = false
@@ -1276,7 +1291,35 @@ class MusicPlayer internal constructor(
             } else {
                 0f
             }
-        val (outgoingGain, incomingGain) = playbackCrossfadeGains(progress)
+        val activePlan = activeAutoMixPlan?.takeIf { crossfadeStartMs != null && Settings.shared.autoMixEnabled }
+        val (outgoingGain, incomingGain) =
+            if (activePlan != null) {
+                val frame = evaluateAutoMixFrame(progress, activePlan)
+                audioTapAutoMixDsp.value = frame.outgoingDsp
+                preparedPlayback?.audioTapAutoMixDsp?.value = frame.incomingDsp
+                if (wantsPlayback) {
+                    val baseSpeed = _playbackSpeed.value
+                    val targetOutRate = baseSpeed * frame.outgoingRateMultiplier
+                    if (player.timeControlStatus == AVPlayerTimeControlStatusPlaying &&
+                        abs(player.rate - targetOutRate) > 0.005f
+                    ) {
+                        player.rate = targetOutRate
+                    }
+                    val targetInRate = baseSpeed * frame.incomingRateMultiplier
+                    preparedPlayback?.player?.let { nextPlayer ->
+                        if (nextPlayer.timeControlStatus == AVPlayerTimeControlStatusPlaying &&
+                            abs(nextPlayer.rate - targetInRate) > 0.005f
+                        ) {
+                            nextPlayer.rate = targetInRate
+                        }
+                    }
+                }
+                frame.outgoingGain to frame.incomingGain
+            } else {
+                audioTapAutoMixDsp.value = AutoMixDeckDspState.BYPASS
+                preparedPlayback?.audioTapAutoMixDsp?.value = AutoMixDeckDspState.BYPASS
+                playbackCrossfadeGains(progress)
+            }
         player.volume =
             playbackOutputGain(
                 _volume.value,
@@ -1373,6 +1416,7 @@ class MusicPlayer internal constructor(
                 if (preparedPlayback === prepared && crossfadeReportingActiveFlow.value) sampleChanges.trySend(Unit)
             }
         sampleChanges.trySend(Unit)
+        startAutoMixAnalysisIfLocal(song, resource)
         if (!prepared.audioProcessingReady) {
             installIosAudioProcessingTap(
                 scope,
@@ -1381,6 +1425,7 @@ class MusicPlayer internal constructor(
                 prepared.audioTapGain,
                 playbackPitch,
                 prepared.pitchAvailability,
+                prepared.audioTapAutoMixDsp,
             ) { installed ->
                 scope.launch(Dispatchers.Main.immediate) {
                     prepared.audioTapInstalled = installed
@@ -1459,6 +1504,9 @@ class MusicPlayer internal constructor(
         crossfadeStartMs = null
         crossfadeEndMs = null
         crossfadeAwaitingIncoming = false
+        activeAutoMixPlan = null
+        audioTapAutoMixDsp.value = AutoMixDeckDspState.BYPASS
+        prepared.audioTapAutoMixDsp.value = AutoMixDeckDspState.BYPASS
         applyPlaybackVolume()
         sampleChanges.trySend(Unit)
     }
@@ -1475,14 +1523,39 @@ class MusicPlayer internal constructor(
         crossfadeStartMs = null
         crossfadeEndMs = null
         crossfadeAwaitingIncoming = false
+        activeAutoMixPlan = null
+        audioTapAutoMixDsp.value = AutoMixDeckDspState.BYPASS
         applyPlaybackVolume()
         sampleChanges.trySend(Unit)
+    }
+
+    private fun preparedAutoMixPlan(
+        prepared: PreparedPlayback,
+        durationMs: Long,
+    ): AutoMixPlan? {
+        if (!Settings.shared.autoMixEnabled) return null
+        val outgoingSong = _currentSong.value ?: return null
+        if (Settings.shared.crossfadeGapless && songsShareAlbum(outgoingSong, prepared.song)) return null
+        val incomingDuration = CMTimeGetSeconds(prepared.item.duration)
+        val knownIncomingDurationMs =
+            if (!incomingDuration.isFinite() || incomingDuration <= 0.0) {
+                prepared.song.duration?.times(1000L) ?: prepared.resource.durationSeconds?.times(1000L) ?: durationMs
+            } else {
+                (incomingDuration * 1000).toLong()
+            }
+        return AutoMixTransitionStore.planTransition(
+            outgoing = outgoingSong,
+            incoming = prepared.song,
+            outgoingDurationMs = durationMs,
+            incomingDurationMs = knownIncomingDurationMs,
+        )
     }
 
     private fun preparedFadeDurationMs(
         prepared: PreparedPlayback,
         durationMs: Long,
     ): Long {
+        preparedAutoMixPlan(prepared, durationMs)?.let { return it.fadeDurationMs }
         val incomingDuration = CMTimeGetSeconds(prepared.item.duration)
         val knownIncomingDurationMs =
             if (!incomingDuration.isFinite() || incomingDuration <= 0.0) {
@@ -1596,26 +1669,30 @@ class MusicPlayer internal constructor(
             return
         }
         if (crossfadeStartMs == null) {
-            val fadeDuration = preparedFadeDurationMs(prepared, durationMs)
+            val autoMixPlan = preparedAutoMixPlan(prepared, durationMs)
+            val fadeDuration = autoMixPlan?.fadeDurationMs ?: preparedFadeDurationMs(prepared, durationMs)
+            val triggerPositionMs = autoMixPlan?.outgoingStartMs ?: (durationMs - fadeDuration).coerceAtLeast(0L)
             if (fadeDuration == 0L && crossfadeAwaitingIncoming) {
                 cancelActiveCrossfade()
                 return
             }
-            if (durationMs - positionMs in 1L..fadeDuration && positionMs > 0L) {
+            if (fadeDuration > 0L && positionMs >= triggerPositionMs && positionMs < durationMs && positionMs > 0L) {
                 if (!crossfadeAwaitingIncoming) {
                     crossfadeAwaitingIncoming = true
+                    activeAutoMixPlan = autoMixPlan
+                    val incomingStartMs = autoMixPlan?.incomingStartMs ?: 0L
+                    if (incomingStartMs > 0L) {
+                        val cueTime = CMTimeMakeWithSeconds(incomingStartMs.toDouble() / 1000.0, 600)
+                        val zero = CMTimeMakeWithSeconds(0.0, 600)
+                        prepared.player.seekToTime(cueTime, toleranceBefore = zero, toleranceAfter = zero)
+                    }
                     prepared.player.play()
-                    if (_playbackSpeed.value != 1f) prepared.player.rate = _playbackSpeed.value
+                    val startRate = _playbackSpeed.value * (autoMixPlan?.incomingStartSpeed ?: 1f)
+                    if (abs(startRate - 1f) > 0.001f) prepared.player.rate = startRate
                 }
-                if (shouldStartPlaybackCrossfade(
-                        currentPositionMs = positionMs,
-                        durationMs = durationMs,
-                        fadeDurationMs = fadeDuration,
-                        incomingIsRendering = prepared.player.timeControlStatus == AVPlayerTimeControlStatusPlaying,
-                    )
-                ) {
+                if (prepared.player.timeControlStatus == AVPlayerTimeControlStatusPlaying) {
                     crossfadeStartMs = positionMs
-                    crossfadeEndMs = durationMs
+                    crossfadeEndMs = (positionMs + fadeDuration).coerceAtMost(durationMs)
                     crossfadeAwaitingIncoming = false
                 }
             }
@@ -1682,6 +1759,14 @@ class MusicPlayer internal constructor(
         audioProcessingReady = prepared.audioProcessingReady
         audioTapInstalled = prepared.audioTapInstalled
         audioTapGain = prepared.audioTapGain
+        audioTapAutoMixDsp = prepared.audioTapAutoMixDsp
+        audioTapAutoMixDsp.value = AutoMixDeckDspState.BYPASS
+        activeAutoMixPlan = null
+        if (wantsPlayback && player.timeControlStatus == AVPlayerTimeControlStatusPlaying &&
+            abs(player.rate - _playbackSpeed.value) > 0.005f
+        ) {
+            player.rate = _playbackSpeed.value
+        }
         activePitchAvailability.value = prepared.pitchAvailability
         preparedPlayback = null
         crossfadeStartMs = null
@@ -1738,6 +1823,18 @@ class MusicPlayer internal constructor(
         resource: PlaybackResource,
     ) {
         if (_currentSong.value?.id == song.id) startSilenceAnalysis(song, resource)
+    }
+
+    private fun startAutoMixAnalysisIfLocal(
+        song: SongItem,
+        resource: PlaybackResource,
+    ) {
+        if (!Settings.shared.autoMixEnabled) return
+        if (!resource.url.startsWith("file:", ignoreCase = true)) return
+        val durationMs = (song.duration ?: resource.durationSeconds ?: 180L) * 1000L
+        scope.launch {
+            runCatching { analyzeLocalAudioForAutoMix(song.id, resource.url, durationMs) }
+        }
     }
 
     private fun startSilenceAnalysis(
@@ -1950,6 +2047,9 @@ class MusicPlayer internal constructor(
         observePlayerItem(fallback.item)
         audioTapInstalled = fallback.audioTapInstalled
         audioTapGain = fallback.audioTapGain
+        audioTapAutoMixDsp = fallback.audioTapAutoMixDsp
+        audioTapAutoMixDsp.value = AutoMixDeckDspState.BYPASS
+        activeAutoMixPlan = null
         activePitchAvailability.value = fallback.pitchAvailability
         _currentPlaybackResource.value = fallback.resource
         metadataDurationSeconds = fallback.metadataDurationSeconds

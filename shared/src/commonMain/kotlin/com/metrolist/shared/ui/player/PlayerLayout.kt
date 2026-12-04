@@ -952,9 +952,9 @@ internal fun LandscapePlayerContent(
         val horizontalPadding = if (compactHeight) 16.dp else LandscapePlayerHorizontalPadding
         val verticalPadding = if (compactHeight) 8.dp else LandscapePlayerVerticalPadding
         val topButtonSize = if (compactHeight) 36.dp else 40.dp
-        // Phones keep cast and the audio/video switch in the player menu; only TV has room for the switch on top.
-        val showTopVideoSwitch = showVideoButton && isTv
-        // Only the TV audio/video switcher and the classic header sit above the controls.
+        // Short phone landscape windows keep the audio/video switch in the player menu; tablets and TV have room on top.
+        val showTopVideoSwitch = showVideoButton && (isTv || !compactHeight)
+        // Only the top audio/video switcher and the classic header sit above the controls.
         val controlsTopPadding =
             if (showTopVideoSwitch || playerType == PlayerType.CLASSIC) {
                 topButtonSize + if (compactHeight) 4.dp else 16.dp

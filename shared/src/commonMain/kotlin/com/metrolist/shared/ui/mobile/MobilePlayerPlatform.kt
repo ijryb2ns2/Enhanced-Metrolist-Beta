@@ -255,7 +255,7 @@ internal class MobilePlayerPlatform(
             }
         }
         MenuSheet(onDismiss, sheetState = menuSheetState) {
-            MediaMenuSheetContent(
+            val baseModel =
                 songMediaMenuModel(
                     song = song,
                     deleteUploadAction = deleteUploadAction,
@@ -281,34 +281,39 @@ internal class MobilePlayerPlatform(
                     isPlayerMenu = true,
                     onShowDetails = onShowSongDetails,
                     additionalActions =
-                        extraActions +
-                            listOfNotNull(
-                                equalizerMenuAction(
-                                    onOpen = {
-                                        scope.launch {
-                                            if (menuSheetState.hide()) showEqualizer = true
-                                        }
-                                    },
-                                    showDescription = false,
-                                ),
-                                tempoPitchMenuAction(varispeed = Settings.shared.varispeed) { showTempoPitch = true },
-                                playerSession?.takeUnless { isGuest }?.let {
-                                    PlayerMenuAction(
-                                        icon = MetrolistIcons.Outlined.Bedtime,
-                                        title = stringResource(Res.string.sleep_timer),
-                                        onClick = { showSleepTimer = true },
-                                    )
+                        listOfNotNull(
+                            equalizerMenuAction(
+                                onOpen = {
+                                    scope.launch {
+                                        if (menuSheetState.hide()) showEqualizer = true
+                                    }
                                 },
-                                PlayerMenuAction(
-                                    icon = MetrolistIcons.Outlined.Group,
-                                    title = stringResource(Res.string.listen_together),
-                                    onClick = {
-                                        onDismiss()
-                                        onNavigateToListenTogether()
-                                    },
-                                ).takeIf { Settings.shared.listenTogetherEnabled },
+                                showDescription = false,
                             ),
-                ),
+                            tempoPitchMenuAction(varispeed = Settings.shared.varispeed) { showTempoPitch = true },
+                            playerSession?.takeUnless { isGuest }?.let {
+                                PlayerMenuAction(
+                                    icon = MetrolistIcons.Outlined.Bedtime,
+                                    title = stringResource(Res.string.sleep_timer),
+                                    onClick = { showSleepTimer = true },
+                                )
+                            },
+                            PlayerMenuAction(
+                                icon = MetrolistIcons.Outlined.Group,
+                                title = stringResource(Res.string.listen_together),
+                                onClick = {
+                                    onDismiss()
+                                    onNavigateToListenTogether()
+                                },
+                            ).takeIf { Settings.shared.listenTogetherEnabled },
+                        ),
+                )
+            MediaMenuSheetContent(
+                if (extraActions.isNotEmpty()) {
+                    baseModel.copy(actionGroups = listOf(extraActions) + baseModel.actionGroups)
+                } else {
+                    baseModel
+                },
             )
         }
     }

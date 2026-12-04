@@ -15,6 +15,12 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.runtime.Composable
 import com.metrolist.shared.generated.resources.*
+import com.metrolist.shared.playback.AutoMixBarOptions
+import com.metrolist.shared.playback.AutoMixEffect
+import com.metrolist.shared.playback.AutoMixEqMode
+import com.metrolist.shared.playback.AutoMixPreset
+import com.metrolist.shared.playback.AutoMixTransitionStore
+import com.metrolist.shared.playback.AutoMixVolumeCurve
 import com.metrolist.shared.settings.KeepScreenOnMode
 import com.metrolist.shared.settings.LoudnessLevel
 import com.metrolist.shared.settings.ResumeOnOpenMode
@@ -256,6 +262,126 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                 )
             }
             switch(
+                id = "autoMixEnabled",
+                title = stringResource(Res.string.automix),
+                description = stringResource(Res.string.automix_desc),
+                checked = settings.autoMixEnabled,
+            ) {
+                settings.autoMixEnabled = it
+                host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
+            }
+            if (settings.autoMixEnabled) {
+                val presetChoices =
+                    AutoMixPreset.entries.map { preset ->
+                        SettingsChoice(
+                            preset.name,
+                            stringResource(
+                                when (preset) {
+                                    AutoMixPreset.AUTO -> Res.string.automix_preset_auto
+                                    AutoMixPreset.FADE -> Res.string.automix_preset_fade
+                                    AutoMixPreset.RISE -> Res.string.automix_preset_rise
+                                    AutoMixPreset.BLEND -> Res.string.automix_preset_blend
+                                    AutoMixPreset.CUT -> Res.string.automix_preset_cut
+                                },
+                            ),
+                        )
+                    }
+                choice(
+                    id = "autoMixPreset",
+                    title = stringResource(Res.string.automix_preset),
+                    selectedValue = settings.autoMixPreset,
+                    choices = presetChoices,
+                ) {
+                    val preset = AutoMixPreset.fromKey(it)
+                    AutoMixTransitionStore.saveDefaultConfig(
+                        AutoMixTransitionStore.defaultConfig().withPreset(preset),
+                    )
+                    host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
+                }
+                val barChoices =
+                    AutoMixBarOptions.map { bars ->
+                        SettingsChoice(bars.toString(), stringResource(Res.string.automix_n_bars, bars))
+                    }
+                choice(
+                    id = "autoMixBars",
+                    title = stringResource(Res.string.automix_bars),
+                    selectedValue = settings.autoMixBars.toString(),
+                    choices = barChoices,
+                ) {
+                    settings.autoMixBars = it.toIntOrNull() ?: 4
+                    host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
+                }
+                val volumeCurveChoices =
+                    AutoMixVolumeCurve.entries.map { curve ->
+                        SettingsChoice(
+                            curve.name,
+                            stringResource(
+                                when (curve) {
+                                    AutoMixVolumeCurve.OVERLAP -> Res.string.automix_volume_overlap
+                                    AutoMixVolumeCurve.SMOOTH_CROSSFADE -> Res.string.automix_volume_smooth
+                                    AutoMixVolumeCurve.S_CURVE -> Res.string.automix_volume_scurve
+                                    AutoMixVolumeCurve.QUICK_CUT -> Res.string.automix_volume_cut
+                                },
+                            ),
+                        )
+                    }
+                choice(
+                    id = "autoMixVolumeCurve",
+                    title = stringResource(Res.string.automix_volume),
+                    selectedValue = settings.autoMixVolumeCurve,
+                    choices = volumeCurveChoices,
+                ) {
+                    settings.autoMixVolumeCurve = it
+                    host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
+                }
+                val eqModeChoices =
+                    AutoMixEqMode.entries.map { mode ->
+                        SettingsChoice(
+                            mode.name,
+                            stringResource(
+                                when (mode) {
+                                    AutoMixEqMode.NONE -> Res.string.automix_eq_none
+                                    AutoMixEqMode.START_BASS_SWAP -> Res.string.automix_eq_start_bass_swap
+                                    AutoMixEqMode.CENTER_BASS_SWAP -> Res.string.automix_eq_center_bass_swap
+                                    AutoMixEqMode.END_BASS_SWAP -> Res.string.automix_eq_end_bass_swap
+                                },
+                            ),
+                        )
+                    }
+                choice(
+                    id = "autoMixEqMode",
+                    title = stringResource(Res.string.automix_eq),
+                    selectedValue = settings.autoMixEqMode,
+                    choices = eqModeChoices,
+                ) {
+                    settings.autoMixEqMode = it
+                    host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
+                }
+                val effectChoices =
+                    AutoMixEffect.entries.map { effect ->
+                        SettingsChoice(
+                            effect.name,
+                            stringResource(
+                                when (effect) {
+                                    AutoMixEffect.NONE -> Res.string.automix_effect_none
+                                    AutoMixEffect.LOW_PASS_FILTER -> Res.string.automix_effect_low_pass
+                                    AutoMixEffect.HIGH_PASS_FILTER -> Res.string.automix_effect_high_pass
+                                    AutoMixEffect.FILTER_SWEEP -> Res.string.automix_effect_filter_sweep
+                                },
+                            ),
+                        )
+                    }
+                choice(
+                    id = "autoMixEffect",
+                    title = stringResource(Res.string.automix_effects),
+                    selectedValue = settings.autoMixEffect,
+                    choices = effectChoices,
+                ) {
+                    settings.autoMixEffect = it
+                    host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
+                }
+            }
+            switch(
                 id = "crossfadeEnabled",
                 title = stringResource(Res.string.crossfade),
                 description = stringResource(Res.string.track_transition_fade_desc),
@@ -287,7 +413,7 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                 title = stringResource(Res.string.crossfade_gapless),
                 description = stringResource(Res.string.crossfade_gapless_desc),
                 checked = settings.crossfadeGapless,
-                enabled = settings.crossfadeEnabled,
+                enabled = settings.crossfadeEnabled || settings.autoMixEnabled,
             ) {
                 settings.crossfadeGapless = it
                 host.onSettingChanged(SettingsChangeEffect.AUDIO, null)

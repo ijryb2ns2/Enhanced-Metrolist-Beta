@@ -1012,6 +1012,18 @@
     <string name="song_artwork_colors">Colors from song artwork</string>
     <!-- Translators: Supporting text beneath the song artwork colors option in the settings. -->
     <string name="song_artwork_colors_description">Override app colors with the current song artwork when available</string>
+    <!-- Translators: Switch title in Appearance settings for displaying a frosted, blurred backdrop of the playing song's album art across app screens. -->
+    <string name="blurred_app_background">Blurred album background</string>
+    <!-- Translators: Supporting text beneath the blurred album background switch in Appearance settings. %1$s is the detected device type (e.g. iPad, iPhone, Android, Desktop). -->
+    <string name="blurred_app_background_description">Show a frosted, blurred backdrop of the currently playing song\u0027s artwork on Home, Settings, and other screens (Device: %1$s)</string>
+    <!-- Translators: Detected device type label for iPad. -->
+    <string name="device_type_ipad">iPad</string>
+    <!-- Translators: Detected device type label for iPhone. -->
+    <string name="device_type_iphone">iPhone</string>
+    <!-- Translators: Detected device type label for Android. -->
+    <string name="device_type_android">Android</string>
+    <!-- Translators: Detected device type label for Desktop. -->
+    <string name="device_type_desktop">Desktop</string>
     <!-- Translators: Switch label in the desktop Appearance settings. Matugen is the name of a program and should not be translated. -->
     <string name="matugen_colors">Matugen colors</string>
     <!-- Translators: Supporting text beneath the Matugen colors switch. Keep the file path unchanged. -->
@@ -3138,6 +3150,74 @@
     <string name="crossfade_gapless">Disable for gapless albums</string>
     <!-- Translators: Supporting text beneath the crossfade gapless option in the settings. -->
     <string name="crossfade_gapless_desc">Don\u0027t crossfade if the album is gapless</string>
+    <!-- Translators: Switch label for DJ-style automatic song mixing in Playback > Sound settings. -->
+    <string name="automix">AutoMix</string>
+    <!-- Translators: Supporting text beneath the AutoMix switch in Playback > Sound settings. -->
+    <string name="automix_desc">Beat-aware DJ transitions with automatic mix zone detection, volume curves, bass swap EQ, and filter effects</string>
+    <!-- Translators: Label for the default AutoMix preset style option. -->
+    <string name="automix_preset">Mix style</string>
+    <!-- Translators: Label for the default AutoMix transition bar length option. -->
+    <string name="automix_bars">Mix length</string>
+    <!-- Translators: Label for the AutoMix volume curve selector. -->
+    <string name="automix_volume">Volume</string>
+    <!-- Translators: Label for the AutoMix EQ bass swap selector. -->
+    <string name="automix_eq">EQ</string>
+    <!-- Translators: Label for the AutoMix filter effects selector. -->
+    <string name="automix_effects">Effects</string>
+    <!-- Translators: Action and modal title to edit the AutoMix transition between two songs. -->
+    <string name="automix_edit_transition">Edit transition</string>
+    <!-- Translators: Short badge shown beneath the Edit transition title. -->
+    <string name="automix_badge">AutoMix</string>
+    <!-- Translators: Preset name for automatic transition selection. -->
+    <string name="automix_preset_auto">Auto</string>
+    <!-- Translators: Preset name for smooth fade transition. -->
+    <string name="automix_preset_fade">Fade</string>
+    <!-- Translators: Preset name for rising filter transition. -->
+    <string name="automix_preset_rise">Rise</string>
+    <!-- Translators: Preset name for extended DJ blend transition. -->
+    <string name="automix_preset_blend">Blend</string>
+    <!-- Translators: Preset name for bar-aligned quick cut transition. -->
+    <string name="automix_preset_cut">Cut</string>
+    <!-- Translators: Volume curve option keeping both songs overlapped before fading out. -->
+    <string name="automix_volume_overlap">Overlap</string>
+    <!-- Translators: Volume curve option for smooth equal-power crossfade. -->
+    <string name="automix_volume_smooth">Smooth crossfade</string>
+    <!-- Translators: Volume curve option with gradual DJ S-curve incoming rise. -->
+    <string name="automix_volume_scurve">S-curve</string>
+    <!-- Translators: Volume curve option for crisp bar-aligned cut. -->
+    <string name="automix_volume_cut">Quick cut</string>
+    <!-- Translators: EQ mode option with no bass swap. -->
+    <string name="automix_eq_none">None</string>
+    <!-- Translators: EQ mode option swapping bass near the start of the mix. -->
+    <string name="automix_eq_start_bass_swap">Start bass swap</string>
+    <!-- Translators: EQ mode option swapping bass at the center of the mix. -->
+    <string name="automix_eq_center_bass_swap">Center bass swap</string>
+    <!-- Translators: EQ mode option swapping bass near the end of the mix. -->
+    <string name="automix_eq_end_bass_swap">End bass swap</string>
+    <!-- Translators: Filter effect option with no filter applied. -->
+    <string name="automix_effect_none">None</string>
+    <!-- Translators: Filter effect option applying a low-pass filter transition. -->
+    <string name="automix_effect_low_pass">Low pass filter</string>
+    <!-- Translators: Filter effect option applying a high-pass filter transition. -->
+    <string name="automix_effect_high_pass">High pass filter</string>
+    <!-- Translators: Filter effect option applying a DJ crossover filter sweep. -->
+    <string name="automix_effect_filter_sweep">Filter sweep</string>
+    <!-- Translators: Bar count label in the AutoMix transition editor. %1$d is the number of musical bars. -->
+    <string name="automix_n_bars">%1$d bars</string>
+    <!-- Translators: Tempo label in the AutoMix transition editor. %1$d is beats per minute. -->
+    <string name="automix_bpm">%1$d bpm</string>
+    <!-- Translators: Helper hint beneath the AutoMix waveform instructing the user they can drag to adjust the mix zone. -->
+    <string name="automix_drag_hint">Drag waveforms to adjust mix zone or tap Auto to align</string>
+    <!-- Translators: Label shown when there is no next song in the queue while opening the transition editor. -->
+    <string name="automix_next_track_placeholder">Next track in queue</string>
+    <!-- Translators: Short status badge in the AutoMix editor when both tracks are beat-matched. -->
+    <string name="automix_status_beat_matched">Beat-matched</string>
+    <!-- Translators: Short status badge in the AutoMix editor when transition aligns to a 4-bar phrase boundary. -->
+    <string name="automix_status_phrase_aligned">Phrase-aligned</string>
+    <!-- Translators: Short status badge in the AutoMix editor when both tracks are harmonically compatible on the Camelot wheel. -->
+    <string name="automix_status_harmonic">Harmonic</string>
+    <!-- Translators: Short status badge in the AutoMix editor when keys clash and transition is tightened automatically. -->
+    <string name="automix_status_key_clash">Key clash</string>
 
     <!-- Romanization Settings -->
     <!-- Translators: Option to show translations included with lyrics. -->

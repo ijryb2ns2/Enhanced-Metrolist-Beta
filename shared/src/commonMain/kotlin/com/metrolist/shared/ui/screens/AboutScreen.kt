@@ -85,6 +85,9 @@ import com.metrolist.shared.generated.resources.devtools_enabled
 import com.metrolist.shared.generated.resources.play
 import com.metrolist.shared.generated.resources.stands_with_palestine
 import com.metrolist.shared.settings.Settings
+import com.metrolist.shared.ui.components.appBackdropScrolledTopBarContainerColor
+import com.metrolist.shared.ui.components.appBackdropSurfaceColor
+import com.metrolist.shared.ui.components.appBackdropTopBarContainerColor
 import com.metrolist.shared.ui.components.images.AsyncImage
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.utils.toPolygonShape
@@ -159,7 +162,7 @@ fun AboutScreen(
             } else {
                 modifier
             },
-        containerColor = if (onNavigateBack == null) Color.Transparent else colorScheme.surface,
+        containerColor = if (onNavigateBack == null) Color.Transparent else appBackdropSurfaceColor(colorScheme.surface),
         contentWindowInsets = WindowInsets(0),
         topBar = {
             if (onNavigateBack != null) {
@@ -175,8 +178,8 @@ fun AboutScreen(
                     },
                     colors =
                         TopAppBarDefaults.topAppBarColors(
-                            containerColor = colorScheme.surface,
-                            scrolledContainerColor = colorScheme.surfaceContainerHigh,
+                            containerColor = appBackdropTopBarContainerColor(colorScheme.surface),
+                            scrolledContainerColor = appBackdropScrolledTopBarContainerColor(colorScheme.surfaceContainerHigh),
                         ),
                     scrollBehavior = scrollBehavior,
                 )

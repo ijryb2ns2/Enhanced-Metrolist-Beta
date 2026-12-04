@@ -37,7 +37,9 @@ import com.metrolist.shared.settings.desktopDefaultOpenTabs
 import com.metrolist.shared.settings.isDesktopMac
 import com.metrolist.shared.settings.normalizeDefaultOpenTab
 import com.metrolist.shared.settings.updateDefaultOpenTab
+import com.metrolist.shared.ui.components.LocalAppDeviceType
 import com.metrolist.shared.ui.icons.MetrolistIcons
+import com.metrolist.shared.ui.utils.AppDeviceType
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
 
@@ -156,6 +158,21 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                 checked = settings.dynamicTheme,
                 enabled = settings.materialYouEnabled && !matugenActive,
             ) { settings.dynamicTheme = it }
+            val detectedDeviceLabel =
+                stringResource(
+                    when (LocalAppDeviceType.current) {
+                        AppDeviceType.IPAD -> Res.string.device_type_ipad
+                        AppDeviceType.IPHONE -> Res.string.device_type_iphone
+                        AppDeviceType.ANDROID -> Res.string.device_type_android
+                        AppDeviceType.DESKTOP -> Res.string.device_type_desktop
+                    },
+                )
+            switch(
+                id = "blurredAppBackground",
+                title = stringResource(Res.string.blurred_app_background),
+                description = stringResource(Res.string.blurred_app_background_description, detectedDeviceLabel),
+                checked = settings.blurredAppBackground,
+            ) { settings.blurredAppBackground = it }
             choice(
                 id = "paletteStyle",
                 title = stringResource(Res.string.theme_palette_style),
@@ -659,8 +676,8 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                         enabled = settings.castEnabled,
                         description = stringResource(Res.string.settings_player_control_summary),
                     ) { settings.showPlayerCastButton = it }
-                    videoPlaybackSettings(host)
                 }
+                videoPlaybackSettings(host)
                 switch(
                     id = "showPlayerVideoButton",
                     title = stringResource(Res.string.show_player_video_button),

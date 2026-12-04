@@ -4,6 +4,8 @@ import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.isPodcast
 import com.metrolist.shared.playback.MusicPlayer
 import com.metrolist.shared.playback.MusicQueue
+import com.metrolist.shared.playback.AutoMixTransitionStore
+import com.metrolist.shared.playback.evaluateAutoMixFrame
 import com.metrolist.shared.playback.playbackCrossfadeGains
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.youtube.playback.PlaybackResource
@@ -231,6 +233,19 @@ internal class DesktopQueueTransitions(
             return
         }
         val startPosition = player.currentPosition.value
+        val activeAutoMixPlan =
+            if (Settings.shared.autoMixEnabled) {
+                originalSong?.let { outgoing ->
+                    AutoMixTransitionStore.planTransition(
+                        outgoing = outgoing,
+                        incoming = next,
+                        outgoingDurationMs = player.duration.value,
+                        incomingDurationMs = next.duration?.times(1_000L) ?: player.duration.value,
+                    )
+                }
+            } else {
+                null
+            }
         val clock = DesktopCrossfadeClock(startPosition, fadeDurationMs)
         var progress = 0f
         while (progress < 1f) {
@@ -242,7 +257,13 @@ internal class DesktopQueueTransitions(
             val sampledPlaying = player.isPlaying.value
             progress = maxOf(progress, clock.sample(sampledPosition, player.playbackSpeed.value, sampledPlaying, pendingEof))
             if (sampledPlaying || pendingEof) {
-                val (outgoingGain, incomingGain) = playbackCrossfadeGains(progress)
+                val (outgoingGain, incomingGain) =
+                    if (activeAutoMixPlan != null) {
+                        val frame = evaluateAutoMixFrame(progress, activeAutoMixPlan)
+                        frame.outgoingGain to frame.incomingGain
+                    } else {
+                        playbackCrossfadeGains(progress)
+                    }
                 player.setTransitionVolume(outgoingGain * 100f)
                 player.setNextVolume(incomingGain * 100f)
             }

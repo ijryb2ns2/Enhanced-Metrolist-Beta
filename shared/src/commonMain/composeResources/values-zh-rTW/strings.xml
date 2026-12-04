@@ -728,6 +728,12 @@
     <string name="ui_enhancements_description">圖片圓角更圓潤，多元的藝人頭像形狀及以播放指示圖示取代播放按鈕</string>
     <string name="song_artwork_colors">歌曲封面中顏色</string>
     <string name="song_artwork_colors_description">以目前的歌曲封面覆寫應用程式色彩配置</string>
+    <string name="blurred_app_background">專輯封面毛玻璃背景</string>
+    <string name="blurred_app_background_description">在主頁、設定等頁面背景呈現正在播放歌曲的模糊毛玻璃專輯封面（目前裝置：%1$s）</string>
+    <string name="device_type_ipad">iPad</string>
+    <string name="device_type_iphone">iPhone</string>
+    <string name="device_type_android">Android</string>
+    <string name="device_type_desktop">桌面版</string>
     <string name="theme_palette_vibrant">鮮豔</string>
     <string name="theme_palette_rainbow">彩虹</string>
     <string name="theme_palette_fruit_salad">水果沙拉</string>
@@ -778,4 +784,40 @@
     <string name="appearance_play_videos_in_mini_player" tools:ignore="MissingTranslation">用迷你播放器播放影片</string>
     <string name="appearance_play_videos_in_mini_player_desc" tools:ignore="MissingTranslation">迷你播放器關閉時，仍然顯示音樂影片</string>
     <string name="appearance_mini_player_swipe_sensitivity">滑動敏感度</string>
+    <string name="switch_to_audio">切換為音訊</string>
+    <string name="switch_to_video">切換為影片</string>
+    <string name="automix">自動混音（AutoMix）</string>
+    <string name="automix_desc">自動偵測混音區並套用 DJ 音量曲線、低頻切換 EQ 與濾波過渡效果</string>
+    <string name="automix_preset">混音風格</string>
+    <string name="automix_bars">混音小節長度</string>
+    <string name="automix_volume">音量曲線</string>
+    <string name="automix_eq">EQ 低頻切換</string>
+    <string name="automix_effects">濾波效果</string>
+    <string name="automix_edit_transition">編輯混音過渡</string>
+    <string name="automix_badge">AutoMix</string>
+    <string name="automix_preset_auto">自動</string>
+    <string name="automix_preset_fade">淡入淡出</string>
+    <string name="automix_preset_rise">漸升</string>
+    <string name="automix_preset_blend">長混音</string>
+    <string name="automix_preset_cut">俐落切換</string>
+    <string name="automix_volume_overlap">重疊過渡</string>
+    <string name="automix_volume_smooth">平滑淡入淡出</string>
+    <string name="automix_volume_scurve">S 曲線漸入</string>
+    <string name="automix_volume_cut">快速切換</string>
+    <string name="automix_eq_none">無</string>
+    <string name="automix_eq_start_bass_swap">前段低頻切換</string>
+    <string name="automix_eq_center_bass_swap">中段低頻切換</string>
+    <string name="automix_eq_end_bass_swap">後段低頻切換</string>
+    <string name="automix_effect_none">無</string>
+    <string name="automix_effect_low_pass">低通濾波</string>
+    <string name="automix_effect_high_pass">高通濾波</string>
+    <string name="automix_effect_filter_sweep">交叉濾波掃頻</string>
+    <string name="automix_n_bars">%1$d 小節</string>
+    <string name="automix_bpm">%1$d BPM</string>
+    <string name="automix_drag_hint">拖曳波形可手動微調混音區，或點選「自動」自動對齊</string>
+    <string name="automix_next_track_placeholder">佇列中的下一首歌曲</string>
+    <string name="automix_status_beat_matched">節拍對齊</string>
+    <string name="automix_status_phrase_aligned">樂句對齊</string>
+    <string name="automix_status_harmonic">調性和諧</string>
+    <string name="automix_status_key_clash">調性衝突（自動縮短）</string>
 </resources>

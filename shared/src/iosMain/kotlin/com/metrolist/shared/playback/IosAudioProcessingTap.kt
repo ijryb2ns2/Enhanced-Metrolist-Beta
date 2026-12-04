@@ -62,6 +62,7 @@ internal class IosAudioTapState(
     val normalizationGain: StateFlow<Float>,
     val pitch: StateFlow<Float>,
     val pitchAvailable: MutableStateFlow<Boolean>,
+    val autoMixDsp: StateFlow<AutoMixDeckDspState>,
 ) {
     @Volatile private var configuration = EqualizerProfiles.configuration
     private val configurationJob =
@@ -76,6 +77,7 @@ internal class IosAudioTapState(
     var supportsFloat32 = false
     var samples = FloatArray(0)
     var equalizer: ParametricEqualizer? = null
+    var autoMixFilter: AutoMixDeckFilter? = null
     var pitchUnit: IosPitchAudioUnit? = null
 
     fun process(sampleCount: Int) {
@@ -86,6 +88,10 @@ internal class IosAudioTapState(
         val gain = normalizationGain.value
         for (index in 0 until sampleCount) samples[index] *= gain
         eq.processPcmFloat(samples, sampleCount, gainDb)
+        autoMixFilter?.let { filter ->
+            filter.update(autoMixDsp.value)
+            filter.processPcmFloat(samples, sampleCount)
+        }
         AudioSpectrumMeter.accept(samples, sampleCount, channelCount, sampleRate, eq.gainReductionDb.toFloat())
     }
 
@@ -104,6 +110,7 @@ internal fun installIosAudioProcessingTap(
     normalizationGain: StateFlow<Float>,
     pitch: StateFlow<Float>,
     pitchAvailable: MutableStateFlow<Boolean>,
+    autoMixDsp: StateFlow<AutoMixDeckDspState>,
     onReady: (Boolean) -> Unit,
 ) {
     asset.loadTracksWithMediaType(AVMediaTypeAudio) { tracks, error ->
@@ -125,7 +132,7 @@ internal fun installIosAudioProcessingTap(
             return@loadTracksWithMediaType
         }
         val tap =
-            createIosAudioProcessingTap(scope, normalizationGain, pitch, pitchAvailable) ?: run {
+            createIosAudioProcessingTap(scope, normalizationGain, pitch, pitchAvailable, autoMixDsp) ?: run {
                 PlaybackEventLog.error(
                     PlaybackEventKind.PLAYER,
                     "AVFoundation could not create an audio processing tap",
@@ -150,8 +157,9 @@ private fun createIosAudioProcessingTap(
     normalizationGain: StateFlow<Float>,
     pitch: StateFlow<Float>,
     pitchAvailable: MutableStateFlow<Boolean>,
+    autoMixDsp: StateFlow<AutoMixDeckDspState>,
 ): MTAudioProcessingTapRef? {
-    val state = IosAudioTapState(scope, normalizationGain, pitch, pitchAvailable)
+    val state = IosAudioTapState(scope, normalizationGain, pitch, pitchAvailable, autoMixDsp)
     val stableState = StableRef.create(state)
     return memScoped {
         val callbacks = alloc<MTAudioProcessingTapCallbacks>()
@@ -213,6 +221,7 @@ private fun prepareIosAudioTap(
     state.supportsFloat32 = format.mBitsPerChannel == 32u && format.mFormatFlags and kAudioFormatFlagIsFloat != 0u
     state.samples = FloatArray(frames * channels)
     state.equalizer = ParametricEqualizer(state.sampleRate, channels)
+    state.autoMixFilter = AutoMixDeckFilter(state.sampleRate, channels)
     val details =
         mapOf(
             "tapSampleRate" to format.mSampleRate.toString(),
@@ -250,6 +259,7 @@ private fun unprepareIosAudioTap(tap: MTAudioProcessingTapRef?) {
     state.maxFrames = 0
     state.samples = FloatArray(0)
     state.equalizer = null
+    state.autoMixFilter = null
 }
 
 @OptIn(ExperimentalForeignApi::class)

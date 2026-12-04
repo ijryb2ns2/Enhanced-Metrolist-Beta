@@ -47,11 +47,19 @@ import com.metrolist.shared.constants.AutoBackupEnabledKey
 import com.metrolist.shared.constants.AutoBackupFrequencyKey
 import com.metrolist.shared.constants.AutoBackupLastSuccessEpochKey
 import com.metrolist.shared.constants.AutoInstallUpdatesKey
+import com.metrolist.shared.constants.AutoMixBarsKey
+import com.metrolist.shared.constants.AutoMixEffectKey
+import com.metrolist.shared.constants.AutoMixEnabledKey
+import com.metrolist.shared.constants.AutoMixEqModeKey
+import com.metrolist.shared.constants.AutoMixOverridesJsonKey
+import com.metrolist.shared.constants.AutoMixPresetKey
+import com.metrolist.shared.constants.AutoMixVolumeCurveKey
 import com.metrolist.shared.constants.AutoPureBlackKey
 import com.metrolist.shared.constants.BlockAiSlopArtistsKey
 import com.metrolist.shared.constants.BlockedArtistsUndoHintShownKey
 import com.metrolist.shared.constants.BlockedSongsUndoHintShownKey
 import com.metrolist.shared.constants.BlockedUsersUndoHintShownKey
+import com.metrolist.shared.constants.BlurredAppBackgroundKey
 import com.metrolist.shared.constants.CacheWholeSongWhilePlayingKey
 import com.metrolist.shared.constants.CachedCollectionSortDirectionKey
 import com.metrolist.shared.constants.CachedCollectionSortKey
@@ -380,6 +388,7 @@ class Settings(
     var materialYouEnabled by preference(true)
     var uiEnhancements by preference(true)
     var dynamicTheme by preference(true)
+    var blurredAppBackground by preference(BlurredAppBackgroundKey, false)
     var themeMode by preference(ThemeMode.AUTO)
     var autoPureBlack by preference(AutoPureBlackKey, false)
     var selectedThemeColor by preference(0L)
@@ -521,6 +530,13 @@ class Settings(
     var crossfadeEnabled by preference(false)
     var crossfadeDuration by preference(10f)
     var crossfadeGapless by preference(true)
+    var autoMixEnabled by preference(AutoMixEnabledKey, false)
+    var autoMixPreset by preference(AutoMixPresetKey, "AUTO")
+    var autoMixBars by preference(AutoMixBarsKey, 4)
+    var autoMixVolumeCurve by preference(AutoMixVolumeCurveKey, "SMOOTH_CROSSFADE")
+    var autoMixEqMode by preference(AutoMixEqModeKey, "CENTER_BASS_SWAP")
+    var autoMixEffect by preference(AutoMixEffectKey, "NONE")
+    var autoMixOverridesJson by preference(AutoMixOverridesJsonKey, "")
     var sponsorBlockEnabled by preference(SponsorBlockEnabledKey, false)
     var skipSilence by preference(false)
     var skipSilenceInstant by preference(false)

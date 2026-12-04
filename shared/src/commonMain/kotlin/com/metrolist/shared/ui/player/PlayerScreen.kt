@@ -173,6 +173,8 @@ import com.metrolist.shared.constants.QueuePeekHeight
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.action_like
 import com.metrolist.shared.generated.resources.album_art
+import com.metrolist.shared.generated.resources.automix
+import com.metrolist.shared.generated.resources.automix_edit_transition
 import com.metrolist.shared.generated.resources.cast
 import com.metrolist.shared.generated.resources.collapse
 import com.metrolist.shared.generated.resources.expand
@@ -927,6 +929,7 @@ fun PlayerScreen(
 
     var showPlayerMenu by remember { mutableStateOf(false) }
     var showSongDetails by remember { mutableStateOf(false) }
+    var showAutoMixEditor by remember { mutableStateOf(false) }
     var showSleepTimerDialog by remember { mutableStateOf(false) }
     var showLyricsMenu by remember { mutableStateOf(false) }
     var showLyricsOffsetEditor by rememberSaveable(currentSong?.id) { mutableStateOf(false) }
@@ -1305,10 +1308,23 @@ fun PlayerScreen(
             }
             val landscapeQueueVisible = useLandscapeLayout && !queueSheetState.isCollapsed && !queueSheetState.isDismissed
             val controlsBesideArtwork = useLandscapeLayout && !useTabletLayout && !landscapeQueueVisible
-            // Phone landscape has no room above the controls, so cast and the audio/video switch move into the player menu.
             val landscapeMenuActions =
-                if (useLandscapeLayout && !isTv && !landscapeQueueVisible) {
+                if (!isTv) {
                     buildList {
+                        if (currentSong != null) {
+                            add(
+                                PlayerMenuAction(
+                                    icon = MetrolistIcons.Outlined.AutoAwesome,
+                                    title = stringResource(Res.string.automix_edit_transition),
+                                    description = stringResource(Res.string.automix),
+                                    selected = Settings.shared.autoMixEnabled,
+                                    onClick = {
+                                        showPlayerMenu = false
+                                        showAutoMixEditor = true
+                                    },
+                                ),
+                            )
+                        }
                         if (showVideoButton) {
                             add(
                                 PlayerMenuAction(
@@ -1322,15 +1338,24 @@ fun PlayerScreen(
                                         stringResource(
                                             if (isVideoModeActive) Res.string.switch_to_audio else Res.string.switch_to_video,
                                         ),
+                                    enabled = !isVideoModeResolving,
                                     isLoading = isVideoModeResolving,
                                     onClick = {
-                                        showPlayerMenu = false
-                                        playerConnection?.setVideoMode(!isVideoModeActive)
+                                        if (!isVideoModeResolving) {
+                                            showPlayerMenu = false
+                                            playerConnection?.setVideoMode(!isVideoModeActive)
+                                        }
                                     },
                                 ),
                             )
                         }
-                        if (!isListenTogetherGuest && platform.supportsCasting && Settings.shared.isPlayerCastButtonVisible) {
+                        if (
+                            useLandscapeLayout &&
+                            !landscapeQueueVisible &&
+                            !isListenTogetherGuest &&
+                            platform.supportsCasting &&
+                            Settings.shared.isPlayerCastButtonVisible
+                        ) {
                             add(
                                 PlayerMenuAction(
                                     icon = if (castState.isConnected) MetrolistIcons.Filled.Cast else MetrolistIcons.Outlined.Cast,
@@ -3104,6 +3129,16 @@ fun PlayerScreen(
 
                     PopupVisibility(visible = showSongDetails) {
                         platform.SongDetailsSheet(viewModel = viewModel, onDismiss = { showSongDetails = false })
+                    }
+
+                    PopupVisibility(visible = showAutoMixEditor && currentSong != null) {
+                        currentSong?.let { outgoing ->
+                            AutoMixTransitionSheet(
+                                outgoingSong = outgoing,
+                                incomingSong = nextSong,
+                                onDismiss = { showAutoMixEditor = false },
+                            )
+                        }
                     }
 
                     PopupVisibility(visible = showSleepTimerDialog) {

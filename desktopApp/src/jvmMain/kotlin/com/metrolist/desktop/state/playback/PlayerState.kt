@@ -89,6 +89,7 @@ import com.metrolist.shared.playback.findPlaybackHttpStatusCode
 import com.metrolist.shared.playback.hasSameStructure
 import com.metrolist.shared.playback.isRecommendationGeneratedQueueSource
 import com.metrolist.shared.playback.observePlaybackCheckpoints
+import com.metrolist.shared.playback.AutoMixTransitionStore
 import com.metrolist.shared.playback.playbackCrossfadeDurationMs
 import com.metrolist.shared.playback.shouldPlayAfterSongChange
 import com.metrolist.shared.playback.shouldSkipAfterPlaybackFailure
@@ -2195,17 +2196,31 @@ object PlayerState {
                     val gapless =
                         Settings.shared.crossfadeGapless && songsShareAlbum(currentTrack, next)
                     val threshold =
-                        if (crossfadeEnabled) {
-                            playbackCrossfadeDurationMs(
-                                enabled = true,
-                                preserveSameAlbumGapless = Settings.shared.crossfadeGapless,
-                                sameAlbum = gapless,
-                                configuredDurationMs = (crossfadeDuration * 1000f).toLong(),
-                                outgoingDurationMs = (dur / speed).toLong(),
-                                incomingDurationMs = ((next.duration?.times(1000L) ?: dur) / speed).toLong(),
-                            )
-                        } else {
-                            0L
+                        when {
+                            Settings.shared.autoMixEnabled && !gapless -> {
+                                AutoMixTransitionStore
+                                    .planTransition(
+                                        outgoing = currentTrack,
+                                        incoming = next,
+                                        outgoingDurationMs = (dur / speed).toLong(),
+                                        incomingDurationMs = ((next.duration?.times(1000L) ?: dur) / speed).toLong(),
+                                    ).fadeDurationMs
+                            }
+
+                            crossfadeEnabled -> {
+                                playbackCrossfadeDurationMs(
+                                    enabled = true,
+                                    preserveSameAlbumGapless = Settings.shared.crossfadeGapless,
+                                    sameAlbum = gapless,
+                                    configuredDurationMs = (crossfadeDuration * 1000f).toLong(),
+                                    outgoingDurationMs = (dur / speed).toLong(),
+                                    incomingDurationMs = ((next.duration?.times(1000L) ?: dur) / speed).toLong(),
+                                )
+                            }
+
+                            else -> {
+                                0L
+                            }
                         }
                     player.setTransitionSampling(player.currentPlaybackInstanceId, threshold, threshold + TRANSITION_PREPARATION_LEAD_MS)
                     if (remaining in 1L..(threshold + TRANSITION_PREPARATION_LEAD_MS) &&
