@@ -4,13 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: macOS runner pool to use
+        description: Primary macOS runner pool to try first
         required: false
-        default: macos-26
+        default: macos-15-intel
         type: choice
         options:
-          - macos-26
+          - macos-15-intel
           - macos-15
+          - macos-26
           - macos-latest
   push:
     branches:
@@ -21,9 +22,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  package-ios-ipa:
-    name: Package Unsigned iOS IPA
-    runs-on: ${{ inputs.runner || 'macos-26' }}
+  attempt-1:
+    name: Build iOS IPA (Attempt 1)
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 90
     outputs:
       failure_kind: ${{ steps.classify.outputs.failure_kind }}
@@ -60,9 +61,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.konan
-          key: konan-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'gradle.properties', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'shared/src/iosMain/cinterop/**') }}
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/*.gradle.kts', 'gradle.properties', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'shared/src/iosMain/cinterop/**') }}
           restore-keys: |
-            konan-${{ runner.os }}-
+            konan-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Validate resources and iOS build scripts
         id: validate
@@ -101,11 +102,93 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  package-ios-ipa-fallback:
-    name: Auto-Retry IPA on Fallback macOS Runner
-    needs: package-ios-ipa
-    if: ${{ (needs.package-ios-ipa.result == 'failure' || needs.package-ios-ipa.result == 'cancelled') && needs.package-ios-ipa.outputs.failure_kind != 'code' }}
+  attempt-2-fallback:
+    name: Auto-Retry IPA (Attempt 2 - macos-15)
+    needs: attempt-1
+    if: ${{ always() && needs.attempt-1.result != 'success' && needs.attempt-1.outputs.failure_kind != 'code' }}
     runs-on: macos-15
+    timeout-minutes: 90
+    outputs:
+      failure_kind: ${{ steps.classify.outputs.failure_kind }}
+    env:
+      CONFIGURATION: Release
+      ORG_GRADLE_PROJECT_metrolist.verifyPackaging: "false"
+      ORG_GRADLE_PROJECT_org.gradle.workers.max: "2"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Configure Gradle memory for macOS runner
+        run: |
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}"
+          cat > "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties" <<'EOF'
+          org.gradle.jvmargs=-Xmx8g -XX:MaxMetaspaceSize=1g -XX:+UseG1GC -Dfile.encoding=UTF-8
+          org.gradle.workers.max=2
+          org.gradle.configuration-cache=false
+          kotlin.native.jvmArgs=-Xmx8g
+          EOF
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Cache Kotlin Native
+        uses: actions/cache@v4
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/*.gradle.kts', 'gradle.properties', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'shared/src/iosMain/cinterop/**') }}
+          restore-keys: |
+            konan-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Validate resources and iOS build scripts
+        id: validate
+        run: |
+          python3 scripts/check_compose_resource_escapes.py
+          bash -n scripts/build_ios.sh
+          python3 scripts/test_build_ios.py
+
+      - name: Compile iOS Release Framework
+        id: compile_framework
+        run: |
+          chmod +x gradlew scripts/build_ios.sh scripts/ios_version.sh
+          ./gradlew :shared:linkReleaseFrameworkIosArm64 --no-configuration-cache
+
+      - name: Build Unsigned iOS IPA
+        id: build_ipa
+        run: |
+          ./scripts/build_ios.sh --ipa
+          ls -lh dist/Metrolist.ipa
+
+      - name: Classify failure type
+        id: classify
+        if: failure()
+        run: |
+          if [ "${{ steps.validate.outcome }}" = "failure" ] || [ "${{ steps.compile_framework.outcome }}" = "failure" ] || [ "${{ steps.build_ipa.outcome }}" = "failure" ]; then
+            echo "failure_kind=code" >> "$GITHUB_OUTPUT"
+          else
+            echo "failure_kind=infra" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload Metrolist.ipa Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Metrolist-iOS-IPA
+          path: dist/Metrolist.ipa
+          if-no-files-found: error
+          retention-days: 14
+
+  attempt-3-fallback:
+    name: Auto-Retry IPA (Attempt 3 - macos-26)
+    needs: [attempt-1, attempt-2-fallback]
+    if: ${{ always() && needs.attempt-1.result != 'success' && needs.attempt-2-fallback.result != 'success' && needs.attempt-1.outputs.failure_kind != 'code' && needs.attempt-2-fallback.outputs.failure_kind != 'code' }}
+    runs-on: macos-26
     timeout-minutes: 90
     env:
       CONFIGURATION: Release
@@ -140,9 +223,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.konan
-          key: konan-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'gradle.properties', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'shared/src/iosMain/cinterop/**') }}
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/*.gradle.kts', 'gradle.properties', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'shared/src/iosMain/cinterop/**') }}
           restore-keys: |
-            konan-${{ runner.os }}-
+            konan-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Validate resources and iOS build scripts
         run: |
