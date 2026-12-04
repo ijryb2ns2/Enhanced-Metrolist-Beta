@@ -2191,7 +2191,19 @@ class PlayerViewModel(
         val isSuggested: Boolean = false,
         val thumbnailAspectRatio: Float = 1f,
         val musicVideoType: String? = null,
-    )
+    ) {
+        fun toSongItem(): SongItem =
+            SongItem(
+                id = id,
+                title = title,
+                thumbnail = thumbnail,
+                artists = if (artists.isNotBlank()) listOf(ArtistTiny(id = null, name = artists)) else emptyList(),
+                album = null,
+                duration = duration?.div(1000L),
+                isExplicit = isExplicit,
+                musicVideoType = musicVideoType,
+            )
+    }
 
     private suspend fun SongItem.toQueueItemUiModel(isSuggested: Boolean): QueueItemUiModel =
         with(SongMetadataState.apply(this)) {

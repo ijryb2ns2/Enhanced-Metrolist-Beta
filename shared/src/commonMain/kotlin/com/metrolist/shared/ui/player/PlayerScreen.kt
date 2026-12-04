@@ -3147,8 +3147,8 @@ fun PlayerScreen(
                     PopupVisibility(visible = showAutoMixEditor && currentSong != null) {
                         currentSong?.let { outgoing ->
                             AutoMixTransitionSheet(
-                                outgoingSong = outgoing,
-                                incomingSong = nextSong,
+                                outgoingSong = outgoing.toSongItem(),
+                                incomingSong = nextSong?.toSongItem(),
                                 onDismiss = { showAutoMixEditor = false },
                             )
                         }
