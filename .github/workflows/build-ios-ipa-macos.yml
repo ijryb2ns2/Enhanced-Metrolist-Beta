@@ -6,32 +6,32 @@ on:
       runner:
         description: Primary macOS runner pool to try first
         required: false
-        default: macos-15-intel
+        default: macos-15
         type: choice
         options:
-          - macos-15-intel
           - macos-15
           - macos-26
+          - macos-15-intel
           - macos-latest
   push:
     branches:
       - 'arena/**'
 
 concurrency:
-  group: ios-ipa-macos-${{ github.ref }}
+  group: ios-ipa-fast-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   attempt-1:
-    name: Build iOS IPA (Attempt 1)
-    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
-    timeout-minutes: 90
+    name: Build iOS IPA (Apple Silicon - macos-15)
+    runs-on: ${{ inputs.runner || 'macos-15' }}
+    timeout-minutes: 60
     outputs:
       failure_kind: ${{ steps.classify.outputs.failure_kind }}
     env:
       CONFIGURATION: Release
       ORG_GRADLE_PROJECT_metrolist.verifyPackaging: "false"
-      ORG_GRADLE_PROJECT_org.gradle.workers.max: "1"
+      ORG_GRADLE_PROJECT_org.gradle.workers.max: "2"
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -41,32 +41,36 @@ jobs:
       - name: Prepare CI Gradle (JDK 25.0.5.1+ & cache)
         uses: ./.github/actions/prepare-ci-gradle
         with:
-          cache-scope: ios-package-macos-1
+          cache-scope: ios-package-arm64-1
           persist-configuration-cache: 'false'
 
-      - name: Configure Gradle & Kotlin/Native memory
+      - name: Configure fast Gradle & Kotlin/Native memory
         run: |
           java -version
           TOTAL_MEM_GB="$(( $(sysctl -n hw.memsize) / 1024 / 1024 / 1024 ))"
           if [ "$TOTAL_MEM_GB" -ge 14 ]; then
             HEAP_GB=10
+            GC_FLAG="-XX:+UseParallelGC"
           elif [ "$TOTAL_MEM_GB" -ge 12 ]; then
             HEAP_GB=9
+            GC_FLAG="-XX:+UseParallelGC"
           else
             HEAP_GB=6
+            GC_FLAG="-XX:+UseG1GC"
           fi
-          echo "Detected ${TOTAL_MEM_GB}GB RAM; setting Gradle + kotlin.native.jvmargs heap = ${HEAP_GB}g"
+          echo "Detected ${TOTAL_MEM_GB}GB RAM ($(uname -m)); setting Gradle + kotlin.native.jvmargs heap = ${HEAP_GB}g (${GC_FLAG})"
           echo "GRADLE_HEAP_GB=$HEAP_GB" >> "$GITHUB_ENV"
-          echo "GRADLE_OPTS=-Dorg.gradle.jvmargs=-Xmx${HEAP_GB}g\\ -XX:MaxMetaspaceSize=1536m\\ -XX:+UseG1GC\\ -Dfile.encoding=UTF-8" >> "$GITHUB_ENV"
+          echo "GRADLE_GC_FLAG=$GC_FLAG" >> "$GITHUB_ENV"
 
           mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}"
           cat > "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties" <<EOF
-          org.gradle.jvmargs=-Xmx${HEAP_GB}g -XX:MaxMetaspaceSize=1536m -XX:+UseG1GC -Dfile.encoding=UTF-8
-          org.gradle.workers.max=1
-          org.gradle.parallel=false
+          org.gradle.jvmargs=-Xmx${HEAP_GB}g -XX:MaxMetaspaceSize=1536m ${GC_FLAG} -Dfile.encoding=UTF-8
+          org.gradle.workers.max=2
+          org.gradle.parallel=true
           org.gradle.configuration-cache=false
-          kotlin.native.jvmargs=-Xmx${HEAP_GB}g -XX:+UseG1GC
-          kotlin.daemon.jvmargs=-Xmx${HEAP_GB}g -XX:+UseG1GC
+          kotlin.native.jvmargs=-Xmx${HEAP_GB}g ${GC_FLAG}
+          kotlin.daemon.jvmargs=-Xmx${HEAP_GB}g ${GC_FLAG}
+          kotlin.native.binary.enableReleaseBinaryCache=true
           EOF
           cat "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
 
@@ -90,12 +94,10 @@ jobs:
         run: |
           chmod +x gradlew scripts/build_ios.sh scripts/ios_version.sh
           ./gradlew :shared:linkReleaseFrameworkIosArm64 \
-            "-Dorg.gradle.jvmargs=-Xmx${GRADLE_HEAP_GB}g -XX:MaxMetaspaceSize=1536m -XX:+UseG1GC -Dfile.encoding=UTF-8" \
-            "-Pkotlin.native.jvmargs=-Xmx${GRADLE_HEAP_GB}g -XX:+UseG1GC" \
+            "-Dorg.gradle.jvmargs=-Xmx${GRADLE_HEAP_GB}g -XX:MaxMetaspaceSize=1536m ${GRADLE_GC_FLAG} -Dfile.encoding=UTF-8" \
+            "-Pkotlin.native.jvmargs=-Xmx${GRADLE_HEAP_GB}g ${GRADLE_GC_FLAG}" \
             "-Dkotlin.daemon.jvm.options=-Xmx${GRADLE_HEAP_GB}g" \
-            --no-configuration-cache \
-            --max-workers=1 \
-            --no-parallel
+            --no-configuration-cache
 
       - name: Build Unsigned iOS IPA
         id: build_ipa
@@ -122,17 +124,17 @@ jobs:
           retention-days: 14
 
   attempt-2-fallback:
-    name: Auto-Retry IPA (Attempt 2 - macos-15)
+    name: Auto-Retry IPA (Apple Silicon - macos-26)
     needs: attempt-1
     if: ${{ always() && needs.attempt-1.result != 'success' && needs.attempt-1.outputs.failure_kind != 'code' }}
-    runs-on: macos-15
-    timeout-minutes: 90
+    runs-on: macos-26
+    timeout-minutes: 60
     outputs:
       failure_kind: ${{ steps.classify.outputs.failure_kind }}
     env:
       CONFIGURATION: Release
       ORG_GRADLE_PROJECT_metrolist.verifyPackaging: "false"
-      ORG_GRADLE_PROJECT_org.gradle.workers.max: "1"
+      ORG_GRADLE_PROJECT_org.gradle.workers.max: "2"
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -142,31 +144,36 @@ jobs:
       - name: Prepare CI Gradle (JDK 25.0.5.1+ & cache)
         uses: ./.github/actions/prepare-ci-gradle
         with:
-          cache-scope: ios-package-macos-2
+          cache-scope: ios-package-arm64-2
           persist-configuration-cache: 'false'
 
-      - name: Configure Gradle & Kotlin/Native memory
+      - name: Configure fast Gradle & Kotlin/Native memory
         run: |
           java -version
           TOTAL_MEM_GB="$(( $(sysctl -n hw.memsize) / 1024 / 1024 / 1024 ))"
           if [ "$TOTAL_MEM_GB" -ge 14 ]; then
             HEAP_GB=10
+            GC_FLAG="-XX:+UseParallelGC"
           elif [ "$TOTAL_MEM_GB" -ge 12 ]; then
             HEAP_GB=9
+            GC_FLAG="-XX:+UseParallelGC"
           else
             HEAP_GB=6
+            GC_FLAG="-XX:+UseG1GC"
           fi
-          echo "Detected ${TOTAL_MEM_GB}GB RAM; setting Gradle + kotlin.native.jvmargs heap = ${HEAP_GB}g"
+          echo "Detected ${TOTAL_MEM_GB}GB RAM ($(uname -m)); setting Gradle + kotlin.native.jvmargs heap = ${HEAP_GB}g (${GC_FLAG})"
           echo "GRADLE_HEAP_GB=$HEAP_GB" >> "$GITHUB_ENV"
+          echo "GRADLE_GC_FLAG=$GC_FLAG" >> "$GITHUB_ENV"
 
           mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}"
           cat > "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties" <<EOF
-          org.gradle.jvmargs=-Xmx${HEAP_GB}g -XX:MaxMetaspaceSize=1536m -XX:+UseG1GC -Dfile.encoding=UTF-8
-          org.gradle.workers.max=1
-          org.gradle.parallel=false
+          org.gradle.jvmargs=-Xmx${HEAP_GB}g -XX:MaxMetaspaceSize=1536m ${GC_FLAG} -Dfile.encoding=UTF-8
+          org.gradle.workers.max=2
+          org.gradle.parallel=true
           org.gradle.configuration-cache=false
-          kotlin.native.jvmargs=-Xmx${HEAP_GB}g -XX:+UseG1GC
-          kotlin.daemon.jvmargs=-Xmx${HEAP_GB}g -XX:+UseG1GC
+          kotlin.native.jvmargs=-Xmx${HEAP_GB}g ${GC_FLAG}
+          kotlin.daemon.jvmargs=-Xmx${HEAP_GB}g ${GC_FLAG}
+          kotlin.native.binary.enableReleaseBinaryCache=true
           EOF
           cat "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
 
@@ -190,12 +197,10 @@ jobs:
         run: |
           chmod +x gradlew scripts/build_ios.sh scripts/ios_version.sh
           ./gradlew :shared:linkReleaseFrameworkIosArm64 \
-            "-Dorg.gradle.jvmargs=-Xmx${GRADLE_HEAP_GB}g -XX:MaxMetaspaceSize=1536m -XX:+UseG1GC -Dfile.encoding=UTF-8" \
-            "-Pkotlin.native.jvmargs=-Xmx${GRADLE_HEAP_GB}g -XX:+UseG1GC" \
+            "-Dorg.gradle.jvmargs=-Xmx${GRADLE_HEAP_GB}g -XX:MaxMetaspaceSize=1536m ${GRADLE_GC_FLAG} -Dfile.encoding=UTF-8" \
+            "-Pkotlin.native.jvmargs=-Xmx${GRADLE_HEAP_GB}g ${GRADLE_GC_FLAG}" \
             "-Dkotlin.daemon.jvm.options=-Xmx${GRADLE_HEAP_GB}g" \
-            --no-configuration-cache \
-            --max-workers=1 \
-            --no-parallel
+            --no-configuration-cache
 
       - name: Build Unsigned iOS IPA
         id: build_ipa
@@ -222,15 +227,15 @@ jobs:
           retention-days: 14
 
   attempt-3-fallback:
-    name: Auto-Retry IPA (Attempt 3 - macos-26)
+    name: Auto-Retry IPA (Fallback - macos-15-intel)
     needs: [attempt-1, attempt-2-fallback]
     if: ${{ always() && needs.attempt-1.result != 'success' && needs.attempt-2-fallback.result != 'success' && needs.attempt-1.outputs.failure_kind != 'code' && needs.attempt-2-fallback.outputs.failure_kind != 'code' }}
-    runs-on: macos-26
+    runs-on: macos-15-intel
     timeout-minutes: 90
     env:
       CONFIGURATION: Release
       ORG_GRADLE_PROJECT_metrolist.verifyPackaging: "false"
-      ORG_GRADLE_PROJECT_org.gradle.workers.max: "1"
+      ORG_GRADLE_PROJECT_org.gradle.workers.max: "2"
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -240,31 +245,36 @@ jobs:
       - name: Prepare CI Gradle (JDK 25.0.5.1+ & cache)
         uses: ./.github/actions/prepare-ci-gradle
         with:
-          cache-scope: ios-package-macos-3
+          cache-scope: ios-package-macos-intel-3
           persist-configuration-cache: 'false'
 
-      - name: Configure Gradle & Kotlin/Native memory
+      - name: Configure fast Gradle & Kotlin/Native memory
         run: |
           java -version
           TOTAL_MEM_GB="$(( $(sysctl -n hw.memsize) / 1024 / 1024 / 1024 ))"
           if [ "$TOTAL_MEM_GB" -ge 14 ]; then
             HEAP_GB=10
+            GC_FLAG="-XX:+UseParallelGC"
           elif [ "$TOTAL_MEM_GB" -ge 12 ]; then
             HEAP_GB=9
+            GC_FLAG="-XX:+UseParallelGC"
           else
             HEAP_GB=6
+            GC_FLAG="-XX:+UseG1GC"
           fi
-          echo "Detected ${TOTAL_MEM_GB}GB RAM; setting Gradle + kotlin.native.jvmargs heap = ${HEAP_GB}g"
+          echo "Detected ${TOTAL_MEM_GB}GB RAM ($(uname -m)); setting Gradle + kotlin.native.jvmargs heap = ${HEAP_GB}g (${GC_FLAG})"
           echo "GRADLE_HEAP_GB=$HEAP_GB" >> "$GITHUB_ENV"
+          echo "GRADLE_GC_FLAG=$GC_FLAG" >> "$GITHUB_ENV"
 
           mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}"
           cat > "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties" <<EOF
-          org.gradle.jvmargs=-Xmx${HEAP_GB}g -XX:MaxMetaspaceSize=1536m -XX:+UseG1GC -Dfile.encoding=UTF-8
-          org.gradle.workers.max=1
-          org.gradle.parallel=false
+          org.gradle.jvmargs=-Xmx${HEAP_GB}g -XX:MaxMetaspaceSize=1536m ${GC_FLAG} -Dfile.encoding=UTF-8
+          org.gradle.workers.max=2
+          org.gradle.parallel=true
           org.gradle.configuration-cache=false
-          kotlin.native.jvmargs=-Xmx${HEAP_GB}g -XX:+UseG1GC
-          kotlin.daemon.jvmargs=-Xmx${HEAP_GB}g -XX:+UseG1GC
+          kotlin.native.jvmargs=-Xmx${HEAP_GB}g ${GC_FLAG}
+          kotlin.daemon.jvmargs=-Xmx${HEAP_GB}g ${GC_FLAG}
+          kotlin.native.binary.enableReleaseBinaryCache=true
           EOF
           cat "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
 
@@ -286,12 +296,10 @@ jobs:
         run: |
           chmod +x gradlew scripts/build_ios.sh scripts/ios_version.sh
           ./gradlew :shared:linkReleaseFrameworkIosArm64 \
-            "-Dorg.gradle.jvmargs=-Xmx${GRADLE_HEAP_GB}g -XX:MaxMetaspaceSize=1536m -XX:+UseG1GC -Dfile.encoding=UTF-8" \
-            "-Pkotlin.native.jvmargs=-Xmx${GRADLE_HEAP_GB}g -XX:+UseG1GC" \
+            "-Dorg.gradle.jvmargs=-Xmx${GRADLE_HEAP_GB}g -XX:MaxMetaspaceSize=1536m ${GRADLE_GC_FLAG} -Dfile.encoding=UTF-8" \
+            "-Pkotlin.native.jvmargs=-Xmx${GRADLE_HEAP_GB}g ${GRADLE_GC_FLAG}" \
             "-Dkotlin.daemon.jvm.options=-Xmx${GRADLE_HEAP_GB}g" \
-            --no-configuration-cache \
-            --max-workers=1 \
-            --no-parallel
+            --no-configuration-cache
 
       - name: Build Unsigned iOS IPA
         run: |
