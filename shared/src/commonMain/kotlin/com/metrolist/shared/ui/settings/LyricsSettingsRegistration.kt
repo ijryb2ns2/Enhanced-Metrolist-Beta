@@ -29,8 +29,10 @@ import com.metrolist.shared.repository.LyricsRepository
 import com.metrolist.shared.settings.LyricsTextSizeRange
 import com.metrolist.shared.settings.PlayerBackgroundStyle
 import com.metrolist.shared.settings.Settings
+import com.metrolist.shared.ui.components.LocalAppDeviceType
 import com.metrolist.shared.ui.components.lyrics.LyricsOffsetEditor
 import com.metrolist.shared.ui.icons.MetrolistIcons
+import com.metrolist.shared.ui.utils.AppDeviceType
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import org.koin.mp.KoinPlatform
@@ -150,6 +152,21 @@ internal fun SettingsUiRegistryBuilder.registerLyricsSettings(host: SharedSettin
             ) { settings.lyricsHideStatusBarInFullscreen = it }
         }
         group("display", stringResource(Res.string.lyrics_display)) {
+            val lyricsDeviceProfileLabel =
+                stringResource(
+                    when (LocalAppDeviceType.current) {
+                        AppDeviceType.IPAD -> Res.string.lyrics_device_profile_ipad
+                        AppDeviceType.IPHONE -> Res.string.lyrics_device_profile_iphone
+                        AppDeviceType.ANDROID -> Res.string.lyrics_device_profile_android
+                        AppDeviceType.DESKTOP -> Res.string.lyrics_device_profile_desktop
+                    },
+                )
+            switch(
+                id = "lyricsFrostedArtworkBackground",
+                title = stringResource(Res.string.lyrics_frosted_artwork_background),
+                description = stringResource(Res.string.lyrics_frosted_artwork_background_desc, lyricsDeviceProfileLabel),
+                checked = settings.lyricsFrostedArtworkBackground,
+            ) { settings.lyricsFrostedArtworkBackground = it }
             val colorChoices =
                 listOf(
                     SettingsChoice("Theme", stringResource(Res.string.lyrics_color_follow_theme)),

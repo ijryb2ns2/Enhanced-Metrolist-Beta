@@ -1024,6 +1024,18 @@
     <string name="device_type_android">Android</string>
     <!-- Translators: Detected device type label for Desktop. -->
     <string name="device_type_desktop">Desktop</string>
+    <!-- Translators: Switch title enabling a translucent frosted-glass album artwork background while lyrics are open. -->
+    <string name="lyrics_frosted_artwork_background">Frosted artwork lyrics background</string>
+    <!-- Translators: Supporting description beneath the frosted artwork lyrics background switch. %1$s is the detected device and orientation profile. -->
+    <string name="lyrics_frosted_artwork_background_desc">Replace solid lyrics backgrounds with translucent frosted-glass album artwork, tuned automatically for your device (%1$s)</string>
+    <!-- Translators: Device profile label shown for iPad landscape mode in lyrics background settings. -->
+    <string name="lyrics_device_profile_ipad">iPad landscape</string>
+    <!-- Translators: Device profile label shown for iPhone portrait mode in lyrics background settings. -->
+    <string name="lyrics_device_profile_iphone">iPhone portrait</string>
+    <!-- Translators: Device profile label shown for Android devices in lyrics background settings. -->
+    <string name="lyrics_device_profile_android">Android</string>
+    <!-- Translators: Device profile label shown for Desktop devices in lyrics background settings. -->
+    <string name="lyrics_device_profile_desktop">Desktop</string>
     <!-- Translators: Switch label in the desktop Appearance settings. Matugen is the name of a program and should not be translated. -->
     <string name="matugen_colors">Matugen colors</string>
     <!-- Translators: Supporting text beneath the Matugen colors switch. Keep the file path unchanged. -->

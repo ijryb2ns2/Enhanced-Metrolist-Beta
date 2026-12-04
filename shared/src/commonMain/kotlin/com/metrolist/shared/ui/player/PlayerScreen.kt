@@ -1057,6 +1057,10 @@ fun PlayerScreen(
         canvasLayers.failed = canvasLayers.failed.filterNot { it.first == CanvasContentSource.APPLE_MUSIC.name }.toSet()
     }
     val playerBackground = Settings.shared.playerBackgroundStyle
+    val useLyricsFrostedArtwork =
+        uiState.isLyricsVisible &&
+            Settings.shared.lyricsFrostedArtworkBackground &&
+            currentSong?.displayThumbnail != null
     val useRoundedRectPlayButton = Settings.shared.useRoundedRectPlayButton
     val playPauseFocusRequester = remember { FocusRequester() }
     val lyricsFullscreen = uiState.isLyricsVisible && uiState.isLyricsExpanded
@@ -1100,6 +1104,7 @@ fun PlayerScreen(
     val textBackgroundColor by animateColorAsState(
         targetValue =
             if (
+                useLyricsFrostedArtwork ||
                 isCanvasBackdropVisible ||
                 (
                     usesFullscreenThumbnail && currentSong?.displayThumbnail != null && !uiState.isLyricsVisible &&
@@ -1487,7 +1492,15 @@ fun PlayerScreen(
 
                     if (isPlayerContentVisible && !isInPipMode && !isFullscreen) {
                         Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (queueCoversPlayer) 0f else 1f }) {
-                            if (playerBackground == PlayerBackgroundStyle.BLURRED_ARTWORK && currentSong?.displayThumbnail != null) {
+                            if (useLyricsFrostedArtwork && currentSong?.displayThumbnail != null) {
+                                PlayerBackgroundArtwork(currentSong.displayThumbnail!!, artworkCrossfade) { backgroundUrl ->
+                                    LyricsFrostedArtworkBackground(
+                                        thumbnailUrl = backgroundUrl,
+                                        isLandscape = useLandscapeLayout,
+                                        alpha = 1f,
+                                    )
+                                }
+                            } else if (playerBackground == PlayerBackgroundStyle.BLURRED_ARTWORK && currentSong?.displayThumbnail != null) {
                                 PlayerBackgroundArtwork(currentSong.displayThumbnail!!, artworkCrossfade) { backgroundUrl ->
                                     PlayerBlurredArtworkBackground(
                                         thumbnailUrl = backgroundUrl,
@@ -1513,7 +1526,7 @@ fun PlayerScreen(
                                     artworkCrossfade = artworkCrossfade,
                                 )
                             }
-                            if (playerBackground != PlayerBackgroundStyle.SOLID) {
+                            if (!useLyricsFrostedArtwork && playerBackground != PlayerBackgroundStyle.SOLID) {
                                 val hasArtwork =
                                     playerBackground == PlayerBackgroundStyle.BLURRED_ARTWORK ||
                                         playerBackground == PlayerBackgroundStyle.LIQUID

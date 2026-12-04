@@ -754,6 +754,21 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                     choices = playerBackgroundChoices,
                     selectedChoiceId = selectedBackground.name,
                 ) { settings.playerBackgroundStyle = PlayerBackgroundStyle.valueOf(it) }
+                val lyricsDeviceProfileLabel =
+                    stringResource(
+                        when (LocalAppDeviceType.current) {
+                            AppDeviceType.IPAD -> Res.string.lyrics_device_profile_ipad
+                            AppDeviceType.IPHONE -> Res.string.lyrics_device_profile_iphone
+                            AppDeviceType.ANDROID -> Res.string.lyrics_device_profile_android
+                            AppDeviceType.DESKTOP -> Res.string.lyrics_device_profile_desktop
+                        },
+                    )
+                switch(
+                    id = "lyricsFrostedArtworkBackground",
+                    title = stringResource(Res.string.lyrics_frosted_artwork_background),
+                    description = stringResource(Res.string.lyrics_frosted_artwork_background_desc, lyricsDeviceProfileLabel),
+                    checked = settings.lyricsFrostedArtworkBackground,
+                ) { settings.lyricsFrostedArtworkBackground = it }
             }
             group("progress", stringResource(Res.string.progress_bar)) {
                 choice(

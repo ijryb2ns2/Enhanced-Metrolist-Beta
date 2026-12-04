@@ -820,4 +820,10 @@
     <string name="automix_status_phrase_aligned">樂句對齊</string>
     <string name="automix_status_harmonic">調性和諧</string>
     <string name="automix_status_key_clash">調性衝突（自動縮短）</string>
+    <string name="lyrics_frosted_artwork_background">歌詞毛玻璃專輯封面背景</string>
+    <string name="lyrics_frosted_artwork_background_desc">開啟歌詞時將素色背景改為透明毛玻璃專輯封面，並自動依裝置方向最佳化（已偵測：%1$s）</string>
+    <string name="lyrics_device_profile_ipad">iPad 橫向模式</string>
+    <string name="lyrics_device_profile_iphone">iPhone 直向模式</string>
+    <string name="lyrics_device_profile_android">Android</string>
+    <string name="lyrics_device_profile_desktop">桌面版</string>
 </resources>

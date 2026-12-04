@@ -133,6 +133,7 @@ internal fun List<SettingsGroupRegistration>.prioritized(page: SettingsPageId): 
 
                 SettingsPageId.LYRICS to "display" -> {
                     listOf(
+                        "lyricsFrostedArtworkBackground",
                         "lyricsTextSize",
                         "lyricsColor",
                         "lyricsAnimation",

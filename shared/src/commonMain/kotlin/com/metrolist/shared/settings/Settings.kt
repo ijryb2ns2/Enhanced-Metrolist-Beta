@@ -60,6 +60,7 @@ import com.metrolist.shared.constants.BlockedArtistsUndoHintShownKey
 import com.metrolist.shared.constants.BlockedSongsUndoHintShownKey
 import com.metrolist.shared.constants.BlockedUsersUndoHintShownKey
 import com.metrolist.shared.constants.BlurredAppBackgroundKey
+import com.metrolist.shared.constants.LyricsFrostedArtworkBackgroundKey
 import com.metrolist.shared.constants.CacheWholeSongWhilePlayingKey
 import com.metrolist.shared.constants.CachedCollectionSortDirectionKey
 import com.metrolist.shared.constants.CachedCollectionSortKey
@@ -389,6 +390,7 @@ class Settings(
     var uiEnhancements by preference(true)
     var dynamicTheme by preference(true)
     var blurredAppBackground by preference(BlurredAppBackgroundKey, false)
+    var lyricsFrostedArtworkBackground by preference(LyricsFrostedArtworkBackgroundKey, true)
     var themeMode by preference(ThemeMode.AUTO)
     var autoPureBlack by preference(AutoPureBlackKey, false)
     var selectedThemeColor by preference(0L)

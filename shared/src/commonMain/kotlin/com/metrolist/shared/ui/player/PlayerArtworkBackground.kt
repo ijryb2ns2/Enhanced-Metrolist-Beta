@@ -80,11 +80,13 @@ import com.metrolist.shared.api.artwork.YouTubeCanvasClip
 import com.metrolist.shared.settings.PlayerBackgroundStyle
 import com.metrolist.shared.ui.components.BlurredArtworkBackground
 import com.metrolist.shared.ui.components.LiquidBackground
+import com.metrolist.shared.ui.components.LocalAppDeviceType
 import com.metrolist.shared.ui.components.LocalVisualWorkActive
 import com.metrolist.shared.ui.components.PrefetchPlayerArtwork
 import com.metrolist.shared.ui.components.images.AsyncImage
 import com.metrolist.shared.ui.components.playbackAnimationDelayMillis
 import com.metrolist.shared.ui.components.playbackAnimationOrigin
+import com.metrolist.shared.ui.utils.AppDeviceType
 import com.metrolist.shared.ui.utils.artworkHorizontalProgressiveBlur
 import com.metrolist.shared.ui.utils.supportsNativeBlur
 import com.metrolist.shared.ui.utils.toImageBitmap
@@ -244,6 +246,76 @@ internal fun PlayerBlurredArtworkBackground(
         lyricsGradient = isLyricsVisible,
         pendingScrimAlpha = 0.5f,
     )
+}
+
+/**
+ * Translucent frosted-glass album artwork background dedicated to the open-lyrics player state.
+ * Automatically adapts blur radius and directional glass depth for the native device & orientation
+ * (iPad landscape split layout vs iPhone portrait vertical layout vs Android/Desktop).
+ */
+@Composable
+internal fun LyricsFrostedArtworkBackground(
+    thumbnailUrl: String,
+    isLandscape: Boolean,
+    deviceType: AppDeviceType = LocalAppDeviceType.current,
+    alpha: Float = 1f,
+) {
+    val density = LocalDensity.current
+    val blurDp =
+        when (deviceType) {
+            AppDeviceType.IPAD -> if (isLandscape) 64.dp else 56.dp
+            AppDeviceType.IPHONE -> if (isLandscape) 52.dp else 48.dp
+            AppDeviceType.ANDROID -> if (isLandscape) 60.dp else 52.dp
+            AppDeviceType.DESKTOP -> 72.dp
+        }
+    val blurRadiusPx = with(density) { blurDp.toPx() }
+
+    Box(modifier = Modifier.fillMaxSize().alpha(alpha)) {
+        BlurredArtworkBackground(
+            url = thumbnailUrl,
+            modifier = Modifier.fillMaxSize(),
+            blurRadiusPx = blurRadiusPx,
+            scrimAlpha = 0.14f,
+            lyricsGradient = false,
+            pendingScrimAlpha = 0.42f,
+        )
+
+        // Directional frosted dark glass tint calibrated for lyrics legibility without washing out colors
+        val tintBrush =
+            if (isLandscape) {
+                // iPad / tablet landscape: left lyrics pane slightly deeper frosted tint, right controls luminous
+                Brush.horizontalGradient(
+                    0f to Color.Black.copy(alpha = 0.36f),
+                    0.50f to Color.Black.copy(alpha = 0.30f),
+                    1f to Color.Black.copy(alpha = 0.22f),
+                )
+            } else {
+                // iPhone / phone portrait: balanced vertical frost keeping lyrics center airy and bottom controls crisp
+                Brush.verticalGradient(
+                    0f to Color.Black.copy(alpha = 0.34f),
+                    0.45f to Color.Black.copy(alpha = 0.24f),
+                    1f to Color.Black.copy(alpha = 0.40f),
+                )
+            }
+        Box(modifier = Modifier.fillMaxSize().background(tintBrush))
+
+        // Subtle translucent white frosted-glass specular sheen
+        val glassSheen =
+            if (isLandscape) {
+                Brush.linearGradient(
+                    0f to Color.White.copy(alpha = 0.05f),
+                    0.48f to Color.White.copy(alpha = 0.10f),
+                    1f to Color.White.copy(alpha = 0.04f),
+                )
+            } else {
+                Brush.verticalGradient(
+                    0f to Color.White.copy(alpha = 0.10f),
+                    0.42f to Color.White.copy(alpha = 0.04f),
+                    1f to Color.White.copy(alpha = 0.07f),
+                )
+            }
+        Box(modifier = Modifier.fillMaxSize().background(glassSheen))
+    }
 }
 
 @Composable
