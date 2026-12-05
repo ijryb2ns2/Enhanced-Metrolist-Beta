@@ -1,15 +1,20 @@
 package com.metrolist.shared.ui.components
 
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
@@ -141,20 +146,29 @@ fun appBackdropDetailPaneContainerColor(fallback: Color): Color =
     }
 
 private val googleThumbSizeRegex = Regex("=w\\d+-h\\d+")
+private val googleSquareSizeRegex = Regex("=s\\d+(?=[-&?]|$)")
+private val appleThumbSizeRegex = Regex("/\\d+x\\d+bb(?=[./?]|$)")
 
-private fun highResArtworkUrl(url: String?): String? {
+internal fun highResArtworkUrl(url: String?): String? {
     if (url.isNullOrBlank()) return url
-    return if (url.contains("googleusercontent.com") || url.contains("ggpht.com")) {
-        googleThumbSizeRegex.replace(url, "=w1200-h1200")
-    } else {
-        url
+    return when {
+        url.contains("googleusercontent.com") || url.contains("ggpht.com") -> {
+            val widthUpgraded = googleThumbSizeRegex.replace(url, "=w1200-h1200")
+            if (widthUpgraded != url) widthUpgraded else googleSquareSizeRegex.replace(url, "=s1200")
+        }
+
+        url.contains("mzstatic.com") -> {
+            appleThumbSizeRegex.replace(url, "/1200x1200bb")
+        }
+
+        else -> url
     }
 }
 
 /**
- * Full-resolution album artwork layer with native GPU blur (0dp..36dp).
- * Unlike the 128px downscaled liquid shader, this preserves sharp recognizable album cover
- * details while letting the user dial in anything from crystal-clear glass to soft frost.
+ * Full-resolution album artwork layer with native GPU blur (0dp..48dp), smart alignment, and vibrancy.
+ * Unlike the 128px downscaled liquid shader, this preserves crisp Retina color fidelity and avoids
+ * chopping portrait heads/faces on landscape displays.
  */
 @Composable
 internal fun CrispGlassArtworkImage(
@@ -162,10 +176,13 @@ internal fun CrispGlassArtworkImage(
     blurRadiusPx: Float,
     modifier: Modifier = Modifier,
     crossfade: Boolean = true,
+    alignment: Alignment = Alignment.Center,
+    saturation: Float = 1f,
 ) {
     val resolvedUrl = highResArtworkUrl(thumbnailUrl)
     if (supportsNativeBlur()) {
         val applyBlur = blurRadiusPx > 0.5f
+        val blurOverscanScale = if (applyBlur) (1f + (blurRadiusPx / 900f).coerceIn(0.01f, 0.05f)) else 1f
         val drawLayer: @Composable (String?) -> Unit = { url ->
             if (!url.isNullOrBlank()) {
                 AsyncImage(
@@ -173,6 +190,8 @@ internal fun CrispGlassArtworkImage(
                     previewUrl = thumbnailUrl.takeIf { it != url },
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
+                    alignment = alignment,
+                    saturation = saturation,
                     modifier =
                         Modifier
                             .fillMaxSize()
@@ -180,8 +199,8 @@ internal fun CrispGlassArtworkImage(
                                 if (applyBlur) {
                                     Modifier
                                         .graphicsLayer {
-                                            scaleX = 1.04f
-                                            scaleY = 1.04f
+                                            scaleX = blurOverscanScale
+                                            scaleY = blurOverscanScale
                                         }.nativeBlurCompat(blurRadiusPx, enabled = true)
                                 } else {
                                     Modifier
@@ -258,12 +277,28 @@ fun AppArtworkBackdrop(
             1f to Color.White.copy(alpha = sheen * 0.72f),
         )
 
-    Box(modifier = modifier.background(surface)) {
+    val metrics = rememberArtworkSmartMetrics(thumbnailUrl)
+    val animatedVerticalBias by animateFloatAsState(
+        targetValue = metrics.landscapeVerticalBias,
+        animationSpec = tween(320),
+        label = "appBackdropVerticalBias",
+    )
+
+    BoxWithConstraints(modifier = modifier.background(surface)) {
+        val isWide = maxWidth > maxHeight
+        val smartAlignment =
+            if (isWide) {
+                BiasAlignment(0f, animatedVerticalBias)
+            } else {
+                BiasAlignment(0f, -0.15f)
+            }
         CrispGlassArtworkImage(
             thumbnailUrl = thumbnailUrl,
             blurRadiusPx = blurRadiusPx,
             modifier = Modifier.fillMaxSize(),
             crossfade = true,
+            alignment = smartAlignment,
+            saturation = 1.06f,
         )
         Box(
             modifier =
@@ -294,7 +329,7 @@ fun AlbumArtworkBackdrop(
         Box(modifier = modifier.background(surface))
         return
     }
-    val useCustomGlass = Settings.shared.blurredAppBackgroundEnabled
+    val useCustomGlass = Settings.shared.blurredAppBackground
     val profile =
         if (useCustomGlass) {
             backdropProfileFor(
@@ -338,13 +373,28 @@ fun AlbumArtworkBackdrop(
             0.45f to Color.White.copy(alpha = sheen * 0.25f),
             1f to Color.White.copy(alpha = sheen * 0.65f),
         )
+    val metrics = rememberArtworkSmartMetrics(thumbnailUrl)
+    val animatedVerticalBias by animateFloatAsState(
+        targetValue = metrics.landscapeVerticalBias,
+        animationSpec = tween(320),
+        label = "albumBackdropVerticalBias",
+    )
 
-    Box(modifier = modifier.background(surface)) {
+    BoxWithConstraints(modifier = modifier.background(surface)) {
+        val isWide = maxWidth > maxHeight
+        val smartAlignment =
+            if (isWide) {
+                BiasAlignment(0f, animatedVerticalBias)
+            } else {
+                BiasAlignment(0f, -0.15f)
+            }
         CrispGlassArtworkImage(
             thumbnailUrl = thumbnailUrl,
             blurRadiusPx = blurRadiusPx,
             modifier = Modifier.fillMaxSize(),
             crossfade = true,
+            alignment = smartAlignment,
+            saturation = 1.08f,
         )
         Box(
             modifier =

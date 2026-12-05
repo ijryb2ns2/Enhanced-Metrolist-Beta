@@ -45,6 +45,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
@@ -84,6 +85,7 @@ import com.metrolist.shared.ui.components.LiquidBackground
 import com.metrolist.shared.ui.components.LocalAppDeviceType
 import com.metrolist.shared.ui.components.LocalVisualWorkActive
 import com.metrolist.shared.ui.components.PrefetchPlayerArtwork
+import com.metrolist.shared.ui.components.rememberArtworkSmartMetrics
 import com.metrolist.shared.ui.components.images.AsyncImage
 import com.metrolist.shared.ui.components.playbackAnimationDelayMillis
 import com.metrolist.shared.ui.components.playbackAnimationOrigin
@@ -251,9 +253,14 @@ internal fun PlayerBlurredArtworkBackground(
 }
 
 /**
- * Translucent frosted-glass album artwork background dedicated to the open-lyrics player state.
- * Automatically adapts blur radius and directional glass depth for the native device & orientation
- * (iPad landscape split layout vs iPhone portrait vertical layout vs Android/Desktop).
+ * Smart auto-adaptive frosted-glass album artwork background for the open-lyrics player state.
+ * - Automatically detects upper-third portrait subjects (e.g. artist heads/faces) so landscape
+ *   displays never crop heads off the top edge.
+ * - Calibrates GPU blur to skip the awkward 3-6dp "out-of-focus photo" zone: 0% renders a sharp
+ *   full-resolution cover while >0% transitions smoothly into silky Apple Music-style frosted bokeh
+ *   with subtle vibrancy lift.
+ * - Dynamically measures lyrics-zone luminance so bright covers automatically gain localized dark
+ *   contrast protection behind the lyrics while dark covers remain rich and open.
  */
 @Composable
 internal fun LyricsFrostedArtworkBackground(
@@ -265,23 +272,51 @@ internal fun LyricsFrostedArtworkBackground(
     val density = LocalDensity.current
     val transparency = com.metrolist.shared.settings.Settings.shared.lyricsFrostedArtworkTransparency.coerceIn(0f, 1f)
     val blurSetting = com.metrolist.shared.settings.Settings.shared.lyricsFrostedArtworkBlur.coerceIn(0f, 1f)
+    val metrics = rememberArtworkSmartMetrics(thumbnailUrl)
+    val animatedVerticalBias by animateFloatAsState(
+        targetValue = if (isLandscape) metrics.landscapeVerticalBias else -0.15f,
+        animationSpec = tween(320),
+        label = "lyricsArtworkVerticalBias",
+    )
+    val targetLyricsLuminance = if (isLandscape) metrics.landscapeLyricsLuminance else metrics.portraitLyricsLuminance
+    val animatedLyricsLuminance by animateFloatAsState(
+        targetValue = targetLyricsLuminance,
+        animationSpec = tween(320),
+        label = "lyricsArtworkLuminance",
+    )
 
     val deviceBlurScale =
         when (deviceType) {
             AppDeviceType.IPAD -> if (isLandscape) 1.0f else 0.92f
-            AppDeviceType.IPHONE -> 0.85f
-            AppDeviceType.ANDROID -> 0.92f
+            AppDeviceType.IPHONE -> 0.88f
+            AppDeviceType.ANDROID -> 0.94f
             AppDeviceType.DESKTOP -> 1.05f
         }
-    // Full-resolution GPU blur calibrated for Retina displays:
-    // 0% = 0dp (razor-sharp clear album cover), 20% default = ~4.4dp subtle glass ("微微的"), 100% = 22dp soft frost.
-    val blurDp = (blurSetting * 22f * deviceBlurScale).coerceIn(0f, 26f).dp
+    // 0% = 0dp crystal sharp original cover; >0% skips the muddy 3-6dp "out-of-focus" zone and enters
+    // smooth frosted-glass bokeh (14dp..46dp) so faces/textures melt cleanly behind lyrics.
+    val blurDp =
+        if (blurSetting <= 0.02f) {
+            0.dp
+        } else {
+            val t = ((blurSetting - 0.02f) / 0.98f).coerceIn(0f, 1f)
+            (lerp(14f, 46f, t) * deviceBlurScale).coerceIn(12f, 52f).dp
+        }
     val blurRadiusPx = with(density) { blurDp.toPx() }
+    val vibrancySaturation = if (blurDp > 0.dp) 1.16f else 1.04f
 
-    // Higher transparency (1f) = ultra-clear glass pane (~0.02-0.06); lower (0f) = deeper dark frosted glass (~0.40-0.58)
-    val tintAlphaHigh = lerp(0.58f, 0.06f, transparency).coerceIn(0.03f, 0.64f)
-    val tintAlphaMid = lerp(0.48f, 0.04f, transparency).coerceIn(0.02f, 0.54f)
-    val tintAlphaLow = lerp(0.38f, 0.02f, transparency).coerceIn(0.01f, 0.44f)
+    // Auto-adaptive luminance boost: bright covers (e.g. white/pastel shirts or skies) gain localized
+    // dark readability protection over the lyrics pane; dark covers stay rich without muddying.
+    val brightCoverFactor = ((animatedLyricsLuminance - 0.22f) / 0.56f).coerceIn(0f, 1f)
+    val autoLyricsBoost = brightCoverFactor * 0.36f
+    val autoControlsBoost = brightCoverFactor * 0.20f
+
+    val baseLyricsTint = lerp(0.62f, 0.20f, transparency)
+    val baseMidTint = lerp(0.50f, 0.14f, transparency)
+    val baseControlsTint = lerp(0.38f, 0.10f, transparency)
+
+    val tintAlphaHigh = (baseLyricsTint + autoLyricsBoost).coerceIn(0.18f, 0.78f)
+    val tintAlphaMid = (baseMidTint + autoLyricsBoost * 0.65f).coerceIn(0.12f, 0.66f)
+    val tintAlphaLow = (baseControlsTint + autoControlsBoost).coerceIn(0.08f, 0.52f)
 
     Box(modifier = Modifier.fillMaxSize().alpha(alpha)) {
         CrispGlassArtworkImage(
@@ -289,39 +324,44 @@ internal fun LyricsFrostedArtworkBackground(
             blurRadiusPx = blurRadiusPx,
             modifier = Modifier.fillMaxSize(),
             crossfade = true,
+            alignment = BiasAlignment(0f, animatedVerticalBias),
+            saturation = vibrancySaturation,
         )
 
-        // Subtle directional frosted dark glass tint calibrated for lyrics readability while keeping album art crystal clear
+        // Adaptive directional dark frosted scrim: focuses readability contrast under the lyrics pane
+        // while keeping the album artwork luminous and clean.
         val tintBrush =
             if (isLandscape) {
                 Brush.horizontalGradient(
-                    0f to Color.Black.copy(alpha = tintAlphaHigh),
-                    0.50f to Color.Black.copy(alpha = tintAlphaMid),
-                    1f to Color.Black.copy(alpha = tintAlphaLow),
+                    0.00f to Color.Black.copy(alpha = tintAlphaHigh),
+                    0.46f to Color.Black.copy(alpha = tintAlphaHigh * 0.92f),
+                    0.64f to Color.Black.copy(alpha = tintAlphaMid),
+                    1.00f to Color.Black.copy(alpha = tintAlphaLow),
                 )
             } else {
                 Brush.verticalGradient(
-                    0f to Color.Black.copy(alpha = tintAlphaMid),
-                    0.45f to Color.Black.copy(alpha = tintAlphaLow),
-                    1f to Color.Black.copy(alpha = tintAlphaHigh),
+                    0.00f to Color.Black.copy(alpha = tintAlphaMid),
+                    0.22f to Color.Black.copy(alpha = tintAlphaHigh),
+                    0.78f to Color.Black.copy(alpha = tintAlphaHigh),
+                    1.00f to Color.Black.copy(alpha = tintAlphaHigh * 1.05f),
                 )
             }
         Box(modifier = Modifier.fillMaxSize().background(tintBrush))
 
-        // Delicate frosted-glass specular sheen
-        val sheenPeak = lerp(0.12f, 0.06f, transparency)
+        // Subtle glass specular highlight (attenuated automatically on bright covers to avoid washout)
+        val sheenPeak = lerp(0.09f, 0.04f, transparency) * (1f - brightCoverFactor * 0.65f)
         val glassSheen =
             if (isLandscape) {
                 Brush.linearGradient(
-                    0f to Color.White.copy(alpha = sheenPeak * 0.55f),
-                    0.48f to Color.White.copy(alpha = sheenPeak),
-                    1f to Color.White.copy(alpha = sheenPeak * 0.45f),
+                    0f to Color.White.copy(alpha = sheenPeak * 0.45f),
+                    0.50f to Color.White.copy(alpha = sheenPeak),
+                    1f to Color.White.copy(alpha = sheenPeak * 0.35f),
                 )
             } else {
                 Brush.verticalGradient(
                     0f to Color.White.copy(alpha = sheenPeak),
-                    0.42f to Color.White.copy(alpha = sheenPeak * 0.35f),
-                    1f to Color.White.copy(alpha = sheenPeak * 0.65f),
+                    0.45f to Color.White.copy(alpha = sheenPeak * 0.30f),
+                    1f to Color.White.copy(alpha = sheenPeak * 0.55f),
                 )
             }
         Box(modifier = Modifier.fillMaxSize().background(glassSheen))
