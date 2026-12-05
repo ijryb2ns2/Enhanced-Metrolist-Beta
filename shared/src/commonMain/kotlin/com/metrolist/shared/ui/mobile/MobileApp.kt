@@ -121,6 +121,8 @@ import com.metrolist.shared.generated.resources.account
 import com.metrolist.shared.generated.resources.action_login
 import com.metrolist.shared.generated.resources.action_not_now
 import com.metrolist.shared.generated.resources.added_songs_to_playlist
+import com.metrolist.shared.generated.resources.ai_assistant_tab
+import com.metrolist.shared.generated.resources.ai_assistant_title
 import com.metrolist.shared.generated.resources.app_font_import_custom
 import com.metrolist.shared.generated.resources.app_font_picker_desc
 import com.metrolist.shared.generated.resources.app_font_reset
@@ -427,6 +429,7 @@ fun MobileApp(
             if (Settings.shared.showBottomNavHome) add(MobileRoute.Home)
             if (Settings.shared.showBottomNavSearch) add(MobileRoute.Search)
             if (Settings.shared.showBottomNavLibrary) add(MobileRoute.Library)
+            if (Settings.shared.aiAssistantEnabled && Settings.shared.aiAssistantShowNavTab) add(MobileRoute.AiAssistant)
             if (isEmpty()) add(MobileRoute.EasterEgg)
         }
     val defaultTab =
@@ -790,6 +793,12 @@ fun MobileApp(
                 MetrolistIcons.Filled.LibraryMusic,
             ),
             AdaptiveNavigationItem<MobileRoute>(
+                MobileRoute.AiAssistant,
+                stringResource(Res.string.ai_assistant_tab),
+                MetrolistIcons.Outlined.AutoAwesome,
+                MetrolistIcons.Outlined.AutoAwesome,
+            ),
+            AdaptiveNavigationItem<MobileRoute>(
                 MobileRoute.EasterEgg,
                 stringResource(Res.string.mysterious_fourth_tab),
                 MetrolistIcons.Filled.QuestionMark,
@@ -844,6 +853,7 @@ fun MobileApp(
                     (
                         selectedTab == MobileRoute.Home ||
                             selectedTab == MobileRoute.Library ||
+                            selectedTab == MobileRoute.AiAssistant ||
                             selectedTab == MobileRoute.EasterEgg
                     )
             if (appBackdropActive) {
@@ -897,6 +907,10 @@ fun MobileApp(
                                                     stringResource(Res.string.filter_library)
                                                 }
 
+                                                MobileRoute.AiAssistant -> {
+                                                    stringResource(Res.string.ai_assistant_title)
+                                                }
+
                                                 MobileRoute.EasterEgg -> {
                                                     stringResource(Res.string.mysterious_fourth_tab)
                                                 }
@@ -922,6 +936,18 @@ fun MobileApp(
                                             Icon(
                                                 MetrolistIcons.Outlined.Settings,
                                                 contentDescription = stringResource(Res.string.devtools_title),
+                                                modifier = Modifier.size(24.dp),
+                                            )
+                                        }
+                                    }
+                                    if (Settings.shared.aiAssistantEnabled &&
+                                        !Settings.shared.aiAssistantShowNavTab &&
+                                        selectedTab != MobileRoute.AiAssistant
+                                    ) {
+                                        IconButton(onClick = { open(MobileRoute.AiAssistant) }, shapes = IconButtonDefaults.shapes()) {
+                                            Icon(
+                                                MetrolistIcons.Outlined.AutoAwesome,
+                                                contentDescription = stringResource(Res.string.ai_assistant_title),
                                                 modifier = Modifier.size(24.dp),
                                             )
                                         }
@@ -1323,6 +1349,21 @@ fun MobileApp(
                                 )
                             }
 
+                            MobileRoute.AiAssistant -> {
+                                MobileAiAssistantScreen(
+                                    database = database,
+                                    playbackController = playbackController,
+                                    currentSong = playerState.currentSong,
+                                    queue = playerState.queue,
+                                    bottomContentPadding = playerContentPadding,
+                                    onFeedback = { message -> scope.launch { snackbarHostState.showSnackbar(message) } },
+                                    onOpenPlayer = { setPlayerVisible(true) },
+                                    onPlaylistSaved = { libraryViewModel.refresh(force = true) },
+                                    onBack = if (routeStack.isNotEmpty()) ::back else null,
+                                    modifier = Modifier.fillMaxSize().padding(routePadding),
+                                )
+                            }
+
                             MobileRoute.EasterEgg -> {
                                 Box(
                                     modifier = Modifier.fillMaxSize().padding(padding),
@@ -1457,6 +1498,7 @@ fun MobileApp(
                                                 addAll(
                                                     listOf(
                                                         SettingsPageId.APPEARANCE,
+                                                        SettingsPageId.AI_ASSISTANT,
                                                         SettingsPageId.FONTS,
                                                         SettingsPageId.PLAYER,
                                                         SettingsPageId.CONTENT,

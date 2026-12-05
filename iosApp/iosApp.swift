@@ -7,6 +7,9 @@ import AVFoundation
 import BackgroundTasks
 import Combine
 import Foundation
+#if canImport(FoundationModels)
+import FoundationModels
+#endif
 import MediaPlayer
 import Sentry
 import Shared
@@ -25,6 +28,7 @@ struct MetrolistApp: App {
         }
         configureAppAudioSession()
         IosNowPlayingAnimatedArtworkBridge.shared.register(provider: IosNowPlayingAnimatedArtworkHost())
+        OnDeviceAiBridge.shared.register(provider: IosAppleFoundationModelHost())
         IosNowPlayingWidget.shared.register(reloader: WidgetTimelineReloader())
         if #available(iOS 17.0, *) {
             PlaybackControlIntent.handler = { IosNowPlayingWidget.shared.handle(command: $0) }
@@ -567,5 +571,45 @@ private final class OnceCompletion<Value> {
         completion = nil
         lock.unlock()
         handler?(value)
+    }
+}
+
+private final class IosAppleFoundationModelHost: NSObject, OnDeviceAiProvider {
+    var isAvailable: Bool {
+        #if canImport(FoundationModels)
+        if #available(iOS 26.0, *) {
+            if case .available = SystemLanguageModel.default.availability {
+                return true
+            }
+        }
+        #endif
+        return false
+    }
+
+    var engineName: String {
+        "Apple Intelligence"
+    }
+
+    func generate(instructions: String, prompt: String, onComplete: @escaping (String?) -> Void) {
+        let done = OnceCompletion<String?>(onComplete)
+        #if canImport(FoundationModels)
+        if #available(iOS 26.0, *) {
+            guard case .available = SystemLanguageModel.default.availability else {
+                done.call(nil)
+                return
+            }
+            Task.detached(priority: .userInitiated) {
+                do {
+                    let session = LanguageModelSession(instructions: instructions)
+                    let response = try await session.respond(to: prompt)
+                    done.call(response.content)
+                } catch {
+                    done.call(nil)
+                }
+            }
+            return
+        }
+        #endif
+        done.call(nil)
     }
 }

@@ -22,6 +22,8 @@ internal sealed interface MobileRoute {
 
     data object Library : MobileRoute
 
+    data object AiAssistant : MobileRoute
+
     data object EasterEgg : MobileRoute
 
     data class Settings(
@@ -347,6 +349,7 @@ internal val MobileRoute.motionScreen: Screen
             MobileRoute.Home -> Screen.Home
             MobileRoute.Search -> Screen.Search
             MobileRoute.Library -> Screen.Library
+            MobileRoute.AiAssistant -> Screen.AiAssistant
             MobileRoute.EasterEgg -> Screen.EasterEgg
             is MobileRoute.Settings -> Screen.Settings
             MobileRoute.History -> Screen.History

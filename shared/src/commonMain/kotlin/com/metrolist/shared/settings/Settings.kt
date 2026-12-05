@@ -16,6 +16,9 @@ import com.metrolist.shared.auth.hasSupportedYouTubeAuthCookie
 import com.metrolist.shared.backup.AutoBackupFrequency
 import com.metrolist.shared.constants.ActiveLyricsAboveArtworkKey
 import com.metrolist.shared.constants.ActiveLyricsTextPositionKey
+import com.metrolist.shared.constants.AiAssistantEnabledKey
+import com.metrolist.shared.constants.AiAssistantShowNavTabKey
+import com.metrolist.shared.constants.AiAssistantUseAppleModelKey
 import com.metrolist.shared.constants.AiSlopBlocklistCacheKey
 import com.metrolist.shared.constants.AiSlopBlocklistUpdatedAtKey
 import com.metrolist.shared.constants.AlbumFilter
@@ -679,6 +682,9 @@ class Settings(
     var showBottomNavHome by preference(ShowBottomNavHomeKey, true)
     var showBottomNavSearch by preference(ShowBottomNavSearchKey, true)
     var showBottomNavLibrary by preference(ShowBottomNavLibraryKey, true)
+    var aiAssistantEnabled by preference(AiAssistantEnabledKey, false)
+    var aiAssistantShowNavTab by preference(AiAssistantShowNavTabKey, true)
+    var aiAssistantUseAppleModel by preference(AiAssistantUseAppleModelKey, true)
     var speedDialArtworkRefreshTimes by blobPreference(SpeedDialArtworkRefreshTimesKey)
     var speedDialSurprisePinned by preference(SpeedDialSurprisePinnedKey, false)
 

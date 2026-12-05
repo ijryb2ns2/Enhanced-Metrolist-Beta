@@ -465,6 +465,21 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                     settings.defaultOpenTab =
                         normalizeDefaultOpenTab(settings.defaultOpenTab, settings.showBottomNavHome, settings.showBottomNavSearch, it)
                 }
+                if (SettingsPageId.AI_ASSISTANT in host.availablePages) {
+                    switch(
+                        id = "showAiTab",
+                        title = stringResource(Res.string.ai_assistant_title),
+                        description = stringResource(Res.string.ai_assistant_show_nav_tab_desc),
+                        checked = settings.aiAssistantEnabled && settings.aiAssistantShowNavTab,
+                    ) { enabled ->
+                        if (enabled) {
+                            settings.aiAssistantEnabled = true
+                            settings.aiAssistantShowNavTab = true
+                        } else {
+                            settings.aiAssistantShowNavTab = false
+                        }
+                    }
+                }
                 val tabChoices =
                     buildList {
                         if (settings.showBottomNavHome) add(SettingsChoice("HOME", stringResource(Res.string.home)))
