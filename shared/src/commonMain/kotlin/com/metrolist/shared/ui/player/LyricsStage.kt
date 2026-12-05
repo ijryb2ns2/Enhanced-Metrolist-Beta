@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,11 +35,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -60,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -67,31 +64,37 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.metrolist.shared.api.lyrics.LyricsUtils
 import com.metrolist.shared.generated.resources.Res
-import com.metrolist.shared.generated.resources.album_art
+import com.metrolist.shared.generated.resources.ambient_glow
 import com.metrolist.shared.generated.resources.automix
 import com.metrolist.shared.generated.resources.close
 import com.metrolist.shared.generated.resources.lyrics
 import com.metrolist.shared.generated.resources.lyrics_not_found
 import com.metrolist.shared.generated.resources.lyrics_stage_style
-import com.metrolist.shared.generated.resources.more_options
-import com.metrolist.shared.generated.resources.unknown
-import com.metrolist.shared.model.ArtistTiny
+import com.metrolist.shared.generated.resources.next
+import com.metrolist.shared.generated.resources.pause
+import com.metrolist.shared.generated.resources.play
+import com.metrolist.shared.generated.resources.previous
+import com.metrolist.shared.generated.resources.queue
+import com.metrolist.shared.generated.resources.settings
+import com.metrolist.shared.generated.resources.skip_back_15
+import com.metrolist.shared.generated.resources.skip_forward_15
+import com.metrolist.shared.generated.resources.switch_to_audio
+import com.metrolist.shared.generated.resources.switch_to_video
 import com.metrolist.shared.model.LyricsEntry
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.LocalIsTv
 import com.metrolist.shared.ui.components.FloatingVocalControlPill
-import com.metrolist.shared.ui.components.VintagePlayerControls
-import com.metrolist.shared.ui.components.images.AsyncImage
 import com.metrolist.shared.ui.components.lyrics.rememberCaptionLyricsPositionState
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.viewmodels.PlayerViewModel
@@ -114,9 +117,6 @@ internal fun LyricsStageScreen(
     isPlaying: Boolean,
     duration: Long,
     songId: String?,
-    songTitle: String?,
-    artists: List<ArtistTiny>?,
-    artworkUrl: String?,
     isLive: Boolean,
     isCasting: Boolean,
     isBuffering: Boolean,
@@ -126,6 +126,9 @@ internal fun LyricsStageScreen(
     onClose: () -> Unit,
     onHideLyrics: () -> Unit,
     onShowPlayerMenu: () -> Unit,
+    onToggleVideo: (() -> Unit)? = null,
+    videoModeActive: Boolean = false,
+    onOpenQueue: () -> Unit = {},
     onNavigateToArtist: (String) -> Unit,
     motionBackground: (@Composable (Modifier) -> Unit)? = null,
     motionBackgroundReady: Boolean = false,
@@ -326,90 +329,6 @@ internal fun LyricsStageScreen(
             }
         }
 
-        AnimatedVisibility(
-            visible = controlsVisible,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.align(Alignment.TopCenter),
-        ) {
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .windowInsetsPadding(WindowInsets.safeDrawing)
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(
-                    onClick = onClose,
-                    shapes = IconButtonDefaults.shapes(shape = CircleShape),
-                    modifier = Modifier.focusedPlayerBorder(CircleShape),
-                ) {
-                    Icon(
-                        imageVector = MetrolistIcons.Default.Close,
-                        contentDescription = stringResource(Res.string.close),
-                        modifier = Modifier.size(24.dp),
-                        tint = Color.White,
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = {
-                            Settings.shared.lyricsStageStyle = (stageStyle.id + 1) % StageStyle.entries.size
-                        },
-                        shapes = IconButtonDefaults.shapes(shape = CircleShape),
-                        modifier = Modifier.focusedPlayerBorder(CircleShape),
-                    ) {
-                        Icon(
-                            imageVector = MetrolistIcons.Outlined.Palette,
-                            contentDescription = stringResource(Res.string.lyrics_stage_style),
-                            modifier = Modifier.size(24.dp),
-                            tint = accent,
-                        )
-                    }
-                    if (onShowAutoMixEditor != null) {
-                        IconButton(
-                            onClick = onShowAutoMixEditor,
-                            shapes = IconButtonDefaults.shapes(shape = CircleShape),
-                            modifier = Modifier.focusedPlayerBorder(CircleShape),
-                        ) {
-                            Icon(
-                                imageVector = MetrolistIcons.Outlined.AutoAwesome,
-                                contentDescription = stringResource(Res.string.automix),
-                                modifier = Modifier.size(24.dp),
-                                tint = accent,
-                            )
-                        }
-                    }
-                    IconButton(
-                        onClick = onHideLyrics,
-                        shapes = IconButtonDefaults.shapes(shape = CircleShape),
-                        modifier = Modifier.focusedPlayerBorder(CircleShape),
-                    ) {
-                        Icon(
-                            imageVector = MetrolistIcons.Outlined.Lyrics,
-                            contentDescription = stringResource(Res.string.lyrics),
-                            modifier = Modifier.size(24.dp),
-                            tint = accent,
-                        )
-                    }
-                    IconButton(
-                        onClick = onShowPlayerMenu,
-                        shapes = IconButtonDefaults.shapes(shape = CircleShape),
-                        modifier = Modifier.focusedPlayerBorder(CircleShape),
-                    ) {
-                        Icon(
-                            imageVector = MetrolistIcons.Default.MoreVert,
-                            contentDescription = stringResource(Res.string.more_options),
-                            modifier = Modifier.size(24.dp),
-                            tint = Color.White,
-                        )
-                    }
-                }
-            }
-        }
-
         FloatingVocalControlPill(
             textColor = Color.White,
             visible = true,
@@ -423,199 +342,249 @@ internal fun LyricsStageScreen(
             visible = controlsVisible,
             enter = fadeIn(),
             exit = fadeOut(),
-            modifier = Modifier.align(Alignment.BottomCenter),
+            modifier =
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(bottom = 20.dp),
         ) {
-            StageControls(
+            StageControlCluster(
                 viewModel = viewModel,
-                songTitle = songTitle,
-                artists = artists,
-                artworkUrl = artworkUrl,
                 isPlaying = isPlaying,
                 isPlaybackLoading = isPlaybackLoading,
-                duration = duration,
+                isLive = isLive,
                 canControlPlayback = canControlPlayback,
+                canSeek = canControlPlayback && !isLive,
                 accentColor = accent,
                 compact = compactControls,
                 playPauseFocusRequester = playPauseFocusRequester,
-                onNavigateToArtist = onNavigateToArtist,
+                videoModeActive = videoModeActive,
+                onToggleVideo = onToggleVideo,
+                onOpenQueue = onOpenQueue,
+                onShowPlayerMenu = onShowPlayerMenu,
+                onShowAutoMixEditor = onShowAutoMixEditor,
+                onExitStage = onHideLyrics,
             )
+        }
+
+        val hairlinePosition by viewModel.currentPosition.collectWhilePlayerActive()
+        val hairlineFraction = if (duration > 0) (hairlinePosition.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
+        Canvas(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp)) {
+            val y = size.height / 2f
+            drawLine(Color.White.copy(alpha = 0.14f), Offset(0f, y), Offset(size.width, y), strokeWidth = size.height)
+            drawLine(accent, Offset(0f, y), Offset(size.width * hairlineFraction, y), strokeWidth = size.height)
         }
     }
 }
 
+/** The stage's only chrome: two centred rows of circular controls over the artwork. */
 @Composable
-private fun StageControls(
+private fun StageControlCluster(
     viewModel: PlayerViewModel,
-    songTitle: String?,
-    artists: List<ArtistTiny>?,
-    artworkUrl: String?,
     isPlaying: Boolean,
     isPlaybackLoading: Boolean,
-    duration: Long,
     isLive: Boolean,
     canControlPlayback: Boolean,
+    canSeek: Boolean,
     accentColor: Color,
     compact: Boolean,
     playPauseFocusRequester: FocusRequester,
-    onNavigateToArtist: (String) -> Unit,
+    videoModeActive: Boolean,
+    onToggleVideo: (() -> Unit)?,
+    onOpenQueue: () -> Unit,
+    onShowPlayerMenu: () -> Unit,
+    onShowAutoMixEditor: (() -> Unit)?,
+    onExitStage: () -> Unit,
 ) {
-    val onSkipPrevious: (() -> Unit)? = if (canControlPlayback) ({ viewModel.previous() }) else null
-    val onSkipNext: (() -> Unit)? = if (canControlPlayback) ({ viewModel.next() }) else null
-
-    if (compact) {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            StageSongInfo(
-                songTitle = songTitle,
-                artists = artists,
-                artworkUrl = artworkUrl,
-                artworkSize = 40.dp,
-                onNavigateToArtist = onNavigateToArtist,
-                modifier = Modifier.weight(1f),
+    val circle = if (compact) 40.dp else 48.dp
+    val glyph = if (compact) 18.dp else 22.dp
+    val playSize = if (compact) 52.dp else 62.dp
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (canSeek) {
+                StageCircleButton(
+                    icon = MetrolistIcons.Outlined.Replay,
+                    overlayText = "15",
+                    contentDescription = stringResource(Res.string.skip_back_15),
+                    size = circle,
+                    iconSize = glyph,
+                    onClick = { viewModel.seekToPosition((viewModel.currentPositionMs() - 15_000L).coerceAtLeast(0L)) },
+                )
+            }
+            StageCircleButton(
+                icon = MetrolistIcons.Filled.SkipPrevious,
+                contentDescription = stringResource(Res.string.previous),
+                size = circle,
+                iconSize = glyph,
+                enabled = canControlPlayback,
+                onClick = { viewModel.previous() },
             )
-            Box(modifier = Modifier.width(176.dp)) {
-                VintagePlayerControls(
-                    text = vintagePlayerControlsText(),
-                    isPlaying = isPlaying,
-                    isLoading = isPlaybackLoading,
-                    onSkipPrevious = onSkipPrevious,
-                    onTogglePlay = viewModel::togglePlayPause,
-                    onSkipNext = onSkipNext,
-                    sideButtonColor = Color.White,
-                    buttonSize = 48.dp,
-                    iconSize = 32.dp,
-                    playButtonSize = 56.dp,
-                    playIconSize = 36.dp,
-                    spacing = 4.dp,
-                    playPauseFocusRequester = playPauseFocusRequester,
-                    modifier = Modifier.fillMaxWidth(),
+            Box(
+                modifier =
+                    Modifier
+                        .size(playSize)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.16f))
+                        .focusRequester(playPauseFocusRequester)
+                        .clickable(enabled = canControlPlayback) { viewModel.togglePlayPause() },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (isPlaybackLoading) {
+                    LoadingIndicator(color = Color.White, modifier = Modifier.size(playSize * 0.45f))
+                } else {
+                    Icon(
+                        imageVector = if (isPlaying) MetrolistIcons.Filled.Pause else MetrolistIcons.Filled.PlayArrow,
+                        contentDescription = stringResource(if (isPlaying) Res.string.pause else Res.string.play),
+                        modifier = Modifier.size(playSize * 0.42f),
+                        tint = Color.White,
+                    )
+                }
+            }
+            StageCircleButton(
+                icon = MetrolistIcons.Filled.SkipNext,
+                contentDescription = stringResource(Res.string.next),
+                size = circle,
+                iconSize = glyph,
+                enabled = canControlPlayback,
+                onClick = { viewModel.next() },
+            )
+            if (canSeek) {
+                StageCircleButton(
+                    icon = MetrolistIcons.Outlined.Replay,
+                    iconModifier = Modifier.graphicsLayer { rotationY = 180f },
+                    overlayText = "15",
+                    contentDescription = stringResource(Res.string.skip_forward_15),
+                    size = circle,
+                    iconSize = glyph,
+                    onClick = { viewModel.seekToPosition(viewModel.currentPositionMs() + 15_000L) },
                 )
             }
         }
-    } else {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(horizontal = 24.dp, vertical = 12.dp),
-        ) {
-            StageSongInfo(
-                songTitle = songTitle,
-                artists = artists,
-                artworkUrl = artworkUrl,
-                artworkSize = 52.dp,
-                onNavigateToArtist = onNavigateToArtist,
-                modifier = Modifier.fillMaxWidth(),
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            StageCircleButton(
+                icon = MetrolistIcons.Outlined.Palette,
+                contentDescription = stringResource(Res.string.lyrics_stage_style),
+                size = circle,
+                iconSize = glyph,
+                tint = accentColor,
+                onClick = { Settings.shared.lyricsStageStyle = (Settings.shared.lyricsStageStyle + 1) % StageStyle.entries.size },
             )
-            Spacer(modifier = Modifier.height(4.dp))
-            StageHairlineProgress(
-                viewModel = viewModel,
-                duration = duration,
-                accentColor = accentColor,
-                canSeek = canControlPlayback && !isLive,
+            if (onShowAutoMixEditor != null) {
+                StageCircleButton(
+                    icon = MetrolistIcons.Outlined.AutoAwesome,
+                    contentDescription = stringResource(Res.string.automix),
+                    size = circle,
+                    iconSize = glyph,
+                    tint = accentColor,
+                    onClick = onShowAutoMixEditor,
+                )
+            }
+            StageCircleButton(
+                icon = MetrolistIcons.Outlined.LightMode,
+                contentDescription = stringResource(Res.string.ambient_glow),
+                size = circle,
+                iconSize = glyph,
+                tint = if (Settings.shared.ambientGlowEnabled) accentColor else Color.White,
+                active = Settings.shared.ambientGlowEnabled,
+                onClick = { Settings.shared.ambientGlowEnabled = !Settings.shared.ambientGlowEnabled },
             )
-            VintagePlayerControls(
-                text = vintagePlayerControlsText(),
-                isPlaying = isPlaying,
-                isLoading = isPlaybackLoading,
-                onSkipPrevious = onSkipPrevious,
-                onTogglePlay = viewModel::togglePlayPause,
-                onSkipNext = onSkipNext,
-                sideButtonColor = Color.White,
-                buttonSize = 64.dp,
-                iconSize = 40.dp,
-                playButtonSize = 80.dp,
-                playIconSize = 52.dp,
-                spacing = 28.dp,
-                playPauseFocusRequester = playPauseFocusRequester,
-                modifier = Modifier.fillMaxWidth(),
+            StagePillButton(
+                label = stringResource(Res.string.settings),
+                onClick = onShowPlayerMenu,
+                height = circle,
+            )
+            if (onToggleVideo != null) {
+                StageCircleButton(
+                    icon = if (videoModeActive) MetrolistIcons.Outlined.Headphones else MetrolistIcons.Outlined.SmartDisplay,
+                    contentDescription =
+                        stringResource(if (videoModeActive) Res.string.switch_to_audio else Res.string.switch_to_video),
+                    size = circle,
+                    iconSize = glyph,
+                    onClick = onToggleVideo,
+                )
+            }
+            StageCircleButton(
+                icon = MetrolistIcons.AutoMirrored.Filled.QueueMusic,
+                contentDescription = stringResource(Res.string.queue),
+                size = circle,
+                iconSize = glyph,
+                onClick = onOpenQueue,
+            )
+            StageCircleButton(
+                icon = MetrolistIcons.Default.Close,
+                contentDescription = stringResource(Res.string.close),
+                size = circle,
+                iconSize = glyph,
+                onClick = onExitStage,
             )
         }
     }
 }
 
-/** A single hairline carrying the playback position; press or drag to scrub. */
 @Composable
-private fun StageHairlineProgress(
-    viewModel: PlayerViewModel,
-    duration: Long,
-    accentColor: Color,
-    canSeek: Boolean,
+private fun StageCircleButton(
+    icon: ImageVector,
+    contentDescription: String?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    tint: Color = Color.White,
+    size: Dp = 48.dp,
+    iconSize: Dp = 22.dp,
+    active: Boolean = false,
+    enabled: Boolean = true,
+    overlayText: String? = null,
+    iconModifier: Modifier = Modifier,
 ) {
-    val position by viewModel.currentPosition.collectWhilePlayerActive()
-    val fraction = if (duration > 0) (position.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
     Box(
         modifier =
-            Modifier
-                .fillMaxWidth()
-                .height(18.dp)
-                .then(
-                    if (canSeek) {
-                        Modifier.pointerInput(duration) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull { it.pressed } ?: continue
-                                    val f = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
-                                    viewModel.seekToPosition((f * duration.toFloat()).toLong())
-                                }
-                            }
-                        }
-                    } else {
-                        Modifier
-                    },
-                ),
+            modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = if (active) 0.24f else 0.10f))
+                .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val y = size.height / 2f
-            drawLine(Color.White.copy(alpha = 0.16f), Offset(0f, y), Offset(size.width, y), 1.2f.dp.toPx())
-            drawLine(accentColor, Offset(0f, y), Offset(size.width * fraction, y), 1.8f.dp.toPx())
-            drawCircle(accentColor, radius = 2.6f.dp.toPx(), center = Offset(size.width * fraction, y))
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            modifier = iconModifier.size(iconSize),
+            tint = tint.copy(alpha = if (enabled) 1f else 0.4f),
+        )
+        if (overlayText != null) {
+            Text(
+                text = overlayText,
+                style = TextStyle(fontSize = 8.sp, fontWeight = FontWeight.Bold),
+                color = Color.White.copy(alpha = if (enabled) 1f else 0.4f),
+            )
         }
     }
 }
 
 @Composable
-private fun StageSongInfo(
-    songTitle: String?,
-    artists: List<ArtistTiny>?,
-    artworkUrl: String?,
-    artworkSize: Dp,
-    onNavigateToArtist: (String) -> Unit,
+private fun StagePillButton(
+    label: String,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    height: Dp = 48.dp,
 ) {
-    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
-        AsyncImage(
-            url = artworkUrl,
-            contentDescription = stringResource(Res.string.album_art),
-            modifier = Modifier.size(artworkSize).clip(RoundedCornerShape(10.dp)),
+    Box(
+        modifier =
+            modifier
+                .height(height)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.10f))
+                .clickable(onClick = onClick)
+                .padding(horizontal = 18.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium),
+            color = Color.White,
         )
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = songTitle ?: stringResource(Res.string.unknown),
-                style = MaterialTheme.typography.titleMedium.copy(fontSize = 13.sp, letterSpacing = 1.6.sp),
-                fontWeight = FontWeight.Light,
-                color = Color.White.copy(alpha = 0.85f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            PlayerArtistLine(
-                artists = artists,
-                onNavigateToArtist = onNavigateToArtist,
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 11.sp, letterSpacing = 1.2.sp),
-                color = Color.White.copy(alpha = 0.55f),
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
     }
 }
 

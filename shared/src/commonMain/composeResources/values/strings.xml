@@ -6002,4 +6002,6 @@
     <string name="home_greeting_afternoon">Good afternoon</string>
     <string name="home_greeting_evening">Good evening</string>
     <string name="home_greeting_night">Up late</string>
+    <string name="skip_back_15">Back 15 seconds</string>
+    <string name="skip_forward_15">Forward 15 seconds</string>
 </resources>

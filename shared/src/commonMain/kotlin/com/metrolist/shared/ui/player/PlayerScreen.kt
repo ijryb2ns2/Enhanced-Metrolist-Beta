@@ -1902,9 +1902,6 @@ fun PlayerScreen(
                                 isPlaying = isPlaying,
                                 duration = duration,
                                 songId = currentSong?.id,
-                                songTitle = displaySong?.title,
-                                artists = displaySong?.artists,
-                                artworkUrl = currentSong?.displayThumbnail,
                                 isLive = uiState.isLive,
                                 isCasting = castState.isConnected,
                                 isBuffering = castState.isBuffering,
@@ -1914,6 +1911,16 @@ fun PlayerScreen(
                                 onClose = { if (isFullscreen) viewModel.toggleFullscreen() else onClose() },
                                 onHideLyrics = { viewModel.setLyricsVisible(false) },
                                 onShowPlayerMenu = { showPlayerMenu = true },
+                                onToggleVideo =
+                                    if (showVideoButton) {
+                                        {
+                                            playerConnection?.setVideoMode(!isVideoModeActive)
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                videoModeActive = isVideoModeActive,
+                                onOpenQueue = { viewModel.setQueueVisible(true) },
                                 onNavigateToArtist = onNavigateToArtist,
                                 motionBackground =
                                     if (renderStageCover) {
