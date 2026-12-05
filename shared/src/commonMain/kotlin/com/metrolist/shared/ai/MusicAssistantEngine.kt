@@ -58,13 +58,13 @@ data class AssistantCard(
 )
 
 /**
- * Zero-quota, zero-API-key music curation and taste analysis engine.
- * Combines optional iOS 26 Apple Intelligence (`OnDeviceAiBridge`, guarded by a strict timeout)
- * with YouTube Music's real catalog search/radio and Metrolist's local listening history so every
- * request produces real playable tracks and never breaks on missing or unstable AI connections.
+ * Zero-quota, zero-API-key music curation, multi-turn refinement, and taste analysis engine.
+ * Works natively on EVERY iPhone and iPad with zero external AI dependency (using YouTube Music's
+ * real catalog/radio + Metrolist's local listening history), and automatically enhances phrasing
+ * with Apple Intelligence when a device supports iOS 26 `FoundationModels`.
  */
 object MusicAssistantEngine {
-    private const val MAX_PLAYLIST_TRACKS = 14
+    private const val DEFAULT_PLAYLIST_TRACKS = 14
     private const val MAX_SEARCH_TRACKS = 10
 
     private data class MoodProfile(
@@ -72,99 +72,123 @@ object MusicAssistantEngine {
         val zhTitle: String,
         val enTitle: String,
         val queries: List<String>,
-        val zhTag: String,
-        val enTag: String,
     )
 
     private val moodProfiles =
         listOf(
             MoodProfile(
-                keywords = listOf("深夜", "半夜", "凌晨", "夜晚", "睡前", "late night", "midnight", "night drive", "after hours"),
+                keywords = listOf("深夜", "半夜", "凌晨", "夜晚", "睡前", "助眠", "late night", "midnight", "after hours", "sleep"),
                 zhTitle = "深夜微醺歌單",
                 enTitle = "Late Night Mix",
-                queries = listOf("late night r&b chill vibes", "midnight synthwave atmospheric pop", "深夜 放鬆 抒情 r&b"),
-                zhTag = "深夜氛圍",
-                enTag = "Late Night",
+                queries = listOf("late night r&b chill vibes", "midnight atmospheric slow pop", "深夜 放鬆 抒情 r&b"),
             ),
             MoodProfile(
-                keywords = listOf("開車", "兜風", "公路", "駕駛", "通勤", "drive", "driving", "road trip", "commute"),
+                keywords = listOf("開車", "兜風", "公路", "駕駛", "通勤", "散步", "drive", "driving", "road trip", "commute", "walk"),
                 zhTitle = "公路兜風精選",
                 enTitle = "Night Drive Essentials",
                 queries = listOf("night drive synth pop r&b", "cruising road trip hits", "開車 兜風 必聽 歌單"),
-                zhTag = "兜風節奏",
-                enTag = "Road Trip",
             ),
             MoodProfile(
-                keywords = listOf("讀書", "專注", "工作", "念書", "寫作業", "study", "focus", "coding", "work", "lofi", "lo-fi"),
+                keywords = listOf("讀書", "專注", "工作", "念書", "寫作業", "寫程式", "冥想", "study", "focus", "coding", "work", "lofi", "lo-fi"),
                 zhTitle = "專注沉浸歌單",
                 enTitle = "Deep Focus Flow",
                 queries = listOf("lofi hip hop study beats", "ambient instrumental focus piano", "chillhop focus work"),
-                zhTag = "專注沉浸",
-                enTag = "Deep Focus",
             ),
             MoodProfile(
-                keywords = listOf("健身", "運動", "重訓", "跑步", "有氧", "嗨", "workout", "gym", "running", "hype", "cardio"),
+                keywords = listOf("健身", "運動", "重訓", "跑步", "有氧", "嗨", "打遊戲", "workout", "gym", "running", "hype", "gaming"),
                 zhTitle = "高能量運動節拍",
                 enTitle = "High-Energy Workout",
                 queries = listOf("workout hype hip hop pop hits", "gym motivation electronic bass", "running upbeat cardio mix"),
-                zhTag = "高能節拍",
-                enTag = "High Energy",
             ),
             MoodProfile(
                 keywords = listOf("失戀", "難過", "傷心", "下雨", "雨天", "emo", "sad", "rainy", "heartbreak", "melancholy"),
                 zhTitle = "雨天微痛抒情",
                 enTitle = "Rainy Day Melancholy",
                 queries = listOf("sad indie ballad emotional songs", "rainy day melancholic r&b", "雨天 失戀 抒情 歌"),
-                zhTag = "情緒抒情",
-                enTag = "Melancholic",
             ),
             MoodProfile(
-                keywords = listOf("放鬆", "咖啡", "爵士", "慵懶", "放空", "chill", "relax", "cafe", "coffee", "jazz", "acoustic"),
+                keywords = listOf("放鬆", "咖啡", "爵士", "慵懶", "放空", "瑜珈", "微醺", "chill", "relax", "cafe", "coffee", "jazz", "acoustic"),
                 zhTitle = "咖啡廳慵懶選曲",
                 enTitle = "Cafe & Chill Acoustic",
                 queries = listOf("chill indie acoustic cafe", "smooth jazz bossa nova relax", "慵懶 放鬆 輕音樂"),
-                zhTag = "慵懶放鬆",
-                enTag = "Chill Vibes",
             ),
             MoodProfile(
-                keywords = listOf("派對", "開心", "跳舞", "舞曲", "快樂", "party", "happy", "dance", "upbeat", "summer"),
+                keywords = listOf("派對", "開心", "跳舞", "舞曲", "快樂", "約會", "party", "happy", "dance", "upbeat", "summer"),
                 zhTitle = "活力派對節奏",
                 enTitle = "Upbeat Party Mix",
                 queries = listOf("upbeat dance pop party hits", "feel good funk disco pop", "夏日 派對 節奏 流行"),
-                zhTag = "輕快派對",
-                enTag = "Upbeat",
             ),
             MoodProfile(
-                keywords = listOf("迷幻", "復古", "city pop", "synth", "r&b", "rnb", "soul", "vaporwave", "80s", "retro"),
+                keywords = listOf("迷幻", "復古", "city pop", "synth", "r&b", "rnb", "soul", "vaporwave", "80s", "retro", "80年代", "90年代"),
                 zhTitle = "迷幻復古 R&B / Synth",
                 enTitle = "Dreamy Retro & R&B",
                 queries = listOf("dark r&b synthwave weeknd vibes", "japanese city pop retro groove", "dreamy alt r&b soul"),
-                zhTag = "迷幻復古",
-                enTag = "Retro Synth",
             ),
             MoodProfile(
-                keywords = listOf("華語", "中文", "國語", "台語", "粵語", "mandopop", "cantopop", "chinese"),
+                keywords = listOf("華語", "中文", "國語", "台灣", "mandopop", "chinese"),
                 zhTitle = "華語精選選曲",
                 enTitle = "Mandopop Selection",
                 queries = listOf("華語 經典 流行 r&b", "台灣 獨立音樂 熱門", "華語 抒情 必聽"),
-                zhTag = "華語精選",
-                enTag = "Mandopop",
             ),
             MoodProfile(
-                keywords = listOf("日文", "日語", "動漫", "jpop", "j-pop", "anime", "japanese"),
+                keywords = listOf("粵語", "廣東", "港樂", "cantopop"),
+                zhTitle = "經典粵語選曲",
+                enTitle = "Cantopop Classics",
+                queries = listOf("粵語 經典 流行 精選", "香港 流行 抒情 金曲", "cantopop hits"),
+            ),
+            MoodProfile(
+                keywords = listOf("台語", "閩南"),
+                zhTitle = "質感台語精選",
+                enTitle = "Taiwanese Indie & Pop",
+                queries = listOf("台灣 獨立 台語 搖滾 抒情", "現代 台語 流行 精選"),
+            ),
+            MoodProfile(
+                keywords = listOf("日文", "日語", "動漫", "日搖", "jpop", "j-pop", "jrock", "anime", "japanese"),
                 zhTitle = "日系精選歌單",
                 enTitle = "J-Pop & Anime Selection",
                 queries = listOf("j-pop trending hits yoasobi kenshi yonezu", "japanese city pop chill", "anime opening hits"),
-                zhTag = "日系選曲",
-                enTag = "J-Pop",
             ),
             MoodProfile(
-                keywords = listOf("韓文", "韓語", "kpop", "k-pop", "korean", "krnb", "k-r&b"),
+                keywords = listOf("韓文", "韓語", "韓團", "kpop", "k-pop", "korean", "krnb", "k-r&b"),
                 zhTitle = "韓系潮流選曲",
                 enTitle = "K-Pop & K-R&B Mix",
                 queries = listOf("k-pop trending hits", "korean r&b chill vibes", "k-indie aesthetic playlist"),
-                zhTag = "韓系潮流",
-                enTag = "K-Pop",
+            ),
+            MoodProfile(
+                keywords = listOf("搖滾", "樂團", "龐克", "金屬", "rock", "band", "indie rock", "alt rock", "punk"),
+                zhTitle = "獨立與搖滾選曲",
+                enTitle = "Indie & Alt Rock Mix",
+                queries = listOf("indie rock alternative hits", "modern rock anthems", "獨立樂團 搖滾 精選"),
+            ),
+            MoodProfile(
+                keywords = listOf("嘻哈", "饒舌", "說唱", "hip hop", "hip-hop", "rap", "trap"),
+                zhTitle = "嘻哈節拍精選",
+                enTitle = "Hip-Hop & Rap Cuts",
+                queries = listOf("modern hip hop melodic rap hits", "chill hip hop boom bap", "華語 嘻哈 饒舌 精選"),
+            ),
+            MoodProfile(
+                keywords = listOf("電音", "電子", "edm", "house", "techno", "electronic", "deep house"),
+                zhTitle = "質感電音律動",
+                enTitle = "Electronic & House Flow",
+                queries = listOf("melodic house electronic chill", "future bass edm hits", "deep house night groove"),
+            ),
+            MoodProfile(
+                keywords = listOf("鋼琴", "純音樂", "古典", "輕音樂", "吉他", "民謠", "piano", "instrumental", "classical", "folk"),
+                zhTitle = "純淨器樂與民謠",
+                enTitle = "Acoustic & Instrumental",
+                queries = listOf("soft piano instrumental relaxing", "indie folk acoustic guitar", "純音樂 鋼琴 療癒"),
+            ),
+            MoodProfile(
+                keywords = listOf("懷舊", "老歌", "經典", "千禧", "2000", "2010", "classic", "nostalgic", "throwback"),
+                zhTitle = "經典懷舊金曲",
+                enTitle = "Nostalgic Throwbacks",
+                queries = listOf("2000s 2010s classic pop r&b hits", "華語 千禧 經典 懷舊 金曲", "timeless throwback hits"),
+            ),
+            MoodProfile(
+                keywords = listOf("歐美", "西洋", "英文", "pop", "english"),
+                zhTitle = "西洋流行精選",
+                enTitle = "Western Pop & R&B",
+                queries = listOf("pop r&b trending hits english", "chill western indie pop", "西洋 熱門 流行 精選"),
             ),
         )
 
@@ -176,7 +200,8 @@ object MusicAssistantEngine {
             "統計",
             "偏好",
             "習慣",
-            "風格",
+            "最愛聽",
+            "聽了多久",
             "taste",
             "analyze",
             "analysis",
@@ -233,6 +258,24 @@ object MusicAssistantEngine {
             "looking for a song",
         )
 
+    private val refreshFollowUpKeywords =
+        listOf(
+            "換一批",
+            "再換",
+            "重抽",
+            "再推薦",
+            "不一樣",
+            "換幾首",
+            "refresh",
+            "another batch",
+            "different songs",
+            "try again",
+            "more like these",
+        )
+
+    private val lighterEnergyKeywords = listOf("更輕快", "更嗨", "快一點", "高能", "有節奏", "more upbeat", "faster", "more energy", "hype")
+    private val calmerEnergyKeywords = listOf("更慢", "更安靜", "更放鬆", "更舒緩", "輕柔一點", "slower", "calmer", "more chill", "softer")
+
     private data class AiQueryPlan(
         val title: String?,
         val note: String?,
@@ -245,11 +288,52 @@ object MusicAssistantEngine {
         repository: YouTubeRepository,
         currentSong: SongItem?,
         queue: List<SongItem>,
+        previousCard: AssistantCard?,
         useAppleModel: Boolean,
         isChinese: Boolean,
     ): AssistantCard {
         val trimmed = prompt.trim()
         val lower = trimmed.lowercase()
+
+        // Multi-turn conversational refinements on top of the latest card (works 100% locally without any LLM!)
+        if (previousCard != null && previousCard.songs.isNotEmpty()) {
+            val excludedTarget = extractExclusionTarget(trimmed)
+            if (excludedTarget != null) {
+                return refineExcludeFromPrevious(
+                    userPrompt = trimmed,
+                    previousCard = previousCard,
+                    excludedTarget = excludedTarget,
+                    repository = repository,
+                    isChinese = isChinese,
+                )
+            }
+            if (refreshFollowUpKeywords.any { lower.contains(it) }) {
+                return curateFromPrompt(
+                    userPrompt = previousCard.userPrompt,
+                    displayPrompt = trimmed,
+                    database = database,
+                    repository = repository,
+                    useAppleModel = useAppleModel,
+                    isChinese = isChinese,
+                    excludeIds = previousCard.songs.map { it.id }.toSet(),
+                )
+            }
+            val wantsLighter = lighterEnergyKeywords.any { lower.contains(it) }
+            val wantsCalmer = calmerEnergyKeywords.any { lower.contains(it) }
+            if (trimmed.length <= 24 && (wantsLighter || wantsCalmer)) {
+                val shift = if (wantsLighter) "upbeat energetic" else "slow chill acoustic"
+                return curateFromPrompt(
+                    userPrompt = "${previousCard.userPrompt} $shift",
+                    displayPrompt = trimmed,
+                    database = database,
+                    repository = repository,
+                    useAppleModel = useAppleModel,
+                    isChinese = isChinese,
+                    excludeIds = previousCard.songs.map { it.id }.toSet(),
+                )
+            }
+        }
+
         val intent = classifyIntent(lower, currentSong != null)
         return when (intent) {
             AssistantActionKind.TASTE_ANALYSIS -> {
@@ -284,6 +368,7 @@ object MusicAssistantEngine {
                 } else {
                     curateFromPrompt(
                         userPrompt = trimmed,
+                        displayPrompt = trimmed,
                         database = database,
                         repository = repository,
                         useAppleModel = useAppleModel,
@@ -304,6 +389,7 @@ object MusicAssistantEngine {
             AssistantActionKind.CURATE_PLAYLIST -> {
                 curateFromPrompt(
                     userPrompt = trimmed,
+                    displayPrompt = trimmed,
                     database = database,
                     repository = repository,
                     useAppleModel = useAppleModel,
@@ -311,6 +397,52 @@ object MusicAssistantEngine {
                 )
             }
         }
+    }
+
+    private suspend fun refineExcludeFromPrevious(
+        userPrompt: String,
+        previousCard: AssistantCard,
+        excludedTarget: String,
+        repository: YouTubeRepository,
+        isChinese: Boolean,
+    ): AssistantCard {
+        val nowMs = Clock.System.now().toEpochMilliseconds()
+        val needle = excludedTarget.lowercase()
+        val kept =
+            previousCard.songs.filterNot { song ->
+                song.title.lowercase().contains(needle) ||
+                    song.artists.any { it.name.lowercase().contains(needle) }
+            }
+        val needed = (previousCard.songs.size - kept.size).coerceAtLeast(0)
+        val seedSong = kept.firstOrNull()
+        val replacements =
+            if (needed > 0 && seedSong != null) {
+                val radio = runCatching { repository.startRadio(seedSong.id) }.getOrDefault(emptyList())
+                val existingIds = previousCard.songs.map { it.id }.toSet()
+                radio
+                    .filterNot { song ->
+                        song.id in existingIds ||
+                            song.title.lowercase().contains(needle) ||
+                            song.artists.any { it.name.lowercase().contains(needle) }
+                    }.take(needed)
+            } else {
+                emptyList()
+            }
+        val targetSize = previousCard.songs.size.coerceAtLeast(DEFAULT_PLAYLIST_TRACKS)
+        val finalTracks = spaceArtists(deduplicateSongs(kept + replacements), limit = targetSize)
+        val note =
+            if (isChinese) {
+                "已從歌單中移除包含「$excludedTarget」的曲目，並補入 ${replacements.size} 首同氛圍替代歌曲。"
+            } else {
+                "Removed tracks matching \"$excludedTarget\" and filled in ${replacements.size} matching replacements."
+            }
+        return previousCard.copy(
+            id = nowMs,
+            userPrompt = userPrompt,
+            summary = note,
+            engineUsed = AssistantEngineUsed.BUILTIN_SMART,
+            songs = finalTracks,
+        )
     }
 
     suspend fun analyzeTaste(
@@ -321,6 +453,7 @@ object MusicAssistantEngine {
         isChinese: Boolean,
     ): AssistantCard {
         val nowMs = Clock.System.now().toEpochMilliseconds()
+        val targetCount = extractTrackCount(userPrompt) ?: DEFAULT_PLAYLIST_TRACKS
         val snapshot = runCatching { database.mobileHistoryStatisticsSnapshot(0L, nowMs) }.getOrNull()
         val topArtists =
             snapshot
@@ -400,9 +533,9 @@ object MusicAssistantEngine {
         val freshPicks =
             spaceArtists(
                 deduplicateSongs(candidatePool.filterNot { it.id in playedIds }),
-                limit = MAX_PLAYLIST_TRACKS,
+                limit = targetCount,
             ).ifEmpty {
-                spaceArtists(deduplicateSongs(candidatePool), limit = MAX_PLAYLIST_TRACKS)
+                spaceArtists(deduplicateSongs(candidatePool), limit = targetCount)
             }
 
         val artistNames = topArtists.take(4).joinToString(", ") { it.name }
@@ -424,6 +557,7 @@ object MusicAssistantEngine {
                 null
             }
 
+        val topSongLead = topSongs.firstOrNull()
         val fallbackNote =
             when {
                 totalPlays == 0 -> {
@@ -437,12 +571,14 @@ object MusicAssistantEngine {
 
                 isChinese -> {
                     val favText = topArtists.take(3).joinToString("、") { it.name }.ifBlank { "多元曲風" }
-                    "你最常在「$peakPeriod」聽歌，近期最偏愛 $favText 等聲音氣質；以下從你的常聽軌跡延伸挑選了 ${freshPicks.size} 首適合探索的新歌。"
+                    val topSongText = topSongLead?.let { "，單曲循環冠軍是《${it.title}》" }.orEmpty()
+                    "你最常在「$peakPeriod」聽歌，近期最偏愛 $favText$topSongText；以下從你的收聽軌跡延伸挑選了 ${freshPicks.size} 首適合探索的新歌。"
                 }
 
                 else -> {
                     val favText = topArtists.take(3).joinToString(", ") { it.name }.ifBlank { "eclectic artists" }
-                    "Your peak listening window is $peakPeriod, anchored around $favText. " +
+                    val topSongText = topSongLead?.let { " with \"${it.title}\" leading your repeats" }.orEmpty()
+                    "Your peak listening window is $peakPeriod, anchored around $favText$topSongText. " +
                         "Here are ${freshPicks.size} fresh picks tuned to your Taste DNA."
                 }
             }
@@ -468,6 +604,7 @@ object MusicAssistantEngine {
         isChinese: Boolean,
     ): AssistantCard {
         val nowMs = Clock.System.now().toEpochMilliseconds()
+        val targetCount = extractTrackCount(userPrompt) ?: DEFAULT_PLAYLIST_TRACKS
         val artistName = currentSong.artists.firstOrNull()?.name.orEmpty()
         val (radioSongs, searchExtras) =
             coroutineScope {
@@ -483,7 +620,7 @@ object MusicAssistantEngine {
         val combined =
             spaceArtists(
                 deduplicateSongs((radioSongs + searchExtras).filterNot { it.id == currentSong.id }),
-                limit = MAX_PLAYLIST_TRACKS,
+                limit = targetCount,
             )
 
         var usedApple = false
@@ -655,20 +792,30 @@ object MusicAssistantEngine {
 
     suspend fun curateFromPrompt(
         userPrompt: String,
+        displayPrompt: String = userPrompt,
         database: MusicDatabase,
         repository: YouTubeRepository,
         useAppleModel: Boolean,
         isChinese: Boolean,
+        excludeIds: Set<String> = emptySet(),
     ): AssistantCard {
         val nowMs = Clock.System.now().toEpochMilliseconds()
+        val targetCount = extractTrackCount(displayPrompt) ?: extractTrackCount(userPrompt) ?: DEFAULT_PLAYLIST_TRACKS
         val lower = userPrompt.lowercase()
         val matchedMoods = moodProfiles.filter { profile -> profile.keywords.any { lower.contains(it) } }
         val referenceSeed = extractReferenceHint(userPrompt)
+        val wantsPersonalBlend =
+            lower.contains("我的") || lower.contains("結合我") || lower.contains("my taste") || lower.contains("for me")
 
-        val recentTopArtist =
+        val recentTopArtists =
             runCatching {
-                database.mobileHistoryStatisticsSnapshot(0L, nowMs).artists.firstOrNull()?.name.orEmpty()
-            }.getOrDefault("")
+                database
+                    .mobileHistoryStatisticsSnapshot(0L, nowMs)
+                    .artists
+                    .take(2)
+                    .map { it.name }
+            }.getOrDefault(emptyList())
+        val recentTopArtist = recentTopArtists.firstOrNull().orEmpty()
 
         var usedApple = false
         val aiPlan =
@@ -687,6 +834,10 @@ object MusicAssistantEngine {
             buildList {
                 aiPlan?.queries?.forEach { if (it.isNotBlank()) add(it) }
                 if (!referenceSeed.isNullOrBlank()) add(referenceSeed)
+                if (wantsPersonalBlend && recentTopArtist.isNotBlank()) {
+                    val moodWord = matchedMoods.firstOrNull()?.queries?.firstOrNull() ?: "best songs"
+                    add("$recentTopArtist $moodWord")
+                }
                 matchedMoods.take(2).forEach { profile ->
                     profile.queries.take(2).forEach { add(it) }
                 }
@@ -698,8 +849,8 @@ object MusicAssistantEngine {
             coroutineScope {
                 val searchJobs = queries.map { q -> async { searchSongs(repository, q) } }
                 val searchPool = searchJobs.awaitAll().flatten()
-                // Expand from the top matched seed track via YouTube Music's real Radio engine for rich cohesion.
-                val seedTrack = searchPool.firstOrNull()
+                // Expand from a matched seed track via YouTube Music's real Radio engine for rich cohesion.
+                val seedTrack = searchPool.firstOrNull { it.id !in excludeIds } ?: searchPool.firstOrNull()
                 val radioPool =
                     if (seedTrack != null) {
                         runCatching { repository.startRadio(seedTrack.id) }.getOrDefault(emptyList())
@@ -709,11 +860,13 @@ object MusicAssistantEngine {
                 searchPool + radioPool
             }
 
-        val curated =
-            spaceArtists(
-                deduplicateSongs(fetchedSongs),
-                limit = MAX_PLAYLIST_TRACKS,
-            )
+        val filtered =
+            if (excludeIds.isNotEmpty()) {
+                deduplicateSongs(fetchedSongs.filterNot { it.id in excludeIds }).ifEmpty { deduplicateSongs(fetchedSongs) }
+            } else {
+                deduplicateSongs(fetchedSongs)
+            }
+        val curated = spaceArtists(filtered, limit = targetCount)
 
         val defaultTitle =
             aiPlan?.title
@@ -723,9 +876,10 @@ object MusicAssistantEngine {
         val fallbackNote =
             if (curated.isNotEmpty()) {
                 if (isChinese) {
-                    "已依「$userPrompt」從真實曲庫挑出 ${curated.size} 首契合曲目，並自動將同歌手錯開保持順暢聽感。"
+                    "已依「$displayPrompt」從真實曲庫挑出 ${curated.size} 首契合曲目，並自動將同歌手錯開；你還可以接著說「換一批」「更輕快」或「去掉某歌手」微調。"
                 } else {
-                    "Curated ${curated.size} real playable tracks for \"$userPrompt\" with balanced artist spacing."
+                    "Curated ${curated.size} real playable tracks for \"$displayPrompt\" with balanced artist spacing. " +
+                        "Follow up with \"refresh\", \"more upbeat\", or \"remove [artist]\" anytime."
                 }
             } else {
                 if (isChinese) {
@@ -737,7 +891,7 @@ object MusicAssistantEngine {
 
         return AssistantCard(
             id = nowMs,
-            userPrompt = userPrompt,
+            userPrompt = displayPrompt,
             title = defaultTitle,
             summary = aiPlan?.note ?: fallbackNote,
             kind = AssistantActionKind.CURATE_PLAYLIST,
@@ -837,6 +991,24 @@ object MusicAssistantEngine {
             else -> AssistantActionKind.CURATE_PLAYLIST
         }
 
+    private fun extractTrackCount(prompt: String): Int? {
+        val match = Regex("""(\d{1,2})\s*(?:首|songs?|tracks?)""", RegexOption.IGNORE_CASE).find(prompt)
+        return match?.groupValues?.getOrNull(1)?.toIntOrNull()?.coerceIn(5, 25)
+    }
+
+    private fun extractExclusionTarget(prompt: String): String? {
+        val match =
+            Regex(
+                """^(?:不要|去掉|移除|排除|刪掉|remove|exclude|no)\s+(.{2,32})$""",
+                RegexOption.IGNORE_CASE,
+            ).find(prompt.trim())
+                ?: Regex("""^(?:不要|去掉|移除|排除|刪掉)(.{2,24})$""").find(prompt.trim())
+        val target = match?.groupValues?.getOrNull(1)?.trim()?.trim('"', '\'', '「', '」')
+        if (target.isNullOrBlank()) return null
+        if (target in setOf("太慢", "太快", "太吵", "重複")) return null
+        return target
+    }
+
     private fun formatPeakPeriod(
         hour: Int?,
         isChinese: Boolean,
@@ -870,8 +1042,13 @@ object MusicAssistantEngine {
 
     private fun stripFinderPrefix(prompt: String): String =
         prompt
-            .replace(Regex("""^(幫我|請幫我|請問|我想)?(找歌|找一首歌|找這首歌|哪一首歌|哪首歌|find a? song|what song is)\s*[:：]?\s*""", RegexOption.IGNORE_CASE), "")
-            .trim()
+            .replace(
+                Regex(
+                    """^(幫我|請幫我|請問|我想)?(找歌|找一首歌|找這首歌|哪一首歌|哪首歌|find a? song|what song is)\s*[:：]?\s*""",
+                    RegexOption.IGNORE_CASE,
+                ),
+                "",
+            ).trim()
             .ifBlank { prompt.trim() }
 
     private fun stripCurationFiller(prompt: String): String =
@@ -907,14 +1084,16 @@ object MusicAssistantEngine {
         while (remaining.isNotEmpty() && ordered.size < limit) {
             val lastArtist = ordered.lastOrNull()?.artists?.firstOrNull()?.name?.lowercase().orEmpty()
             val pickIndex =
-                remaining.indexOfFirst { song ->
-                    val artist = song.artists.firstOrNull()?.name?.lowercase().orEmpty()
-                    (artist.isBlank() || artist != lastArtist) && (artistCounts[artist] ?: 0) < 2
-                }.takeIf { it >= 0 }
-                    ?: remaining.indexOfFirst { song ->
+                remaining
+                    .indexOfFirst { song ->
                         val artist = song.artists.firstOrNull()?.name?.lowercase().orEmpty()
-                        artist.isBlank() || artist != lastArtist
+                        (artist.isBlank() || artist != lastArtist) && (artistCounts[artist] ?: 0) < 2
                     }.takeIf { it >= 0 }
+                    ?: remaining
+                        .indexOfFirst { song ->
+                            val artist = song.artists.firstOrNull()?.name?.lowercase().orEmpty()
+                            artist.isBlank() || artist != lastArtist
+                        }.takeIf { it >= 0 }
                     ?: 0
             val chosen = remaining.removeAt(pickIndex)
             val key = chosen.artists.firstOrNull()?.name?.lowercase().orEmpty()
@@ -929,7 +1108,6 @@ object MusicAssistantEngine {
      */
     private fun buildDjFlowOrder(songs: List<SongItem>): List<SongItem> {
         if (songs.size <= 2) return songs
-        // Approximate energy/pacing curve using track length variance + artist spacing.
         val sortedByDuration = songs.sortedBy { it.duration ?: 210L }
         val peakBand = sortedByDuration.take((sortedByDuration.size / 2).coerceAtLeast(1))
         val warmAndCool = sortedByDuration.drop(peakBand.size)

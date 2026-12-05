@@ -136,6 +136,7 @@ internal fun MobileAiAssistantScreen(
                         repository = GlobalYouTubeRepository.instance,
                         currentSong = currentSong,
                         queue = queue,
+                        previousCard = cards.firstOrNull(),
                         useAppleModel = Settings.shared.aiAssistantUseAppleModel,
                         isChinese = isChinese,
                     )

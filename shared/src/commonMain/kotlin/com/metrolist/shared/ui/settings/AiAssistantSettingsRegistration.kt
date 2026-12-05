@@ -51,13 +51,15 @@ internal fun SettingsUiRegistryBuilder.registerAiAssistantSettings(host: SharedS
                 checked = settings.aiAssistantShowNavTab,
                 enabled = settings.aiAssistantEnabled,
             ) { settings.aiAssistantShowNavTab = it }
-            switch(
-                id = "aiAssistantUseAppleModel",
-                title = stringResource(Res.string.ai_assistant_use_apple_model),
-                description = "${stringResource(Res.string.ai_assistant_use_apple_model_desc)}\n$engineSummary",
-                checked = settings.aiAssistantUseAppleModel,
-                enabled = settings.aiAssistantEnabled,
-            ) { settings.aiAssistantUseAppleModel = it }
+            if (OnDeviceAiBridge.isAvailable) {
+                switch(
+                    id = "aiAssistantUseAppleModel",
+                    title = stringResource(Res.string.ai_assistant_use_apple_model),
+                    description = "${stringResource(Res.string.ai_assistant_use_apple_model_desc)}\n$engineSummary",
+                    checked = settings.aiAssistantUseAppleModel,
+                    enabled = settings.aiAssistantEnabled,
+                ) { settings.aiAssistantUseAppleModel = it }
+            }
         }
     }
 }
