@@ -1294,6 +1294,13 @@ internal class IosPlaybackController(
     // Podcast episodes and local files have no YouTube radio, so they stay a finite single-item queue.
     private val SongItem.startsRadio: Boolean get() = !isPodcast && !isLocal && !id.startsWith("local_")
 
+    private fun effectiveRecommendationsSongsOnly(
+        seed: SongItem?,
+        explicitSongsOnly: Boolean,
+    ): Boolean =
+        explicitSongsOnly ||
+            (Settings.shared.audioQueueExcludeVideos && seed != null && !seed.isVideoSong && !seed.isPodcast)
+
     private fun play(
         song: SongItem,
         queue: List<SongItem>,
@@ -1305,7 +1312,7 @@ internal class IosPlaybackController(
         val songs = queue.ifEmpty { listOf(song) }
         if (songs.none { !it.isUnavailable }) return
         clearRadioState()
-        recommendationsSongsOnly = songsOnly
+        recommendationsSongsOnly = effectiveRecommendationsSongsOnly(song, songsOnly)
         isFiniteQueue = queue.isNotEmpty()
         val selectedSong = requestPlayback(song, songs, index, startPlaying = localSongChangeStartsPlayback(), shuffle = shuffle) ?: return
         if (queue.size <= 1 && selectedSong.startsRadio) bootstrapRecommendations(selectedSong.id)
@@ -2111,7 +2118,7 @@ internal class IosPlaybackController(
         preResolveKey = null
         player.cancelCrossfadeTransition()
         clearRadioState()
-        recommendationsSongsOnly = false
+        recommendationsSongsOnly = effectiveRecommendationsSongsOnly(song, explicitSongsOnly = false)
         editQueue { syncQueue(listOf(current), 0, Settings.shared.persistentShuffleAcrossQueues, Settings.shared.useLegacyShuffle) }
         bootstrapRecommendations(song.id)
     }
@@ -2486,12 +2493,17 @@ internal class IosPlaybackController(
                 val excludedIds =
                     (player.songQueue.value + activeQueue + retainedSuggestions).mapTo(mutableSetOf()) { it.id } +
                         setOfNotNull(seedSongId, player.currentSong.value?.id, pendingPlayback.value?.song?.id)
+                val activeSeed =
+                    pendingPlayback.value?.song
+                        ?: player.currentSong.value
+                        ?: activeQueue.firstOrNull { it.id == seedSongId }
+                val songsOnly = effectiveRecommendationsSongsOnly(activeSeed, recommendationsSongsOnly)
                 buildRadioQueueRecommendations(
                     songs,
                     excludedIds,
                     QUEUE_SOURCE_AUTO_MIX,
                     { false },
-                    songsOnly = recommendationsSongsOnly,
+                    songsOnly = songsOnly,
                 )
             },
             loadMore = { repository().continueRadioQueue(it) },

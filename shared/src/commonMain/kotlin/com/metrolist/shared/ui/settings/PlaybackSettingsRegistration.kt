@@ -506,6 +506,12 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                 checked = settings.autoLoadMore,
             ) { settings.autoLoadMore = it }
             switch(
+                id = "audioQueueExcludeVideos",
+                title = stringResource(Res.string.audio_queue_exclude_videos),
+                description = stringResource(Res.string.audio_queue_exclude_videos_desc),
+                checked = settings.audioQueueExcludeVideos,
+            ) { settings.audioQueueExcludeVideos = it }
+            switch(
                 id = "classicRecommendations",
                 title = stringResource(Res.string.classic_recommendations),
                 description =

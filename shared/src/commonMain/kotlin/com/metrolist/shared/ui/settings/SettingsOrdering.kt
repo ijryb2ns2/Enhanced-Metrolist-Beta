@@ -100,6 +100,7 @@ internal fun List<SettingsGroupRegistration>.prioritized(page: SettingsPageId): 
                 SettingsPageId.PLAYER to "queue" -> {
                     listOf(
                         "autoLoadMore",
+                        "audioQueueExcludeVideos",
                         "classicRecommendations",
                         "autoDownloadOnLike",
                         "autoDownloadSavedCollections",

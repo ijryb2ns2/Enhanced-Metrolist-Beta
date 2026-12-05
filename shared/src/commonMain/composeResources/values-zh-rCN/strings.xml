@@ -1305,4 +1305,6 @@
     <string name="ai_assistant_applied_queue">已将 DJ 流派排序应用至待播列表</string>
     <string name="ai_assistant_tracks_count">%1$d 首歌曲</string>
     <string name="ai_assistant_plays_count">播放 %1$d 次</string>
+    <string name="audio_queue_exclude_videos">纯音频自动队列排除视频版</string>
+    <string name="audio_queue_exclude_videos_desc">当你选择纯音频版歌曲播放时，自动加载的电台与相关待播队列不会混入 MV 或视频版（选播视频版时不受影响）</string>
 </resources>

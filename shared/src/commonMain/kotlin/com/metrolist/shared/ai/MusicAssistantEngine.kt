@@ -10,6 +10,8 @@ import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.db.mobileHistoryStatisticsSnapshot
 import com.metrolist.shared.model.SearchFilter
 import com.metrolist.shared.model.SongItem
+import com.metrolist.shared.model.isVideoSong
+import com.metrolist.shared.settings.Settings
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -617,9 +619,13 @@ object MusicAssistantEngine {
                 radioJob.await() to extraJob.await()
             }
 
+        val excludeVideos = Settings.shared.audioQueueExcludeVideos && !currentSong.isVideoSong
         val combined =
             spaceArtists(
-                deduplicateSongs((radioSongs + searchExtras).filterNot { it.id == currentSong.id }),
+                deduplicateSongs(
+                    (radioSongs + searchExtras)
+                        .filterNot { it.id == currentSong.id || (excludeVideos && it.isVideoSong) },
+                ),
                 limit = targetCount,
             )
 

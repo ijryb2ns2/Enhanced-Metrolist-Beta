@@ -45,6 +45,7 @@ import com.metrolist.shared.constants.AppleMusicArtistVideoResolutionKey
 import com.metrolist.shared.constants.AppleMusicArtistVideosKey
 import com.metrolist.shared.constants.ArtistNameAliasesJsonKey
 import com.metrolist.shared.constants.AudioBoostDbKey
+import com.metrolist.shared.constants.AudioQueueExcludeVideosKey
 import com.metrolist.shared.constants.AudioTrackPlaybackParamsKey
 import com.metrolist.shared.constants.AutoBackupEnabledKey
 import com.metrolist.shared.constants.AutoBackupFrequencyKey
@@ -685,6 +686,7 @@ class Settings(
     var aiAssistantEnabled by preference(AiAssistantEnabledKey, false)
     var aiAssistantShowNavTab by preference(AiAssistantShowNavTabKey, true)
     var aiAssistantUseAppleModel by preference(AiAssistantUseAppleModelKey, true)
+    var audioQueueExcludeVideos by preference(AudioQueueExcludeVideosKey, true)
     var speedDialArtworkRefreshTimes by blobPreference(SpeedDialArtworkRefreshTimesKey)
     var speedDialSurprisePinned by preference(SpeedDialSurprisePinnedKey, false)
 

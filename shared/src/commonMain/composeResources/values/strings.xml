@@ -5998,4 +5998,6 @@
     <string name="ai_assistant_applied_queue">Applied DJ flow order to queue</string>
     <string name="ai_assistant_tracks_count">%1$d tracks</string>
     <string name="ai_assistant_plays_count">%1$d plays</string>
+    <string name="audio_queue_exclude_videos">Keep audio-only auto-play queue</string>
+    <string name="audio_queue_exclude_videos_desc">When you start playback from an audio-only song, exclude music videos and video versions from auto-loaded radio queues</string>
 </resources>
