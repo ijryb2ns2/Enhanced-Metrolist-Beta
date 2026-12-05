@@ -172,6 +172,7 @@ import com.metrolist.shared.cast.CastState
 import com.metrolist.shared.constants.QueuePeekHeight
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.action_like
+import com.metrolist.shared.generated.resources.active
 import com.metrolist.shared.generated.resources.album_art
 import com.metrolist.shared.generated.resources.automix
 import com.metrolist.shared.generated.resources.automix_edit_transition
@@ -191,12 +192,16 @@ import com.metrolist.shared.generated.resources.playback_reconnecting
 import com.metrolist.shared.generated.resources.previous
 import com.metrolist.shared.generated.resources.queue
 import com.metrolist.shared.generated.resources.repeat
+import com.metrolist.shared.generated.resources.repeat_mode_all
+import com.metrolist.shared.generated.resources.repeat_mode_off
+import com.metrolist.shared.generated.resources.repeat_mode_one
 import com.metrolist.shared.generated.resources.seek_feedback_description
 import com.metrolist.shared.generated.resources.seek_feedback_seconds
 import com.metrolist.shared.generated.resources.share
 import com.metrolist.shared.generated.resources.sleep_timer
 import com.metrolist.shared.generated.resources.small_album_art
 import com.metrolist.shared.generated.resources.song
+import com.metrolist.shared.generated.resources.subtitles
 import com.metrolist.shared.generated.resources.switch_to_audio
 import com.metrolist.shared.generated.resources.switch_to_video
 import com.metrolist.shared.generated.resources.unknown
@@ -1335,9 +1340,44 @@ fun PlayerScreen(
             }
             val landscapeQueueVisible = useLandscapeLayout && !queueSheetState.isCollapsed && !queueSheetState.isDismissed
             val controlsBesideArtwork = useLandscapeLayout && !useTabletLayout && !landscapeQueueVisible
-            val landscapeMenuActions =
+            val playerMenuActions =
                 if (!isTv) {
                     buildList {
+                        if (!isListenTogetherGuest) {
+                            add(
+                                PlayerMenuAction(
+                                    icon = MetrolistIcons.Rounded.Shuffle,
+                                    title = stringResource(Res.string.shuffle),
+                                    description = if (isShuffleOn) stringResource(Res.string.active) else null,
+                                    selected = isShuffleOn,
+                                    onClick = {
+                                        showPlayerMenu = false
+                                        hapticManager.toggle(!isShuffleOn)
+                                        viewModel.toggleShuffle()
+                                    },
+                                ),
+                            )
+                            add(
+                                PlayerMenuAction(
+                                    icon = if (repeatMode == 1) MetrolistIcons.Rounded.RepeatOne else MetrolistIcons.Rounded.Repeat,
+                                    title = stringResource(Res.string.repeat),
+                                    description =
+                                        stringResource(
+                                            when (repeatMode) {
+                                                1 -> Res.string.repeat_mode_one
+                                                2 -> Res.string.repeat_mode_all
+                                                else -> Res.string.repeat_mode_off
+                                            },
+                                        ),
+                                    selected = repeatMode != 0,
+                                    onClick = {
+                                        showPlayerMenu = false
+                                        hapticManager.perform(HapticEvent.PRESS)
+                                        viewModel.toggleRepeat()
+                                    },
+                                ),
+                            )
+                        }
                         if (currentSong != null) {
                             add(
                                 PlayerMenuAction(
@@ -1365,6 +1405,8 @@ fun PlayerScreen(
                                         stringResource(
                                             if (isVideoModeActive) Res.string.switch_to_audio else Res.string.switch_to_video,
                                         ),
+                                    description = if (isVideoModeActive) stringResource(Res.string.active) else null,
+                                    selected = isVideoModeActive,
                                     enabled = !isVideoModeResolving,
                                     isLoading = isVideoModeResolving,
                                     onClick = {
@@ -1376,9 +1418,21 @@ fun PlayerScreen(
                                 ),
                             )
                         }
+                        if (showVideoButton || uiState.isSubtitleActive) {
+                            add(
+                                PlayerMenuAction(
+                                    icon = MetrolistIcons.Default.ClosedCaption,
+                                    title = stringResource(Res.string.subtitles),
+                                    description = if (uiState.isSubtitleActive) stringResource(Res.string.active) else null,
+                                    selected = uiState.isSubtitleActive,
+                                    onClick = {
+                                        showPlayerMenu = false
+                                        viewModel.setSubtitleActive(!uiState.isSubtitleActive)
+                                    },
+                                ),
+                            )
+                        }
                         if (
-                            useLandscapeLayout &&
-                            !landscapeQueueVisible &&
                             !isListenTogetherGuest &&
                             platform.supportsCasting &&
                             Settings.shared.isPlayerCastButtonVisible
@@ -1387,6 +1441,8 @@ fun PlayerScreen(
                                 PlayerMenuAction(
                                     icon = if (castState.isConnected) MetrolistIcons.Filled.Cast else MetrolistIcons.Outlined.Cast,
                                     title = stringResource(Res.string.cast),
+                                    description = if (castState.isConnected) stringResource(Res.string.active) else null,
+                                    selected = castState.isConnected,
                                     onClick = {
                                         showPlayerMenu = false
                                         openCastDialog()
@@ -2989,6 +3045,7 @@ fun PlayerScreen(
                                             navigationBarBottomPadding = navigationBarBottomPadding,
                                             onOpenQueue = ::openQueueSheet,
                                             onShowPlayerMenu = { showPlayerMenu = true },
+                                            controlColor = textBackgroundColor,
                                             isLyricsVisible = uiState.isLyricsVisible,
                                             onIsLyricsVisibleChange = { visible -> viewModel.setLyricsVisible(visible) },
                                             isVideoAvailable = uiState.isVideoAvailable,
@@ -3210,7 +3267,7 @@ fun PlayerScreen(
                                 showPlayerMenu = false
                                 showSongDetails = true
                             },
-                            extraActions = landscapeMenuActions,
+                            extraActions = playerMenuActions,
                         )
                     }
 

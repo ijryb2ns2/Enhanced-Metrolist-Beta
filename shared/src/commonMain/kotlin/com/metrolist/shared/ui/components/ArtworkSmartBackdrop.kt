@@ -53,9 +53,8 @@ internal data class ArtworkAutoCenterTransform(
 )
 
 /**
- * Computes the exact BiasAlignment + minimal edge-safe zoom/pan transform needed to place
- * `(focalX, focalY)` at the center `(0.5, 0.5)` of a `viewWidth x viewHeight` viewport
- * rendered with `ContentScale.Crop`.
+ * Computes an edge-safe BiasAlignment and restrained zoom/pan transform for a `ContentScale.Crop` viewport.
+ * Wide views place the focal point slightly below center to preserve headroom above portrait subjects.
  */
 internal fun computeArtworkAutoCenterTransform(
     focalX: Float,
@@ -76,37 +75,34 @@ internal fun computeArtworkAutoCenterTransform(
     val dy = targetY - 0.5f
 
     if (viewAspect >= imgAspect) {
-        // Landscape / wider viewport: vertical axis has natural crop slack; horizontal needs subtle zoom+pan if off-center.
+        // Wide tablet backgrounds have vertical crop slack; bias slightly down to protect faces near the top edge.
         val visibleYFraction = (imgAspect / viewAspect).coerceIn(0.1f, 1f)
         val halfSlackY = (1f - visibleYFraction) * 0.5f
-        val biasY = if (halfSlackY > 0.01f) (dy / halfSlackY).coerceIn(-1f, 1f) else 0f
-        val remainingDy = dy - biasY * halfSlackY
+        val focusFrameY = 0.58f
+        val desiredTop = targetY - focusFrameY * visibleYFraction
+        val biasY =
+            if (halfSlackY > 0.01f) {
+                ((desiredTop - halfSlackY) / halfSlackY).coerceIn(-1f, 1f)
+            } else {
+                0f
+            }
 
+        // Keep the focal point from pulling a wide backdrop into an aggressive zoom that clips foreheads or glasses.
         val absDx = abs(dx)
         val zoomX =
-            if (absDx > 0.04f) {
-                (1f / (1f - 2f * absDx.coerceAtMost(0.17f))).coerceIn(1f, 1.38f)
+            if (absDx > 0.06f) {
+                (1f / (1f - 1.2f * absDx.coerceAtMost(0.10f))).coerceIn(1f, 1.12f)
             } else {
                 1f
             }
-        val absRemDy = abs(remainingDy)
-        val zoomY =
-            if (absRemDy > 0.04f) {
-                (1f / (1f - 2f * absRemDy.coerceAtMost(0.14f))).coerceIn(1f, 1.32f)
-            } else {
-                1f
-            }
-        val zoom = maxOf(zoomX, zoomY).coerceIn(1f, 1.38f)
-        val maxPanX = (zoom - 1f) * 0.5f
-        val maxPanY = (zoom - 1f) * 0.5f
-        val panX = (-dx * zoom).coerceIn(-maxPanX, maxPanX)
-        val panY = (-remainingDy / visibleYFraction * zoom).coerceIn(-maxPanY, maxPanY)
+        val maxPanX = (zoomX - 1f) * 0.5f
+        val panX = (-dx * zoomX).coerceIn(-maxPanX, maxPanX)
         return ArtworkAutoCenterTransform(
             biasX = 0f,
             biasY = biasY,
-            zoom = zoom,
+            zoom = zoomX,
             panFractionX = panX,
-            panFractionY = panY,
+            panFractionY = 0f,
         )
     } else {
         // Portrait / taller viewport: horizontal axis has natural crop slack; vertical needs subtle zoom+pan if off-center.

@@ -647,6 +647,7 @@ private fun FullscreenControlsOverlay(
                                 onCastClick = onOpenCast.takeIf { canControlPlayback },
                                 isCasting = isCasting,
                                 touchTarget = 40.dp,
+                                iconTint = Color.White,
                             )
                         }
 

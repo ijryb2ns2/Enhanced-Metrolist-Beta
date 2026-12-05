@@ -501,6 +501,7 @@
     <string name="equalizer_stream_unavailable">這個串流無法使用等化器及前置放大器。播放支援的曲目時，變更才會生效。</string>
     <string name="sleep_timer_end_current_song_description">睡眠定時器：目前歌曲結束時</string>
     <string name="repeat_mode_description">重複播放：%1$s</string>
+    <string name="active">使用中</string>
     <string name="statistics_plays_label">播放次數</string>
     <plurals name="statistics_plays">
         <item quantity="other">播放 %1$d 次</item>

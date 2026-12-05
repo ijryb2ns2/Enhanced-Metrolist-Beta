@@ -26,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -83,100 +84,170 @@ fun PlayerConnectedButtonGroup(
     isDeviceConnectActive: Boolean = false,
     touchTarget: Dp = 40.dp,
     sectioned: Boolean = false,
+    iconTint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
 ) {
     val iconSize = if (compact) 20.dp else 24.dp
     val buttonWidth = touchTarget + 2.dp
 
-    val actions =
-        listOfNotNull(
-            PlayerControlAction(
-                icon = MetrolistIcons.AutoMirrored.Rounded.QueueMusic,
-                contentDescription = stringResource(Res.string.queue),
-                onClick = onQueueClick,
-                checked = isQueueActive,
-            ),
-            onSleepTimerClick?.let {
-                PlayerControlAction(
-                    icon = MetrolistIcons.Default.Bedtime,
-                    contentDescription = sleepTimerContentDescription ?: stringResource(Res.string.sleep_timer),
-                    onClick = it,
-                    checked = isSleepTimerActive,
-                    text = sleepTimerDisplay,
-                )
-            },
-            onShuffleClick?.let {
-                PlayerControlAction(
-                    icon = MetrolistIcons.Rounded.Shuffle,
-                    contentDescription = stringResource(Res.string.shuffle),
-                    onClick = it,
-                    checked = isShuffled,
-                )
-            },
-            onLyricsClick?.let {
-                PlayerControlAction(
-                    icon = MetrolistIcons.Default.Lyrics,
-                    contentDescription = stringResource(Res.string.lyrics),
-                    onClick = it,
-                    checked = isLyricsActive,
-                )
-            },
-            onRepeatClick?.let {
-                PlayerControlAction(
-                    icon = if (repeatMode == RepeatMode.ONE) MetrolistIcons.Rounded.RepeatOne else MetrolistIcons.Rounded.Repeat,
-                    contentDescription = repeatContentDescription(repeatMode),
-                    onClick = it,
-                    checked = repeatMode != RepeatMode.OFF,
-                )
-            },
-            onCastClick?.takeIf { !LocalIsTv.current && Settings.shared.isPlayerCastButtonVisible }?.let {
-                PlayerControlAction(
-                    icon = MetrolistIcons.Outlined.Cast,
-                    contentDescription = stringResource(Res.string.cast),
-                    onClick = it,
-                    checked = isCasting,
-                )
-            },
-            onDeviceConnectClick?.let {
-                PlayerControlAction(
-                    icon =
-                        if (isDeviceConnectActive) {
-                            MetrolistIcons.Filled.Devices
-                        } else {
-                            MetrolistIcons.Outlined.Devices
-                        },
-                    contentDescription = stringResource(Res.string.device_connect_title),
-                    onClick = it,
-                    checked = isDeviceConnectActive,
-                )
-            },
-            onVideoClick?.takeIf { Settings.shared.showPlayerVideoButton }?.let {
-                PlayerControlAction(
-                    icon = MetrolistIcons.Filled.Movie,
-                    contentDescription = stringResource(Res.string.video_viewer),
-                    onClick = it,
-                    checked = isVideoActive,
-                    enabled = isVideoEnabled,
-                )
-            },
-            onSubtitleClick?.let {
-                PlayerControlAction(
-                    icon = MetrolistIcons.Default.ClosedCaption,
-                    contentDescription = stringResource(Res.string.subtitles),
-                    onClick = it,
-                    checked = isSubtitleActive,
-                )
-            },
-            onFullscreenClick?.let {
-                PlayerControlAction(
-                    icon = if (isFullscreen) MetrolistIcons.Default.FullscreenExit else MetrolistIcons.Default.Fullscreen,
-                    contentDescription = stringResource(Res.string.fullscreen),
-                    onClick = it,
-                    checked = isFullscreen,
-                )
-            },
+    val isTv = LocalIsTv.current
+    val queueAction =
+        PlayerControlAction(
+            icon = MetrolistIcons.AutoMirrored.Rounded.QueueMusic,
+            contentDescription = stringResource(Res.string.queue),
+            onClick = onQueueClick,
+            checked = isQueueActive,
         )
+    val sleepTimerAction =
+        onSleepTimerClick?.let {
+            PlayerControlAction(
+                icon = MetrolistIcons.Default.Bedtime,
+                contentDescription = sleepTimerContentDescription ?: stringResource(Res.string.sleep_timer),
+                onClick = it,
+                checked = isSleepTimerActive,
+                text = sleepTimerDisplay,
+            )
+        }
+    val lyricsAction =
+        onLyricsClick?.let {
+            PlayerControlAction(
+                icon = MetrolistIcons.Default.Lyrics,
+                contentDescription = stringResource(Res.string.lyrics),
+                onClick = it,
+                checked = isLyricsActive,
+            )
+        }
+    val primaryActions = listOfNotNull(queueAction, sleepTimerAction, lyricsAction)
+    val actions =
+        if (!isTv) {
+            primaryActions
+        } else {
+            listOfNotNull(
+                queueAction,
+                sleepTimerAction,
+                onShuffleClick?.let {
+                    PlayerControlAction(
+                        icon = MetrolistIcons.Rounded.Shuffle,
+                        contentDescription = stringResource(Res.string.shuffle),
+                        onClick = it,
+                        checked = isShuffled,
+                    )
+                },
+                lyricsAction,
+                onRepeatClick?.let {
+                    PlayerControlAction(
+                        icon = if (repeatMode == RepeatMode.ONE) MetrolistIcons.Rounded.RepeatOne else MetrolistIcons.Rounded.Repeat,
+                        contentDescription = repeatContentDescription(repeatMode),
+                        onClick = it,
+                        checked = repeatMode != RepeatMode.OFF,
+                    )
+                },
+                onCastClick?.takeIf { !isTv && Settings.shared.isPlayerCastButtonVisible }?.let {
+                    PlayerControlAction(
+                        icon = MetrolistIcons.Outlined.Cast,
+                        contentDescription = stringResource(Res.string.cast),
+                        onClick = it,
+                        checked = isCasting,
+                    )
+                },
+                onDeviceConnectClick?.let {
+                    PlayerControlAction(
+                        icon =
+                            if (isDeviceConnectActive) {
+                                MetrolistIcons.Filled.Devices
+                            } else {
+                                MetrolistIcons.Outlined.Devices
+                            },
+                        contentDescription = stringResource(Res.string.device_connect_title),
+                        onClick = it,
+                        checked = isDeviceConnectActive,
+                    )
+                },
+                onVideoClick?.takeIf { Settings.shared.showPlayerVideoButton }?.let {
+                    PlayerControlAction(
+                        icon = MetrolistIcons.Filled.Movie,
+                        contentDescription = stringResource(Res.string.video_viewer),
+                        onClick = it,
+                        checked = isVideoActive,
+                        enabled = isVideoEnabled,
+                    )
+                },
+                onSubtitleClick?.let {
+                    PlayerControlAction(
+                        icon = MetrolistIcons.Default.ClosedCaption,
+                        contentDescription = stringResource(Res.string.subtitles),
+                        onClick = it,
+                        checked = isSubtitleActive,
+                    )
+                },
+                onFullscreenClick?.let {
+                    PlayerControlAction(
+                        icon = if (isFullscreen) MetrolistIcons.Default.FullscreenExit else MetrolistIcons.Default.Fullscreen,
+                        contentDescription = stringResource(Res.string.fullscreen),
+                        onClick = it,
+                        checked = isFullscreen,
+                    )
+                },
+            )
+        }
 
     if (actions.isEmpty()) return
+
+    if (!isTv) {
+        Row(
+            modifier = modifier.height(touchTarget).playerControlBlend(),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            primaryActions.forEach { action ->
+                val interactionSource = remember { MutableInteractionSource() }
+                val shapes = ToggleButtonDefaults.shapesFor(touchTarget).withStaticCorners()
+                ToggleButton(
+                    checked = action.checked == true,
+                    interactionSource = interactionSource,
+                    onCheckedChange = { action.onClick() },
+                    enabled = action.enabled,
+                    shapes = shapes,
+                    contentPadding = if (action.text != null) PaddingValues(horizontal = 8.dp) else PaddingValues(0.dp),
+                    colors =
+                        ToggleButtonDefaults.colors(
+                            containerColor = Color.Transparent,
+                            contentColor = iconTint.copy(alpha = 0.72f),
+                            checkedContainerColor = Color.Transparent,
+                            checkedContentColor = iconTint,
+                            disabledContainerColor = Color.Transparent,
+                            disabledContentColor = iconTint.copy(alpha = 0.45f),
+                        ),
+                    modifier =
+                        Modifier
+                            .height(touchTarget)
+                            .then(
+                                if (action.text != null) {
+                                    Modifier.animateWidth(interactionSource, 12.dp).widthIn(min = buttonWidth)
+                                } else {
+                                    Modifier.animateWidth(interactionSource, 12.dp).width(buttonWidth)
+                                },
+                            ).navigationPopupSource()
+                            .tvFocusHighlight(shapes.shape, bringIntoView = false),
+                ) {
+                    if (action.text != null) {
+                        Text(
+                            text = action.text,
+                            modifier = Modifier.semantics { contentDescription = action.contentDescription },
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = action.icon,
+                            contentDescription = action.contentDescription,
+                            modifier = Modifier.size(iconSize),
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
 
     ButtonGroup(
         overflowIndicator = { menuState -> ButtonGroupDefaults.OverflowIndicator(menuState) },

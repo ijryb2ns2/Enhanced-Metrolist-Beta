@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -66,7 +65,6 @@ import com.metrolist.shared.ui.components.PlayerConnectedButtonGroup
 import com.metrolist.shared.ui.components.focusOutline
 import com.metrolist.shared.ui.components.formatSleepTimerRemaining
 import com.metrolist.shared.ui.components.playerControlBlend
-import com.metrolist.shared.ui.components.playerInactiveControlContainerColor
 import com.metrolist.shared.ui.haptics.HapticEvent
 import com.metrolist.shared.ui.haptics.rememberMetrolistHaptics
 import com.metrolist.shared.ui.icons.MetrolistIcons
@@ -111,6 +109,7 @@ internal fun PlayerBottomControls(
     // Drops the space kept for a drag handle that only TV draws.
     compactHandleSpace: Boolean = false,
     modifier: Modifier = Modifier,
+    controlColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     isListenTogetherGuest: Boolean = false,
     controlHeight: Dp = QueuePeekHeight,
     touchTarget: Dp = 40.dp,
@@ -167,7 +166,7 @@ internal fun PlayerBottomControls(
             horizontalArrangement = if (onCollapse != null) Arrangement.spacedBy(8.dp) else Arrangement.SpaceBetween,
         ) {
             if (onCollapse != null) {
-                FilledTonalIconButton(
+                IconButton(
                     onClick = {
                         hapticManager.perform(HapticEvent.PRESS)
                         onCollapse()
@@ -178,16 +177,12 @@ internal fun PlayerBottomControls(
                             .size(touchTarget)
                             .focusedPlayerBorder(CircleShape)
                             .playerControlBlend(),
-                    colors =
-                        IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = playerInactiveControlContainerColor(),
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        ),
                 ) {
                     Icon(
                         MetrolistIcons.Outlined.KeyboardArrowDown,
                         contentDescription = stringResource(Res.string.collapse),
                         modifier = Modifier.size(24.dp),
+                        tint = controlColor,
                     )
                 }
             }
@@ -235,7 +230,7 @@ internal fun PlayerBottomControls(
                             else -> RepeatMode.OFF
                         },
                     onSleepTimerClick =
-                        if (showSleepTimerButton && !isListenTogetherGuest) {
+                        if ((showSleepTimerButton || !LocalIsTv.current) && !isListenTogetherGuest) {
                             {
                                 hapticManager.perform(HapticEvent.PRESS)
                                 onShowSleepTimer()
@@ -257,6 +252,7 @@ internal fun PlayerBottomControls(
                     isVideoActive = isVideoActive,
                     isVideoEnabled = isVideoEnabled,
                     touchTarget = touchTarget,
+                    iconTint = controlColor,
                 )
             }
 
@@ -286,12 +282,12 @@ internal fun PlayerBottomControls(
                                 },
                             contentDescription = stringResource(if (volume > 0.01f) Res.string.mute else Res.string.unmute),
                             modifier = Modifier.size(22.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = controlColor,
                         )
                     }
                 }
 
-                FilledTonalIconButton(
+                IconButton(
                     onClick = {
                         hapticManager.perform(HapticEvent.PRESS)
                         onShowPlayerMenu()
@@ -303,16 +299,12 @@ internal fun PlayerBottomControls(
                             .focusedPlayerBorder(CircleShape)
                             .navigationPopupSource()
                             .playerControlBlend(),
-                    colors =
-                        IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = playerInactiveControlContainerColor(),
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        ),
                 ) {
                     Icon(
                         MetrolistIcons.Default.MoreVert,
                         contentDescription = stringResource(Res.string.more_options),
                         modifier = Modifier.size(24.dp),
+                        tint = controlColor,
                     )
                 }
             }

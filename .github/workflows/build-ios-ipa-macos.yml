@@ -12,9 +12,6 @@ on:
           - macos-26
           - macos-15
           - macos-latest
-  push:
-    branches:
-      - 'arena/**'
 
 concurrency:
   group: ios-ipa-fast-${{ github.ref }}

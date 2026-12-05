@@ -598,6 +598,7 @@
     <string name="equalizer_stream_unavailable">均衡器和前置放大器不适用于此媒体流。播放支持的歌曲时，更改将生效。</string>
     <string name="sleep_timer_end_current_song_description">睡眠定时器：当前歌曲结束时</string>
     <string name="repeat_mode_description">重复播放：%1$s</string>
+    <string name="active">已启用</string>
     <string name="statistics_plays_label">播放次数</string>
     <plurals name="statistics_plays">
         <item quantity="other">%1$d 次播放</item>

@@ -58,6 +58,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalToggleButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
@@ -989,17 +990,12 @@ internal fun LandscapePlayerContent(
         val isVintage = playerType == PlayerType.VINTAGE
 
         val overflowButton: @Composable () -> Unit = {
-            FilledIconButton(
+            IconButton(
                 onClick = {
                     hapticManager.perform(HapticEvent.PRESS)
                     onShowPlayerMenu()
                 },
                 shapes = IconButtonDefaults.shapes(shape = CircleShape),
-                colors =
-                    IconButtonDefaults.filledIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    ),
                 modifier =
                     Modifier
                         .size(if (compactHeight) 36.dp else 40.dp)
@@ -1011,6 +1007,7 @@ internal fun LandscapePlayerContent(
                     MetrolistIcons.Default.MoreVert,
                     contentDescription = stringResource(Res.string.more_options),
                     modifier = Modifier.size(20.dp),
+                    tint = controlsColor,
                 )
             }
         }
@@ -1112,6 +1109,7 @@ internal fun LandscapePlayerContent(
                                     ?.let(::formatSleepTimerRemaining),
                             sleepTimerContentDescription = sleepTimerContentDescription(sleepTimerState),
                             touchTarget = if (compactHeight) 36.dp else 40.dp,
+                            iconTint = controlsColor,
                         )
 
                         overflowButton()
