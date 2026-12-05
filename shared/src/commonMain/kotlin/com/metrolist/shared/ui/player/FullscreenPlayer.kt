@@ -163,6 +163,8 @@ fun FullscreenPlayerContent(
     showSleepTimerButton: Boolean = true,
     canControlPlayback: Boolean,
     backHandlerEnabled: Boolean = true,
+    displaySong: PlayerViewModel.SongUiModel? = currentSong,
+    transitionPositionMs: Long? = null,
 ) {
     var controlsVisible by remember { mutableStateOf(true) }
     var subtitleOffset by remember { mutableStateOf(IntOffset.Zero) }
@@ -204,6 +206,7 @@ fun FullscreenPlayerContent(
                             .alpha(0.35f)
                             .nativeBlurCompat(120f, enabled = true),
                     contentScale = ContentScale.Crop,
+                    alignment = Alignment.TopCenter,
                 )
             }
         }
@@ -255,6 +258,7 @@ fun FullscreenPlayerContent(
                                 .clip(RoundedCornerShape(uiEnhanced(16.dp, 28.dp)))
                                 .shadow(24.dp, RoundedCornerShape(uiEnhanced(16.dp, 28.dp))),
                         contentScale = ContentScale.Crop,
+                        alignment = Alignment.TopCenter,
                     )
                 }
                 val isInPipMode = LocalIsInPipMode.current
@@ -502,14 +506,14 @@ private fun FullscreenControlsOverlay(
 
                     Column {
                         Text(
-                            text = currentSong?.title ?: stringResource(Res.string.unknown),
+                            text = displaySong?.title ?: stringResource(Res.string.unknown),
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
                             maxLines = 1,
                         )
                         PlayerArtistLine(
-                            artists = currentSong?.artists,
+                            artists = displaySong?.artists,
                             onNavigateToArtist = onNavigateToArtist,
                             style = MaterialTheme.typography.titleMedium,
                             color = Color.White.copy(alpha = 0.7f),
@@ -594,9 +598,10 @@ private fun FullscreenControlsOverlay(
                     PlayerProgressSlider(
                         viewModel = viewModel,
                         duration = duration,
+                        positionMs = transitionPositionMs,
                         isPlaying = isPlaying,
                         textBackgroundColor = Color.White,
-                        canSeek = canControlPlayback,
+                        canSeek = canControlPlayback && transitionPositionMs == null,
                         isCasting = isCasting,
                         songId = currentSong?.id,
                         showTimers = false,

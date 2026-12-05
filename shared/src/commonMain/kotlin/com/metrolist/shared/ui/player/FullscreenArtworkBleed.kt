@@ -36,7 +36,9 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import com.metrolist.shared.ui.components.ARTWORK_HEAD_CONFIDENCE_THRESHOLD
 import com.metrolist.shared.ui.components.lyrics.lyricsContrastScrimAlpha
+import com.metrolist.shared.ui.components.rememberArtworkSmartMetrics
 import com.metrolist.shared.ui.theme.contrastRatio
 import com.metrolist.shared.ui.utils.pixelsToImageBitmap
 import kotlinx.coroutines.Dispatchers
@@ -86,10 +88,6 @@ private const val BLEED_CACHE_SIZE = 4
 private const val BLEED_SOURCE = 0.18f
 private const val CROSSFADE_ROWS = 48
 
-// The cover reaches this share of the player height, cropping its sides, within MAX_COVER_ZOOM.
-private const val COVER_HEIGHT_FRACTION = 0.6f
-private const val MAX_COVER_ZOOM = 1.6f
-
 private data class BleedKey(
     val url: String,
     val container: IntSize,
@@ -122,9 +120,9 @@ internal data class FullscreenArtworkContrast(
 )
 
 /**
- * Static artwork for the portrait Full screen style: the cover pinned to the top and zoomed so it fills most of the
- * player, continuing below into a stretched copy of its bottom rows under a progressive blur, so no sharp layer ghosts
- * over the blur. The bleed is built at the zoomed width and centered, which crops the cover's sides.
+ * Static artwork for the portrait Full screen style: the cover stays at its natural aspect ratio and fills the viewport
+ * width without cropping its sides. A reflected copy of its bottom edge continues below under a progressive blur, so
+ * no sharp layer ghosts over the bleed and the source image is never stretched to fill the remaining height.
  */
 @Composable
 internal fun FullscreenArtworkBleed(
@@ -141,16 +139,27 @@ internal fun FullscreenArtworkBleed(
         return
     }
     if (viewport.width <= 0 || viewport.height <= 0) return
-    val coverHeight = viewport.width * artwork.height / artwork.width.toFloat()
-    val zoom = (viewport.height * COVER_HEIGHT_FRACTION / coverHeight).coerceIn(1f, MAX_COVER_ZOOM)
-    val displayWidth = (viewport.width * zoom).roundToInt()
-    val displayArtHeight = (displayWidth * artwork.height / artwork.width.toFloat()).roundToInt().coerceAtLeast(1)
+    val smartMetrics = rememberArtworkSmartMetrics(url, artwork)
+    val displaySize = fullscreenArtworkDisplaySize(viewport.width, artwork.width, artwork.height)
+    val displayWidth = displaySize.width
+    val displayArtHeight = displaySize.height
+    val hasDetectedHead = smartMetrics.headConfidence >= ARTWORK_HEAD_CONFIDENCE_THRESHOLD
+    val artworkTopOffset =
+        fullscreenArtworkFocalOffset(
+            viewportHeight = viewport.height,
+            artworkHeight = displayArtHeight,
+            focalY = if (hasDetectedHead) smartMetrics.headY else smartMetrics.focalY,
+            hasDetectedHead = hasDetectedHead,
+            isAnalyzed = smartMetrics.isAnalyzed,
+        )
+    // Leave enough blurred continuation below the shifted cover to fill the viewport.
+    val bleedHeight = viewport.height + artworkTopOffset.roundToInt()
     // Bound every intermediate canvas, including tall covers, independently of display density.
-    val renderScale = min(1f, REFERENCE_WIDTH / maxOf(displayWidth, viewport.height, displayArtHeight))
+    val renderScale = min(1f, REFERENCE_WIDTH / maxOf(displayWidth, bleedHeight, displayArtHeight))
     val container =
         IntSize(
             (displayWidth * renderScale).roundToInt().coerceAtLeast(1),
-            (viewport.height * renderScale).roundToInt().coerceAtLeast(1),
+            (bleedHeight * renderScale).roundToInt().coerceAtLeast(1),
         )
     val displayScale = displayWidth / container.width.toFloat()
     val key = BleedKey(url, container)
@@ -183,7 +192,7 @@ internal fun FullscreenArtworkBleed(
     val preview = bleed?.preview
     val tone = bleed?.tone
     // The blurred continuation can be bright even when the artwork palette excludes its white border.
-    LaunchedEffect(url, artwork, preview, textBounds, favoriteBounds, displayScale) {
+    LaunchedEffect(url, artwork, preview, textBounds, favoriteBounds, displayScale, artworkTopOffset) {
         if (preview == null || tone == null || textBounds == null || textBounds.isEmpty) {
             onContrast(url, null)
             return@LaunchedEffect
@@ -212,7 +221,10 @@ internal fun FullscreenArtworkBleed(
                             (bounds.left + bounds.width * (x + 0.5f) / 8 + (displayWidth - viewport.width) / 2f) /
                                 displayScale
                         }
-                    val pys = List(8) { y -> (bounds.top + bounds.height * (y + 0.5f) / 8) / displayScale }
+                    val pys =
+                        List(8) { y ->
+                            (bounds.top - artworkTopOffset + bounds.height * (y + 0.5f) / 8) / displayScale
+                        }
                     val source =
                         artwork.grid(
                             pxs.map { (it * artwork.width / container.width).toInt() },
@@ -272,13 +284,38 @@ internal fun FullscreenArtworkBleed(
 
     Canvas(Modifier.fillMaxSize()) {
         bleed?.let { drawRect(it.tone) }
-        translate(left = (size.width - displayWidth) / 2f) {
+        translate(left = (size.width - displayWidth) / 2f, top = artworkTopOffset) {
             drawImage(artwork, dstSize = IntSize(displayWidth, displayArtHeight), filterQuality = FilterQuality.High)
             scale(displayScale, displayScale, pivot = Offset.Zero) {
                 drawBleed(container.width, detailTop, softTop, bleed, previewAlpha, bleedAlpha)
             }
         }
     }
+}
+
+internal fun fullscreenArtworkDisplaySize(
+    viewportWidth: Int,
+    artworkWidth: Int,
+    artworkHeight: Int,
+): IntSize {
+    if (viewportWidth <= 0 || artworkWidth <= 0 || artworkHeight <= 0) return IntSize.Zero
+    return IntSize(
+        width = viewportWidth,
+        height = (viewportWidth.toFloat() * artworkHeight / artworkWidth).roundToInt().coerceAtLeast(1),
+    )
+}
+
+internal fun fullscreenArtworkFocalOffset(
+    viewportHeight: Int,
+    artworkHeight: Int,
+    focalY: Float,
+    hasDetectedHead: Boolean,
+    isAnalyzed: Boolean,
+): Float {
+    if (!isAnalyzed || viewportHeight <= 0 || artworkHeight <= 0) return 0f
+    val targetY = if (hasDetectedHead) 0.40f else 0.58f
+    val maxOffset = min(viewportHeight * 0.10f, artworkHeight * 0.28f)
+    return (artworkHeight * (targetY - focalY.coerceIn(0f, 1f))).coerceIn(0f, maxOffset)
 }
 
 internal fun fullscreenArtworkDetailTop(
@@ -448,8 +485,8 @@ internal fun bleedTone(art: IntArray): Int {
 }
 
 /**
- * The cover followed by its bottom rows flipped and stretched down to [height]. The first row below the cover is the
- * cover's last row, so the seam is continuous, and stretching turns whatever is there into soft colour fields.
+ * The cover followed by a same-scale reflection of its bottom rows, repeated down to [height]. The first reflected row
+ * is the cover's last row, so the seam is continuous without stretching the artwork into vertical streaks.
  */
 internal fun bleedCanvas(
     art: IntArray,
@@ -459,37 +496,20 @@ internal fun bleedCanvas(
 ): IntArray {
     val canvas = IntArray(width * height)
     art.copyInto(canvas, 0, 0, width * min(artHeight, height))
+    if (height <= artHeight || artHeight <= 0 || width <= 0) return canvas
+
     val stripRows = (artHeight * BLEED_SOURCE).roundToInt().coerceIn(minOf(2, artHeight), artHeight)
-    val below = height - artHeight
+    val reflectionPeriod = max(2 * (stripRows - 1), 1)
     for (y in artHeight until height) {
-        // Position in the flipped strip, where 0 is the cover's last row; Catmull-Rom between the four nearest strip rows.
-        val at = (y - artHeight) * (stripRows - 1f) / below
-        val base = at.toInt()
-        val t = at - base
-        val weights =
-            floatArrayOf(
-                ((-0.5f * t + 1f) * t - 0.5f) * t,
-                (1.5f * t - 2.5f) * t * t + 1f,
-                ((-1.5f * t + 2f) * t + 0.5f) * t,
-                (0.5f * t - 0.5f) * t * t,
-            )
-        for (x in 0 until width) {
-            var red = 0f
-            var green = 0f
-            var blue = 0f
-            for (tap in 0..3) {
-                val row = artHeight - 1 - (base - 1 + tap).coerceIn(0, stripRows - 1)
-                val p = art[row * width + x]
-                red += weights[tap] * ((p shr 16) and 0xFF)
-                green += weights[tap] * ((p shr 8) and 0xFF)
-                blue += weights[tap] * (p and 0xFF)
-            }
-            canvas[y * width + x] =
-                (0xFF shl 24) or
-                (red.roundToInt().coerceIn(0, 255) shl 16) or
-                (green.roundToInt().coerceIn(0, 255) shl 8) or
-                blue.roundToInt().coerceIn(0, 255)
-        }
+        val position = (y - artHeight) % reflectionPeriod
+        val reflectedOffset = if (position < stripRows) position else reflectionPeriod - position
+        val sourceRow = artHeight - 1 - reflectedOffset
+        art.copyInto(
+            destination = canvas,
+            destinationOffset = y * width,
+            startIndex = sourceRow * width,
+            endIndex = (sourceRow + 1) * width,
+        )
     }
     return canvas
 }

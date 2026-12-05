@@ -17,3 +17,13 @@ internal fun playerLayoutMode(
     } else {
         PlayerLayoutMode.PORTRAIT
     }
+
+/** iPads use the spacious, centered tablet player in landscape; phones keep the two-column compact layout. */
+internal fun shouldUseTabletPlayerLayout(
+    isTv: Boolean,
+    isIpad: Boolean,
+    landscapeLayout: Boolean,
+    width: Dp,
+    height: Dp,
+): Boolean =
+    (isTv || isIpad) && landscapeLayout && minOf(width, height) >= 600.dp

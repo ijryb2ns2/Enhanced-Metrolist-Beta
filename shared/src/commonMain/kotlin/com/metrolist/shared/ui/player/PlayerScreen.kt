@@ -166,6 +166,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.metrolist.shared.api.artwork.CanvasArtworkState
 import com.metrolist.shared.api.artwork.CanvasContentSource
 import com.metrolist.shared.api.lyrics.LyricsUtils
 import com.metrolist.shared.cast.CastState
@@ -208,6 +209,8 @@ import com.metrolist.shared.generated.resources.switch_to_video
 import com.metrolist.shared.generated.resources.unknown
 import com.metrolist.shared.generated.resources.unlike
 import com.metrolist.shared.generated.resources.video
+import com.metrolist.shared.model.SongItem
+import com.metrolist.shared.model.isVideoSong
 import com.metrolist.shared.playback.LocalPlayerSession
 import com.metrolist.shared.playback.SleepTimerState
 import com.metrolist.shared.settings.PlayerBackgroundStyle
@@ -261,6 +264,7 @@ import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.navigation.NavigationBackHandler
 import com.metrolist.shared.ui.navigation.blockInput
 import com.metrolist.shared.ui.theme.ComponentShapes
+import com.metrolist.shared.ui.utils.AppDeviceType
 import com.metrolist.shared.ui.utils.isAppleMobile
 import com.metrolist.shared.ui.utils.supportsNativeBlur
 import com.metrolist.shared.utils.Logger
@@ -842,7 +846,28 @@ fun PlayerScreen(
         viewModel.uiState.map { it.adjacentArtworkUrls() }.distinctUntilChanged()
     }.collectAsState(viewModel.uiState.value.adjacentArtworkUrls())
     val trackPresentation = rememberPlayerTrackPresentation(currentSongs, artworkRequestSize, artworkPrefetchUrls, isScreenVisible)
-    val currentSong = trackPresentation.song
+    val platform = LocalPlayerPlatform.current
+    val playbackCurrentSong = trackPresentation.song
+    val playerArtworkCrossfade =
+        if (playerContentState.isActive) {
+            platform.artworkCrossfade(playbackCurrentSong?.id)
+        } else {
+            PlayerArtworkCrossfade()
+        }
+    val incomingTransitionSong =
+        playerArtworkCrossfade.transitionSong.takeIf {
+            it != null && playerArtworkCrossfade.progress > 0f && !uiState.isLyricsVisible
+        }
+    val incomingQueueItem = uiState.queueItems.firstOrNull { it.id == incomingTransitionSong?.id }
+    val incomingCanvas = incomingTransitionSong?.let { uiState.preloadedCanvases[it.id] }
+    val incomingSongModel =
+        remember(incomingTransitionSong, incomingQueueItem, incomingCanvas) {
+            incomingTransitionSong?.toTransitionSongUiModel(incomingQueueItem, incomingCanvas)
+        }
+    val currentSong = playbackCurrentSong
+    val displaySong = incomingSongModel ?: playbackCurrentSong
+    val transitionPositionMs =
+        if (incomingTransitionSong != null) playerArtworkCrossfade.incomingPositionMs ?: 0L else null
     val currentArtworkUrl = uiState.currentSong?.displayThumbnail
     val replacementArtworkReady =
         uiState.currentSong?.id == uiState.queueItems.getOrNull(uiState.currentQueueIndex)?.id &&
@@ -852,12 +877,19 @@ fun PlayerScreen(
             )
     val repeatMode = uiState.repeatMode
     val isShuffleOn = uiState.isShuffleOn
-    val duration = if (currentSong?.id == uiState.currentSong?.id) uiState.duration else currentSong?.duration ?: 0L
+    val duration =
+        if (incomingTransitionSong != null) {
+            playerArtworkCrossfade.incomingDurationMs?.takeIf { it > 0L } ?: displaySong?.duration ?: 0L
+        } else if (currentSong?.id == uiState.currentSong?.id) {
+            uiState.duration
+        } else {
+            currentSong?.duration ?: 0L
+        }
     val queueItems = uiState.queueItems
     val currentQueueIndex = uiState.currentQueueIndex
-    val isLiked = currentSong?.isLiked == true
-    // While the previous track stays on screen during an artwork load, song actions would target the next track.
-    val displaysPlayingSong = currentSong?.id == uiState.currentSong?.id
+    val isLiked = displaySong?.isLiked == true
+    // During an artwork load or crossfade, song actions must stay attached to the playing queue item.
+    val displaysPlayingSong = displaySong?.id == uiState.currentSong?.id
     val toggleDisplayedLike = { if (displaysPlayingSong) viewModel.toggleLike() }
     val shareDisplayedSong = { if (displaysPlayingSong) viewModel.shareSong() }
     val copyDisplayedSongLink: (() -> Unit) -> Unit = { onCopied ->
@@ -865,7 +897,6 @@ fun PlayerScreen(
     }
     SideEffect { onLyricsVisibleChange(uiState.isLyricsVisible) }
 
-    val platform = LocalPlayerPlatform.current
     val playerConnection = LocalPlayerSession.current
     val isReconnecting by playerConnection?.isReconnecting?.collectWhilePlayerActive(isPlayerContentVisible && isScreenVisible)
         ?: remember { mutableStateOf(false) }
@@ -991,7 +1022,9 @@ fun PlayerScreen(
     }
 
     val isTv = LocalIsTv.current
-    val isAppleMobile = LocalAppDeviceType.current.isAppleMobile
+    val appDeviceType = LocalAppDeviceType.current
+    val isAppleMobile = appDeviceType.isAppleMobile
+    val isIpad = appDeviceType == AppDeviceType.IPAD
     val isInPipMode = LocalIsInPipMode.current
 
     LaunchedEffect(bottomSheetState.isCollapsed, bottomSheetState.isDismissed, isInPipMode) {
@@ -1271,7 +1304,14 @@ fun PlayerScreen(
                 } else {
                     playerLayoutMode(screenWidth, maxHeight) == PlayerLayoutMode.LANDSCAPE
                 }
-            val useTabletLayout = isTv && useLandscapeLayout && minOf(screenWidth, maxHeight) >= 600.dp
+            val useTabletLayout =
+                shouldUseTabletPlayerLayout(
+                    isTv = isTv,
+                    isIpad = isIpad,
+                    landscapeLayout = useLandscapeLayout,
+                    width = screenWidth,
+                    height = maxHeight,
+                )
             val compactPortraitHeight = !useLandscapeLayout && maxHeight < 560.dp
             // Short split-screen windows shrink the centred artwork to a sliver; show it beside the title as lyrics do.
             val artworkBesideTitle = !useLandscapeLayout && !isTv && !usesFullscreenThumbnail && maxHeight < ArtworkBesideTitleMaxHeight
@@ -1491,7 +1531,8 @@ fun PlayerScreen(
                     !isFullscreen &&
                     (useLandscapeLayout || (!uiState.isLyricsVisible && !playerActionsAtBottom)) &&
                     !canvasMinimalUi
-            val artworkCrossfade = if (contentActive) platform.artworkCrossfade(currentSong?.id) else PlayerArtworkCrossfade()
+            val artworkCrossfade =
+                if (contentActive) playerArtworkCrossfade.forSong(currentSong?.id) else PlayerArtworkCrossfade()
             val crossfadeNextArtworkUrl = artworkCrossfade.nextArtworkUrl
             val artworkCrossfadeProgress = artworkCrossfade.progressProvider
 
@@ -1793,6 +1834,8 @@ fun PlayerScreen(
                                 backHandlerEnabled = isPlayerBackHandlerEnabled,
                                 viewModel = viewModel,
                                 currentSong = currentSong,
+                                displaySong = displaySong,
+                                transitionPositionMs = transitionPositionMs,
                                 isPlaying = isPlaying,
                                 duration = duration,
                                 isLiked = isLiked,
@@ -1821,6 +1864,8 @@ fun PlayerScreen(
                                     onLyricsOffsetChange = { offset -> currentSong?.let { viewModel.setLyricsOffset(it.id, offset) } },
                                     onDoneLyricsOffset = { showLyricsOffsetEditor = false },
                                     currentSong = currentSong,
+                                    displaySong = displaySong,
+                                    transitionPositionMs = transitionPositionMs,
                                     replacementArtworkReady = replacementArtworkReady,
                                     crossfadeNextArtworkUrl = crossfadeNextArtworkUrl,
                                     artworkCrossfadeProgress = artworkCrossfadeProgress,
@@ -1871,6 +1916,8 @@ fun PlayerScreen(
                                     onLyricsOffsetChange = { offset -> currentSong?.let { viewModel.setLyricsOffset(it.id, offset) } },
                                     onDoneLyricsOffset = { showLyricsOffsetEditor = false },
                                     currentSong = currentSong,
+                                    displaySong = displaySong,
+                                    transitionPositionMs = transitionPositionMs,
                                     replacementArtworkReady = replacementArtworkReady,
                                     crossfadeNextArtworkUrl = crossfadeNextArtworkUrl,
                                     artworkCrossfadeProgress = artworkCrossfadeProgress,
@@ -2456,6 +2503,7 @@ fun PlayerScreen(
                                                             url = url,
                                                             contentDescription = null,
                                                             contentScale = ContentScale.Crop,
+                                                            alignment = Alignment.TopCenter,
                                                             modifier =
                                                                 if (usesFullscreenThumbnail || usesCanvasThumbnail) {
                                                                     Modifier.fillMaxSize()
@@ -2802,9 +2850,10 @@ fun PlayerScreen(
                                         PlayerProgressSlider(
                                             viewModel = viewModel,
                                             duration = duration,
+                                            positionMs = transitionPositionMs,
                                             isPlaying = isPlaying,
                                             textBackgroundColor = textBackgroundColor,
-                                            canSeek = !isListenTogetherGuest,
+                                            canSeek = !isListenTogetherGuest && transitionPositionMs == null,
                                             isCasting = castState.isConnected,
                                             songId = currentSong?.id,
                                             progressColor = textBackgroundColor.takeIf { playerType == PlayerType.CLASSIC },
@@ -3256,6 +3305,8 @@ fun PlayerScreen(
                             MusicVideoTheaterOverlay(
                                 viewModel = viewModel,
                                 currentSong = currentSong,
+                                displaySong = displaySong,
+                                transitionPositionMs = transitionPositionMs,
                                 isPlaying = isPlaying,
                                 duration = duration,
                                 isLiked = isLiked,
@@ -3363,3 +3414,31 @@ private fun FullscreenBackgroundBounds(
 
 private val MinPortraitPlayerHeight = 420.dp
 private val ArtworkBesideTitleMaxHeight = 600.dp
+
+private fun SongItem.toTransitionSongUiModel(
+    queueItem: PlayerViewModel.QueueItemUiModel?,
+    preloaded: PlayerViewModel.SongUiModel?,
+): PlayerViewModel.SongUiModel =
+    PlayerViewModel.SongUiModel(
+        id = id,
+        title = title,
+        artists = artists,
+        thumbnail = thumbnail,
+        duration = duration?.times(1_000L),
+        albumId = album?.id,
+        album = album?.name,
+        isExplicit = isExplicit,
+        explicitness = preloaded?.explicitness,
+        isUploaded = isUploaded,
+        isLocal = isLocal,
+        isVideoSong = isVideoSong,
+        musicVideoType = musicVideoType,
+        isLiked = queueItem?.isLiked ?: preloaded?.isLiked ?: false,
+        isSaved = queueItem?.isSaved ?: preloaded?.isSaved ?: false,
+        spotifyAnimatedCoverUrl = preloaded?.spotifyAnimatedCoverUrl,
+        appleMusicAnimatedCoverUrl = preloaded?.appleMusicAnimatedCoverUrl,
+        appleMusicTallAnimatedCoverUrl = preloaded?.appleMusicTallAnimatedCoverUrl,
+        musicVideoCanvas = preloaded?.musicVideoCanvas,
+        canvasState = preloaded?.canvasState ?: CanvasArtworkState.NOT_REQUESTED,
+        pendingCanvasSources = preloaded?.pendingCanvasSources.orEmpty(),
+    )

@@ -9,6 +9,47 @@ import kotlin.test.assertTrue
 
 class ArtworkSmartBackdropTest {
     @Test
+    fun analyzedHeadIsPlacedNearTheUpperCenterOfAWideCrop() {
+        val metrics =
+            ArtworkSmartMetrics(
+                aspectRatio = 1f,
+                headY = 0.30f,
+                headConfidence = 0.9f,
+                isAnalyzed = true,
+            )
+        val alignment =
+            computeArtworkSmartCropAlignment(
+                metrics = metrics,
+                viewWidth = 1_600f,
+                viewHeight = 900f,
+            ) as ArtworkSmartAlignment
+        val visibleYFraction = metrics.aspectRatio / (1_600f / 900f)
+        val cropStart = (alignment.biasY + 1f) * 0.5f * (1f - visibleYFraction)
+
+        assertEquals(0.40f, (metrics.headY - cropStart) / visibleYFraction, absoluteTolerance = 0.001f)
+    }
+
+    @Test
+    fun analyzedMainSubjectIsCenteredWhenNoHeadCandidateIsReliable() {
+        val metrics =
+            ArtworkSmartMetrics(
+                aspectRatio = 1f,
+                focalY = 0.40f,
+                isAnalyzed = true,
+            )
+        val alignment =
+            computeArtworkSmartCropAlignment(
+                metrics = metrics,
+                viewWidth = 1_600f,
+                viewHeight = 900f,
+            ) as ArtworkSmartAlignment
+        val visibleYFraction = metrics.aspectRatio / (1_600f / 900f)
+        val cropStart = (alignment.biasY + 1f) * 0.5f * (1f - visibleYFraction)
+
+        assertEquals(0.58f, (metrics.focalY - cropStart) / visibleYFraction, absoluteTolerance = 0.001f)
+    }
+
+    @Test
     fun wideArtworkKeepsUpperPortraitDetailsInsideTheCrop() {
         val transform =
             computeArtworkAutoCenterTransform(

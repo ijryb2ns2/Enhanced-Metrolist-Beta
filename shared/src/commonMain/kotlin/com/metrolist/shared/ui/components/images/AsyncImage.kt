@@ -8,7 +8,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -17,6 +19,8 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
 import coil3.compose.AsyncImagePainter
 import coil3.compose.LocalPlatformContext
 import coil3.compose.rememberAsyncImagePainter
@@ -24,6 +28,8 @@ import coil3.compose.rememberConstraintsSizeResolver
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import coil3.size.Scale
+import com.metrolist.shared.ui.components.computeArtworkSmartCropAlignment
+import com.metrolist.shared.ui.components.rememberArtworkSmartMetrics
 import com.metrolist.shared.ui.player.ShareMiniPlayerArtwork
 import com.metrolist.shared.utils.isDesktop
 import com.metrolist.shared.utils.rememberCachedArtworkPreview
@@ -34,11 +40,12 @@ fun AsyncImage(
     modifier: Modifier = Modifier,
     contentDescription: String? = null,
     contentScale: ContentScale = ContentScale.Crop,
-    alignment: Alignment = Alignment.Center,
+    alignment: Alignment = if (contentScale == ContentScale.Crop) Alignment.TopCenter else Alignment.Center,
     shape: Shape? = null,
     error: Painter? = null,
     previewUrl: String? = null,
     saturation: Float = 1f,
+    smartCrop: Boolean = true,
 ) {
     val context = LocalPlatformContext.current
     val sizeResolver = rememberConstraintsSizeResolver()
@@ -58,6 +65,18 @@ fun AsyncImage(
         }
     val painter = rememberAsyncImagePainter(model = request, contentScale = contentScale)
     val state by painter.state.collectAsState()
+    val loadedImage = (state as? AsyncImagePainter.State.Success)?.result?.image
+    val smartMetrics =
+        if (smartCrop && contentScale == ContentScale.Crop && !url.isNullOrBlank()) {
+            rememberArtworkSmartMetrics(url, preparedImage = loadedImage, loadIfMissing = false)
+        } else {
+            null
+        }
+    var artworkSize by remember(url, smartCrop) { mutableStateOf(IntSize.Zero) }
+    val smartAlignment =
+        smartMetrics?.takeIf { it.isAnalyzed && artworkSize.width > 0 && artworkSize.height > 0 }?.let {
+            computeArtworkSmartCropAlignment(it, artworkSize.width.toFloat(), artworkSize.height.toFloat())
+        } ?: alignment
     ShareMiniPlayerArtwork(url, (state as? AsyncImagePainter.State.Success)?.result)
     val errorPainter = error.takeIf { state is AsyncImagePainter.State.Error }
     val showImage = state is AsyncImagePainter.State.Success || errorPainter != null
@@ -71,11 +90,19 @@ fun AsyncImage(
         modifier =
             (if (shape != null) modifier.clip(shape) else modifier)
                 .then(sizeResolver)
+                .then(if (smartCrop) Modifier.onSizeChanged { artworkSize = it } else Modifier)
                 .then(if (isDesktop) Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh) else Modifier),
     ) {
         if (!url.isNullOrBlank() && !showImage && preview == null) {
             if (previewUrl != null && previewUrl != url) {
-                AsyncImage(previewUrl, Modifier.fillMaxSize(), contentScale = contentScale, alignment = alignment, saturation = saturation)
+                AsyncImage(
+                    previewUrl,
+                    Modifier.fillMaxSize(),
+                    contentScale = contentScale,
+                    alignment = smartAlignment,
+                    saturation = saturation,
+                    smartCrop = false,
+                )
             } else {
                 ImageLoadingPlaceholder(
                     modifier = Modifier.fillMaxSize(),
@@ -88,7 +115,7 @@ fun AsyncImage(
             contentDescription = contentDescription,
             modifier = Modifier.fillMaxSize(),
             contentScale = contentScale,
-            alignment = alignment,
+            alignment = smartAlignment,
             colorFilter = saturationFilter,
         )
     }

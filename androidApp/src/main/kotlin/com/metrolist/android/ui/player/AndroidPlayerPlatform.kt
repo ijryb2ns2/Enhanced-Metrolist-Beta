@@ -66,6 +66,7 @@ import com.metrolist.shared.generated.resources.unknown
 import com.metrolist.shared.listentogether.ListenTogetherManager
 import com.metrolist.shared.listentogether.ListenTogetherRoomRole
 import com.metrolist.shared.model.SongItem
+import com.metrolist.shared.model.previewThumbnailUrl
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.settings.displayName
 import com.metrolist.shared.state.SongLikeState
@@ -138,13 +139,30 @@ class AndroidPlayerPlatform(
                 if (transition.progress >= 1f) {
                     null
                 } else if (transition.nextSong.id == currentSongId) {
-                    transition.outgoingSong?.thumbnail
+                    transition.outgoingSong?.previewThumbnailUrl
                 } else {
-                    transition.nextSong.thumbnail
+                    transition.nextSong.previewThumbnailUrl
                 }
             }
         }
-        return remember(nextArtwork, crossfade) {
+        val transitionSong by remember(crossfade, currentSongId) {
+            derivedStateOf {
+                crossfade.value?.takeIf { it.nextSong.id != currentSongId }?.nextSong
+            }
+        }
+        val outgoingArtwork by remember(crossfade) {
+            derivedStateOf { crossfade.value?.outgoingSong?.previewThumbnailUrl }
+        }
+        val incomingPositionMs = crossfade.value?.positionMs
+        val incomingDurationMs = crossfade.value?.durationMs
+        return remember(
+            nextArtwork,
+            transitionSong,
+            outgoingArtwork,
+            incomingPositionMs,
+            incomingDurationMs,
+            crossfade,
+        ) {
             PlayerArtworkCrossfade(
                 nextArtworkUrl = nextArtwork,
                 progressProvider = {
@@ -153,6 +171,10 @@ class AndroidPlayerPlatform(
                         if (it.nextSong.id == currentSongId) 1f - it.progress else it.progress
                     } ?: 0f
                 },
+                transitionSong = transitionSong,
+                outgoingArtworkUrl = outgoingArtwork,
+                incomingPositionMs = incomingPositionMs,
+                incomingDurationMs = incomingDurationMs,
             )
         }
     }

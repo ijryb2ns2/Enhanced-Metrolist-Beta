@@ -29,7 +29,6 @@ import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.components.images.AsyncImage
 import com.metrolist.shared.ui.utils.AppDeviceType
 import com.metrolist.shared.ui.utils.currentAppDeviceType
-import com.metrolist.shared.ui.utils.isAppleMobile
 import com.metrolist.shared.ui.utils.nativeBlurCompat
 import com.metrolist.shared.ui.utils.supportsNativeBlur
 
@@ -182,7 +181,8 @@ internal fun CrispGlassArtworkImage(
 ) {
     val resolvedUrl = highResArtworkUrl(thumbnailUrl)
     val useAutoCenter = autoCenter && smartMetrics != null
-    val preserveTopEdge = useAutoCenter && LocalAppDeviceType.current.isAppleMobile
+    // Keep every device class from panning portrait headroom away due to a lower torso centroid.
+    val preserveTopEdge = useAutoCenter
     val animatedFocalX by animateFloatAsState(
         targetValue = if (useAutoCenter) smartMetrics.focalX else 0.5f,
         animationSpec = tween(340),
@@ -224,6 +224,7 @@ internal fun CrispGlassArtworkImage(
                         contentScale = ContentScale.Crop,
                         alignment = resolvedAlignment,
                         saturation = saturation,
+                        smartCrop = false,
                         modifier =
                             Modifier
                                 .fillMaxSize()

@@ -268,6 +268,7 @@ fun MiniPlayer(
                         contentDescription = null,
                         modifier = Modifier.fillMaxSize().artworkBlur(24.dp, backgroundColor),
                         contentScale = ContentScale.Crop,
+                        alignment = Alignment.TopCenter,
                     )
                 }
                 Box(
@@ -359,6 +360,7 @@ fun MiniPlayer(
                                     Modifier.size(38.dp).clip(CircleShape)
                                 },
                             contentScale = ContentScale.Crop,
+                            alignment = Alignment.TopCenter,
                         )
 
                         if (isLoading && active) {
@@ -442,6 +444,7 @@ fun MiniPlayer(
                         contentDescription = null,
                         modifier = Modifier.size(44.dp).clip(RoundedCornerShape(4.dp)),
                         contentScale = ContentScale.Crop,
+                        alignment = Alignment.TopCenter,
                     )
 
                     Spacer(modifier = Modifier.width(12.dp))

@@ -119,6 +119,7 @@ private fun AlbumHeaderArtwork(
         previewUrl = CollectionPreviews.album(album.id)?.thumbnail ?: album.thumbnail,
         modifier = Modifier.albumArtworkTransition(album.id, AlbumArtworkRole.Header, cornerRadius).then(modifier),
         contentScale = ContentScale.Crop,
+        alignment = Alignment.TopCenter,
     )
 }
 
@@ -164,6 +165,7 @@ fun OtherVersionItem(
             url = album.thumbnail ?: "",
             modifier = artworkSource.modifier(8.dp).size(thumbnailSize),
             contentScale = ContentScale.Crop,
+            alignment = Alignment.TopCenter,
         )
 
         Spacer(Modifier.height(8.dp))

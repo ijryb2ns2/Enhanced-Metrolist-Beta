@@ -119,6 +119,8 @@ internal fun MusicVideoTheaterOverlay(
     onShowPlayerMenu: () -> Unit,
     onShowSleepTimer: () -> Unit,
     onNavigateToArtist: (String) -> Unit,
+    displaySong: PlayerViewModel.SongUiModel? = currentSong,
+    transitionPositionMs: Long? = null,
 ) {
     var controlsVisible by remember { mutableStateOf(true) }
     var interactionNonce by remember { mutableIntStateOf(0) }
@@ -338,9 +340,10 @@ internal fun MusicVideoTheaterOverlay(
                             PlayerProgressSlider(
                                 viewModel = viewModel,
                                 duration = duration,
+                                positionMs = transitionPositionMs,
                                 isPlaying = isPlaying,
                                 textBackgroundColor = Color.White,
-                                canSeek = canControlPlayback,
+                                canSeek = canControlPlayback && transitionPositionMs == null,
                                 isCasting = isCasting,
                                 songId = currentSong?.id,
                                 showTimers = true,
@@ -372,7 +375,7 @@ internal fun MusicVideoTheaterOverlay(
                                         }
                                         Column(modifier = Modifier.widthIn(min = 72.dp, max = 180.dp)) {
                                             Text(
-                                                text = currentSong?.title ?: stringResource(Res.string.unknown),
+                                                text = displaySong?.title ?: stringResource(Res.string.unknown),
                                                 style = MaterialTheme.typography.titleSmall,
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = Color.White,
@@ -380,7 +383,7 @@ internal fun MusicVideoTheaterOverlay(
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                             PlayerArtistLine(
-                                                artists = currentSong?.artists,
+                                                artists = displaySong?.artists,
                                                 onNavigateToArtist = {
                                                     onClose()
                                                     onNavigateToArtist(it)
@@ -581,7 +584,7 @@ internal fun MusicVideoTheaterOverlay(
                                         }
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = currentSong?.title ?: stringResource(Res.string.unknown),
+                                                text = displaySong?.title ?: stringResource(Res.string.unknown),
                                                 style = MaterialTheme.typography.titleSmall,
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = Color.White,
@@ -589,7 +592,7 @@ internal fun MusicVideoTheaterOverlay(
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                             PlayerArtistLine(
-                                                artists = currentSong?.artists,
+                                                artists = displaySong?.artists,
                                                 onNavigateToArtist = {
                                                     onClose()
                                                     onNavigateToArtist(it)

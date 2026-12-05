@@ -25,7 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
+import coil3.compose.AsyncImage as CoilAsyncImage
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.cancel
 import com.metrolist.shared.generated.resources.choose_from_library
@@ -42,6 +42,7 @@ import com.metrolist.shared.generated.resources.remove_custom_image
 import com.metrolist.shared.generated.resources.rename_playlist
 import com.metrolist.shared.generated.resources.save
 import com.metrolist.shared.model.PlaylistItem
+import com.metrolist.shared.ui.components.images.AsyncImage as SmartAsyncImage
 import com.metrolist.shared.model.canEdit
 import com.metrolist.shared.playlist.PlaylistPartiallyUpdatedException
 import com.metrolist.shared.ui.components.AlertDialog
@@ -239,15 +240,31 @@ internal fun MobilePlaylistEditDialog(editor: MobilePlaylistEditor) {
                 } else {
                     if (editor.canEditCover) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            AsyncImage(
-                                model =
-                                    editor.coverBytes ?: if (editor.removeCover) null else playlist.customThumbnail ?: playlist.thumbnail,
-                                contentDescription = null,
-                                fallback = painterResource(Res.drawable.logo),
-                                error = painterResource(Res.drawable.logo),
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.size(72.dp).clip(RoundedCornerShape(12.dp)),
-                            )
+                            val coverUrl =
+                                if (editor.removeCover) {
+                                    null
+                                } else {
+                                    playlist.customThumbnail ?: playlist.thumbnail
+                                }
+                            val coverModifier = Modifier.size(72.dp).clip(RoundedCornerShape(12.dp))
+                            if (editor.coverBytes != null || coverUrl == null) {
+                                CoilAsyncImage(
+                                    model = editor.coverBytes,
+                                    contentDescription = null,
+                                    fallback = painterResource(Res.drawable.logo),
+                                    error = painterResource(Res.drawable.logo),
+                                    contentScale = ContentScale.Crop,
+                                    modifier = coverModifier,
+                                )
+                            } else {
+                                SmartAsyncImage(
+                                    url = coverUrl,
+                                    contentDescription = null,
+                                    error = painterResource(Res.drawable.logo),
+                                    contentScale = ContentScale.Crop,
+                                    modifier = coverModifier,
+                                )
+                            }
                             Column {
                                 TextButton(onClick = editor::chooseCover, enabled = !editor.busy, shapes = ButtonDefaults.shapes()) {
                                     Text(stringResource(Res.string.choose_from_library))

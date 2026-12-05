@@ -65,6 +65,9 @@ import kotlin.math.abs
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
 
+private const val NEXT_TRACK_PREBUFFER_FRAMES = 96
+private const val NEXT_TRACK_CUE_SEEK_TIMEOUT_MS = 5_000L
+
 @OptIn(ExperimentalSabrApi::class)
 class MusicPlayer(
     private val playbackCacheCapture: (PlaybackResource) -> DirectPlaybackCache.Capture? = { null },
@@ -1196,10 +1199,11 @@ class MusicPlayer(
         expectedCurrentPlaybackInstanceId: Long = currentPlaybackInstanceId,
         expectedCurrentVideoId: String? = primaryVideoId,
         startPaused: Boolean = false,
+        positionMs: Long = 0L,
         shouldCommit: () -> Boolean = { true },
     ): PlaybackPreloadToken? {
         val preloadPlayer =
-            createAudioPlayer().also {
+            createAudioPlayer(frameQueueCapacity = NEXT_TRACK_PREBUFFER_FRAMES).also {
                 it.videoEnabled = videoEnabled
                 it.videoFrameListener = videoFrameListener
             }
@@ -1246,7 +1250,11 @@ class MusicPlayer(
                 discardPreparedNext(preloadPlayer, generation)
                 return null
             }
-            if (!preloadPlayer.prebuffer()) {
+            if (positionMs > 0L && !preloadPlayer.seekToAwait(positionMs, NEXT_TRACK_CUE_SEEK_TIMEOUT_MS)) {
+                discardPreparedNext(preloadPlayer, generation)
+                return null
+            }
+            if (!preloadPlayer.prebuffer(NEXT_TRACK_PREBUFFER_FRAMES)) {
                 discardPreparedNext(preloadPlayer, generation)
                 return null
             }
@@ -1627,9 +1635,10 @@ class MusicPlayer(
             )
         }
 
-    private fun createAudioPlayer(): AudioPlayer =
+    private fun createAudioPlayer(frameQueueCapacity: Int = 15): AudioPlayer =
         AudioPlayer(
             rendererFactory = rendererFactory,
+            frameQueueCapacity = frameQueueCapacity,
             onStateChanged = {
                 sampleChanges.trySend(Unit)
                 _playbackStateChanges.update { it + 1L }

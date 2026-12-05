@@ -84,10 +84,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import coil3.ImageLoader
@@ -124,6 +126,8 @@ import com.metrolist.shared.generated.resources.saved
 import com.metrolist.shared.generated.resources.share
 import com.metrolist.shared.ui.components.BlurredArtworkBackground
 import com.metrolist.shared.ui.components.ContainedLoadingIndicator
+import com.metrolist.shared.ui.components.computeArtworkSmartCropAlignment
+import com.metrolist.shared.ui.components.rememberArtworkSmartMetrics
 import com.metrolist.shared.ui.components.images.ImageLoadingPlaceholder
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.navigation.LocalNavSharedTransitionScope
@@ -220,7 +224,20 @@ internal fun ArtistPhotoImage(
     val request = remember(url, context) { artistPhotoRequest(context, url) }
     val painter = rememberAsyncImagePainter(request, contentScale = ContentScale.Crop)
     val state by painter.state.collectAsState()
-    Box(modifier) {
+    val metrics =
+        rememberArtworkSmartMetrics(
+            url,
+            preparedImage = (state as? AsyncImagePainter.State.Success)?.result?.image,
+            loadIfMissing = false,
+        )
+    var imageSize by remember(url) { mutableStateOf(IntSize.Zero) }
+    val smartAlignment =
+        if (metrics.isAnalyzed && imageSize.width > 0 && imageSize.height > 0) {
+            computeArtworkSmartCropAlignment(metrics, imageSize.width.toFloat(), imageSize.height.toFloat())
+        } else {
+            alignment
+        }
+    Box(modifier.onSizeChanged { imageSize = it }) {
         if (state !is AsyncImagePainter.State.Success) {
             ImageLoadingPlaceholder(Modifier.fillMaxSize(), animated = state !is AsyncImagePainter.State.Error)
         }
@@ -228,7 +245,7 @@ internal fun ArtistPhotoImage(
             painter = painter,
             contentDescription = contentDescription,
             modifier = Modifier.fillMaxSize(),
-            alignment = alignment,
+            alignment = smartAlignment,
             contentScale = ContentScale.Crop,
         )
     }

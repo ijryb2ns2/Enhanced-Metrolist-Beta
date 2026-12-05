@@ -6,6 +6,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
@@ -16,6 +18,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import coil3.Image
 import coil3.SingletonImageLoader
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
@@ -27,6 +30,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
@@ -39,6 +43,10 @@ internal data class ArtworkSmartMetrics(
     val focalX: Float = 0.5f,
     val focalY: Float = 0.5f,
     val aspectRatio: Float = 1f,
+    val headX: Float = 0.5f,
+    val headY: Float = 0.38f,
+    val headConfidence: Float = 0f,
+    val isAnalyzed: Boolean = false,
     val overallLuminance: Float = 0.40f,
     val landscapeLyricsLuminance: Float = 0.40f,
     val portraitLyricsLuminance: Float = 0.40f,
@@ -51,6 +59,96 @@ internal data class ArtworkAutoCenterTransform(
     val panFractionX: Float = 0f,
     val panFractionY: Float = 0f,
 )
+
+internal const val ARTWORK_HEAD_CONFIDENCE_THRESHOLD = 0.16f
+
+internal data class ArtworkSmartAlignment(
+    val biasX: Float,
+    val biasY: Float,
+) : Alignment {
+    @Suppress("UNUSED_PARAMETER")
+    override fun align(
+        size: IntSize,
+        space: IntSize,
+        layoutDirection: LayoutDirection,
+    ): IntOffset =
+        IntOffset(
+            ((space.width - size.width) * (biasX + 1f) * 0.5f).roundToInt(),
+            ((space.height - size.height) * (biasY + 1f) * 0.5f).roundToInt(),
+        )
+}
+
+/** Aligns the detected head (or the main subject when no head is found) inside a cropped artwork viewport. */
+internal fun computeArtworkSmartCropAlignment(
+    metrics: ArtworkSmartMetrics,
+    viewWidth: Float,
+    viewHeight: Float,
+): Alignment {
+    if (!metrics.isAnalyzed || viewWidth <= 1f || viewHeight <= 1f) return Alignment.TopCenter
+
+    val imageAspect = metrics.aspectRatio.coerceIn(0.35f, 3f)
+    val viewAspect = (viewWidth / viewHeight).coerceIn(0.25f, 4f)
+    val hasHead = metrics.headConfidence >= ARTWORK_HEAD_CONFIDENCE_THRESHOLD
+    val focalX = (if (hasHead) metrics.headX else metrics.focalX).coerceIn(0f, 1f)
+    val focalY = (if (hasHead) metrics.headY else metrics.focalY).coerceIn(0f, 1f)
+    val targetX = 0.5f
+    val targetY = if (hasHead) 0.40f else 0.58f
+    var biasX = 0f
+    var biasY = 0f
+
+    if (imageAspect > viewAspect) {
+        val visibleX = (viewAspect / imageAspect).coerceIn(0.1f, 1f)
+        biasX = cropBiasForFocal(focalX, visibleX, targetX)
+    } else if (imageAspect < viewAspect) {
+        val visibleY = (imageAspect / viewAspect).coerceIn(0.1f, 1f)
+        // Favor headroom without discarding the detected main-subject focal point when no face candidate is reliable.
+        biasY = cropBiasForFocal(focalY, visibleY, targetY)
+    }
+
+    return ArtworkSmartAlignment(biasX, biasY)
+}
+
+internal fun computeArtworkSmartCropOffset(
+    metrics: ArtworkSmartMetrics,
+    viewWidth: Float,
+    viewHeight: Float,
+): Offset {
+    if (viewWidth <= 1f || viewHeight <= 1f) return Offset.Zero
+    val imageAspect = metrics.aspectRatio.coerceIn(0.35f, 3f)
+    val viewAspect = (viewWidth / viewHeight).coerceIn(0.25f, 4f)
+    val alignment =
+        if (metrics.isAnalyzed) {
+            computeArtworkSmartCropAlignment(metrics, viewWidth, viewHeight) as? ArtworkSmartAlignment
+                ?: return Offset.Zero
+        } else {
+            ArtworkSmartAlignment(0f, -1f)
+        }
+
+    return when {
+        imageAspect > viewAspect -> {
+            val overflow = (viewHeight * imageAspect - viewWidth).coerceAtLeast(0f)
+            Offset(x = -alignment.biasX * overflow * 0.5f, y = 0f)
+        }
+
+        imageAspect < viewAspect -> {
+            val overflow = (viewWidth / imageAspect - viewHeight).coerceAtLeast(0f)
+            Offset(x = 0f, y = -alignment.biasY * overflow * 0.5f)
+        }
+
+        else -> Offset.Zero
+    }
+}
+
+private fun cropBiasForFocal(
+    focal: Float,
+    visibleFraction: Float,
+    target: Float,
+): Float {
+    val cropSlack = (1f - visibleFraction).coerceAtLeast(0f)
+    if (cropSlack <= 0.01f) return 0f
+    val cropStart = (focal - target * visibleFraction).coerceIn(0f, cropSlack)
+    return (cropStart / cropSlack * 2f - 1f).coerceIn(-1f, 1f)
+}
 
 /**
  * Computes an edge-safe BiasAlignment and restrained zoom/pan transform for a `ContentScale.Crop` viewport.
@@ -194,63 +292,190 @@ private fun isLikelySkinTone(
     g: Int,
     b: Int,
 ): Boolean {
-    if (r < 70 || g < 35 || b < 20) return false
-    if (r <= g || g < b) return false
-    val maxChannel = maxOf(r, g, b)
-    val minChannel = minOf(r, g, b)
-    return (maxChannel - minChannel) >= 18 && (r - g) >= 10
+    if (r < 48 || g < 24 || b < 10) return false
+    if (r < g || r - g < 6 || g < b) return false
+    return maxOf(r, g, b) - minOf(r, g, b) >= 12
+}
+
+private data class ArtworkHeadDetection(
+    val x: Float,
+    val y: Float,
+    val confidence: Float,
+)
+
+/** Finds compact, skin-colored upper-body regions and favors the upper part of a connected face-and-torso region. */
+private fun detectArtworkHeadFocalPoint(
+    skinMask: BooleanArray,
+    sampleSize: Int,
+    contentLeft: Int,
+    contentTop: Int,
+    contentWidth: Int,
+    contentHeight: Int,
+): ArtworkHeadDetection? {
+    if (
+        sampleSize <= 0 ||
+        skinMask.size < sampleSize * sampleSize ||
+        contentWidth <= 0 ||
+        contentHeight <= 0
+    ) {
+        return null
+    }
+    val contentRight = (contentLeft + contentWidth).coerceAtMost(sampleSize)
+    val contentBottom = (contentTop + contentHeight).coerceAtMost(sampleSize)
+    val visited = BooleanArray(sampleSize * sampleSize)
+    val queue = IntArray(sampleSize * sampleSize)
+    var best: ArtworkHeadDetection? = null
+
+    for (startY in contentTop until contentBottom) {
+        for (startX in contentLeft until contentRight) {
+            val startIndex = startY * sampleSize + startX
+            if (!skinMask[startIndex] || visited[startIndex]) continue
+
+            var queueSize = 1
+            queue[0] = startIndex
+            visited[startIndex] = true
+            var minX = startX
+            var maxX = startX
+            var minY = startY
+            var maxY = startY
+            var cursor = 0
+            while (cursor < queueSize) {
+                val index = queue[cursor++]
+                val x = index % sampleSize
+                val y = index / sampleSize
+                minX = minOf(minX, x)
+                maxX = maxOf(maxX, x)
+                minY = minOf(minY, y)
+                maxY = maxOf(maxY, y)
+                for (dy in -1..1) {
+                    for (dx in -1..1) {
+                        if (dx == 0 && dy == 0) continue
+                        val neighborX = x + dx
+                        val neighborY = y + dy
+                        if (
+                            neighborX !in contentLeft until contentRight ||
+                            neighborY !in contentTop until contentBottom
+                        ) {
+                            continue
+                        }
+                        val neighbor = neighborY * sampleSize + neighborX
+                        if (skinMask[neighbor] && !visited[neighbor]) {
+                            visited[neighbor] = true
+                            queue[queueSize++] = neighbor
+                        }
+                    }
+                }
+            }
+
+            val componentHeight = maxY - minY + 1
+            val headRegionHeight =
+                if (componentHeight > contentHeight * 0.30f) {
+                    maxOf(3, (componentHeight * 0.40f).roundToInt())
+                } else {
+                    componentHeight
+                }
+            val headRegionBottom = minOf(maxY, minY + headRegionHeight - 1)
+            var headCount = 0
+            var headXSum = 0f
+            var headYSum = 0f
+            var headMinX = sampleSize
+            var headMaxX = -1
+            var headMinY = sampleSize
+            var headMaxY = -1
+            for (index in 0 until queueSize) {
+                val pixel = queue[index]
+                val x = pixel % sampleSize
+                val y = pixel / sampleSize
+                if (y > headRegionBottom) continue
+                headCount++
+                headXSum += x
+                headYSum += y
+                headMinX = minOf(headMinX, x)
+                headMaxX = maxOf(headMaxX, x)
+                headMinY = minOf(headMinY, y)
+                headMaxY = maxOf(headMaxY, y)
+            }
+            if (headCount < 6) continue
+
+            val headWidth = (headMaxX - headMinX + 1).coerceAtLeast(1)
+            val headHeight = (headMaxY - headMinY + 1).coerceAtLeast(1)
+            val aspect = headWidth.toFloat() / headHeight
+            val fill = headCount.toFloat() / (headWidth * headHeight)
+            val centerX = ((headXSum / headCount) - contentLeft) / (contentWidth - 1).coerceAtLeast(1)
+            val centerY = ((headYSum / headCount) - contentTop) / (contentHeight - 1).coerceAtLeast(1)
+            if (centerY !in 0.06f..0.76f) continue
+
+            val shapeScore = (1f - abs(aspect - 0.9f) * 0.4f).coerceIn(0.30f, 1f)
+            val sizeScore = (headCount / 28f).coerceIn(0.15f, 1f)
+            val upperScore = (1f - (centerY - 0.25f).coerceAtLeast(0f) * 0.55f).coerceIn(0.55f, 1f)
+            val tallComponentPenalty = if (componentHeight > contentHeight * 0.58f) 0.78f else 1f
+            val confidence =
+                (sizeScore * sqrt(fill.coerceIn(0f, 1f)) * shapeScore * upperScore * tallComponentPenalty)
+                    .coerceIn(0f, 1f)
+            if (confidence > (best?.confidence ?: 0f)) {
+                best = ArtworkHeadDetection(centerX.coerceIn(0f, 1f), centerY.coerceIn(0f, 1f), confidence)
+            }
+        }
+    }
+    return best
 }
 
 internal fun analyzeArtworkSmartMetrics(bitmap: ImageBitmap): ArtworkSmartMetrics {
-    val size = SMART_ANALYSIS_SIZE
-    val sample = ImageBitmap(size, size)
-    CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(sample), Size(size.toFloat(), size.toFloat())) {
+    if (bitmap.width <= 0 || bitmap.height <= 0) return ArtworkSmartMetrics()
+    val sampleSize = SMART_ANALYSIS_SIZE
+    val fitScale = minOf(sampleSize.toFloat() / bitmap.width, sampleSize.toFloat() / bitmap.height)
+    val contentWidth = (bitmap.width * fitScale).roundToInt().coerceIn(1, sampleSize)
+    val contentHeight = (bitmap.height * fitScale).roundToInt().coerceIn(1, sampleSize)
+    val contentLeft = (sampleSize - contentWidth) / 2
+    val contentTop = (sampleSize - contentHeight) / 2
+    val contentRight = contentLeft + contentWidth
+    val contentBottom = contentTop + contentHeight
+    val sample = ImageBitmap(sampleSize, sampleSize)
+    CanvasDrawScope().draw(
+        Density(1f),
+        LayoutDirection.Ltr,
+        Canvas(sample),
+        Size(sampleSize.toFloat(), sampleSize.toFloat()),
+    ) {
         drawRect(Color.Black)
         drawImage(
             image = bitmap,
             srcOffset = IntOffset.Zero,
             srcSize = IntSize(bitmap.width, bitmap.height),
-            dstOffset = IntOffset.Zero,
-            dstSize = IntSize(size, size),
+            dstOffset = IntOffset(contentLeft, contentTop),
+            dstSize = IntSize(contentWidth, contentHeight),
             filterQuality = FilterQuality.Medium,
         )
     }
-    val pixels = IntArray(size * size)
+    val pixels = IntArray(sampleSize * sampleSize)
     sample.readPixels(pixels)
-
-    val luma = FloatArray(size * size) { idx -> pixelLuminance(pixels[idx]) }
+    val luma = FloatArray(sampleSize * sampleSize) { idx -> pixelLuminance(pixels[idx]) }
 
     var totalLuma = 0f
     var leftLumaSum = 0f
     var leftCount = 0
     var centerLumaSum = 0f
     var centerCount = 0
-
-    // Measure border background color (outer 2px frame) to separate foreground subjects from plain margins.
     var borderR = 0f
     var borderG = 0f
     var borderB = 0f
     var borderCount = 0
-
-    val leftMaxX = (size * 0.56f).toInt()
-    val portraitMinY = (size * 0.18f).toInt()
-    val portraitMaxY = (size * 0.78f).toInt()
-    for (y in 0 until size) {
-        val rowOffset = y * size
-        for (x in 0 until size) {
-            val idx = rowOffset + x
-            val l = luma[idx]
-            totalLuma += l
+    val leftMaxX = contentLeft + (contentWidth * 0.56f).roundToInt()
+    val portraitMinY = contentTop + (contentHeight * 0.18f).roundToInt()
+    val portraitMaxY = contentTop + (contentHeight * 0.78f).roundToInt()
+    for (y in contentTop until contentBottom) {
+        for (x in contentLeft until contentRight) {
+            val argb = pixels[y * sampleSize + x]
+            totalLuma += luma[y * sampleSize + x]
             if (x < leftMaxX) {
-                leftLumaSum += l
+                leftLumaSum += luma[y * sampleSize + x]
                 leftCount++
             }
             if (y in portraitMinY until portraitMaxY) {
-                centerLumaSum += l
+                centerLumaSum += luma[y * sampleSize + x]
                 centerCount++
             }
-            if (x < 2 || x >= size - 2 || y < 2 || y >= size - 2) {
-                val argb = pixels[idx]
+            if (x - contentLeft < 2 || contentRight - x <= 2 || y - contentTop < 2 || contentBottom - y <= 2) {
                 borderR += (argb ushr 16) and 0xFF
                 borderG += (argb ushr 8) and 0xFF
                 borderB += argb and 0xFF
@@ -264,82 +489,66 @@ internal fun analyzeArtworkSmartMetrics(bitmap: ImageBitmap): ArtworkSmartMetric
         borderB /= borderCount
     }
 
-    // 2D visual subject focal point combining:
-    // - Edge detail saliency
-    // - Foreground contrast against outer border background (ignores plain white/black margins)
-    // - Chromatic saturation (vivid hair/clothing/subject vs neutral margins)
-    // - Human skin-tone centroid (strongly anchors portraits on the face/head)
     var fgSumX = 0f
     var fgSumY = 0f
     var fgWeightSum = 0f
-    var skinSumX = 0f
-    var skinSumY = 0f
-    var skinCount = 0
-
-    for (y in 1 until size - 1) {
-        val rowOffset = y * size
-        val normY = y.toFloat() / (size - 1).toFloat()
-        for (x in 1 until size - 1) {
-            val normX = x.toFloat() / (size - 1).toFloat()
+    val skinMask = BooleanArray(sampleSize * sampleSize)
+    val normalizedWidth = (contentWidth - 1).coerceAtLeast(1).toFloat()
+    val normalizedHeight = (contentHeight - 1).coerceAtLeast(1).toFloat()
+    for (y in (contentTop + 1) until (contentBottom - 1).coerceAtLeast(contentTop + 1)) {
+        val rowOffset = y * sampleSize
+        val normY = (y - contentTop) / normalizedHeight
+        for (x in (contentLeft + 1) until (contentRight - 1).coerceAtLeast(contentLeft + 1)) {
+            val normX = (x - contentLeft) / normalizedWidth
             val argb = pixels[rowOffset + x]
             val r = (argb ushr 16) and 0xFF
             val g = (argb ushr 8) and 0xFF
             val b = argb and 0xFF
+            val skin = isLikelySkinTone(r, g, b)
+            if (skin) skinMask[rowOffset + x] = true
 
             val gx = abs(luma[rowOffset + x + 1] - luma[rowOffset + x - 1])
-            val gy = abs(luma[(y + 1) * size + x] - luma[(y - 1) * size + x])
+            val gy = abs(luma[(y + 1) * sampleSize + x] - luma[(y - 1) * sampleSize + x])
             val edge = gx + gy
-
             val dr = (r - borderR) / 255f
             val dg = (g - borderG) / 255f
             val db = (b - borderB) / 255f
             val bgDist = sqrt(dr * dr + dg * dg + db * db)
-            val sat = pixelSaturation(r, g, b)
-
-            var weight = edge * 1.40f + bgDist * 0.95f + sat * 0.55f
+            val saturation = pixelSaturation(r, g, b)
+            var weight = edge * 1.40f + bgDist * 0.95f + saturation * 0.55f
             val isEdgeMargin = normX < 0.08f || normX > 0.92f || normY < 0.06f || normY > 0.92f
-            if (isEdgeMargin) {
-                weight *= 0.30f
-            } else if (isLikelySkinTone(r, g, b)) {
-                weight += 1.65f
-                skinSumX += normX
-                skinSumY += normY
-                skinCount++
-            }
-
+            if (isEdgeMargin) weight *= 0.30f
+            if (skin) weight += 1.20f
             fgSumX += normX * weight
             fgSumY += normY * weight
             fgWeightSum += weight
         }
     }
 
-    val fgX = if (fgWeightSum > 1e-4f) (fgSumX / fgWeightSum).coerceIn(0.20f, 0.80f) else 0.5f
-    val fgY = if (fgWeightSum > 1e-4f) (fgSumY / fgWeightSum).coerceIn(0.20f, 0.80f) else 0.5f
-
-    val rawFocalX: Float
-    val rawFocalY: Float
-    if (skinCount >= 14) {
-        val skinX = (skinSumX / skinCount).coerceIn(0.18f, 0.82f)
-        val skinY = (skinSumY / skinCount).coerceIn(0.18f, 0.82f)
-        // Anchor strongly on detected face/skin while preserving overall subject balance.
-        rawFocalX = 0.65f * skinX + 0.35f * fgX
-        rawFocalY = 0.65f * skinY + 0.35f * fgY
-    } else {
-        rawFocalX = fgX
-        rawFocalY = fgY
-    }
-
-    val aspect =
-        if (bitmap.height > 0) {
-            (bitmap.width.toFloat() / bitmap.height.toFloat()).coerceIn(0.35f, 3f)
-        } else {
-            1f
-        }
-    val pixelCount = (size * size).toFloat()
+    val fgX = if (fgWeightSum > 1e-4f) (fgSumX / fgWeightSum).coerceIn(0.12f, 0.88f) else 0.5f
+    val fgY = if (fgWeightSum > 1e-4f) (fgSumY / fgWeightSum).coerceIn(0.12f, 0.88f) else 0.5f
+    val head =
+        detectArtworkHeadFocalPoint(
+            skinMask = skinMask,
+            sampleSize = sampleSize,
+            contentLeft = contentLeft,
+            contentTop = contentTop,
+            contentWidth = contentWidth,
+            contentHeight = contentHeight,
+        )
+    val reliableHead = head?.takeIf { it.confidence >= ARTWORK_HEAD_CONFIDENCE_THRESHOLD }
+    val focalX = if (reliableHead != null) reliableHead.x * 0.8f + fgX * 0.2f else fgX
+    val focalY = reliableHead?.y ?: fgY
+    val pixelCount = (contentWidth * contentHeight).toFloat()
+    val aspect = (bitmap.width.toFloat() / bitmap.height.toFloat()).coerceIn(0.35f, 3f)
     return ArtworkSmartMetrics(
-        focalX = rawFocalX.coerceIn(0.20f, 0.80f),
-        focalY = rawFocalY.coerceIn(0.20f, 0.80f),
+        focalX = focalX.coerceIn(0.12f, 0.88f),
+        focalY = focalY.coerceIn(0.12f, 0.88f),
         aspectRatio = aspect,
+        headX = head?.x ?: focalX,
+        headY = head?.y ?: focalY,
+        headConfidence = head?.confidence ?: 0f,
+        isAnalyzed = true,
         overallLuminance = (totalLuma / pixelCount).coerceIn(0f, 1f),
         landscapeLyricsLuminance = (leftLumaSum / leftCount.coerceAtLeast(1)).coerceIn(0f, 1f),
         portraitLyricsLuminance = (centerLumaSum / centerCount.coerceAtLeast(1)).coerceIn(0f, 1f),
@@ -347,8 +556,13 @@ internal fun analyzeArtworkSmartMetrics(bitmap: ImageBitmap): ArtworkSmartMetric
 }
 
 @Composable
-internal fun rememberArtworkSmartMetrics(thumbnailUrl: String?): ArtworkSmartMetrics {
-    val prepared = LocalPlayerTrackArtwork.current?.takeIf { it.url == thumbnailUrl }?.bitmap
+internal fun rememberArtworkSmartMetrics(
+    thumbnailUrl: String?,
+    preparedBitmap: ImageBitmap? = null,
+    preparedImage: Image? = null,
+    loadIfMissing: Boolean = true,
+): ArtworkSmartMetrics {
+    val prepared = preparedBitmap ?: LocalPlayerTrackArtwork.current?.takeIf { it.url == thumbnailUrl }?.bitmap
     val context = LocalPlatformContext.current
     var metrics by remember(thumbnailUrl) {
         mutableStateOf(
@@ -356,16 +570,17 @@ internal fun rememberArtworkSmartMetrics(thumbnailUrl: String?): ArtworkSmartMet
         )
     }
 
-    LaunchedEffect(thumbnailUrl, prepared) {
+    LaunchedEffect(thumbnailUrl, prepared, preparedImage, loadIfMissing) {
         if (thumbnailUrl.isNullOrBlank()) return@LaunchedEffect
         cachedMetrics(thumbnailUrl)?.let {
             metrics = it
             return@LaunchedEffect
         }
+        if (prepared == null && preparedImage == null && !loadIfMissing) return@LaunchedEffect
         val analyzed =
             withContext(Dispatchers.IO) {
                 val bitmap =
-                    prepared ?: run {
+                    prepared ?: preparedImage?.let { runCatching { it.toImageBitmap() }.getOrNull() } ?: run {
                         val request =
                             ImageRequest
                                 .Builder(context)
@@ -373,12 +588,14 @@ internal fun rememberArtworkSmartMetrics(thumbnailUrl: String?): ArtworkSmartMet
                                 .size(96, 96)
                                 .scale(Scale.FIT)
                                 .build()
-                        val result = runCatching { SingletonImageLoader.get(context).execute(request) }.getOrNull()
-                        (result as? SuccessResult)?.image?.toImageBitmap()
+                        runCatching {
+                            val result = SingletonImageLoader.get(context).execute(request)
+                            (result as? SuccessResult)?.image?.toImageBitmap()
+                        }.getOrNull()
                     }
                 bitmap?.let { runCatching { analyzeArtworkSmartMetrics(it) }.getOrNull() }
             }
-        if (analyzed != null) {
+        if (analyzed != null && analyzed.isAnalyzed) {
             putCachedMetrics(thumbnailUrl, analyzed)
             metrics = analyzed
         }

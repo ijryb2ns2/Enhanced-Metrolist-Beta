@@ -219,6 +219,7 @@ class DeviceConnectRemote(
 
     fun transferTo(deviceId: String) {
         enqueue {
+            // Local return pulls the live controller snapshot; peer-to-peer handoffs stay push-only.
             if (deviceId == localDeviceId()) pullBack() else startTransfer(deviceId)
         }
     }

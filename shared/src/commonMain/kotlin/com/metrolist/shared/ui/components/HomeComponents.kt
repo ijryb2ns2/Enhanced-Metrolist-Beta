@@ -117,6 +117,7 @@ fun SectionTitle(
                             if (isArtistEndpoint) artistArtworkShape(artworkSeed) else RoundedCornerShape(4.dp),
                         ),
                 contentScale = ContentScale.Crop,
+                alignment = Alignment.TopCenter,
             )
             Spacer(modifier = Modifier.width(10.dp))
         }

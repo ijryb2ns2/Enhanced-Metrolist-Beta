@@ -18,6 +18,7 @@ class AudioPlayer(
     private val onPlaybackFailed: (AudioPlayer, Throwable) -> Unit = { _, _ -> },
     private val onStateChanged: () -> Unit = {},
     private val rendererFactory: (Int, Int, Any?) -> AudioRenderer = ::AudioRenderer,
+    private val frameQueueCapacity: Int = 15,
 ) {
     @Volatile
     private var decoder: AudioDecoder? = null
@@ -70,7 +71,7 @@ class AudioPlayer(
     private var atEnd = false
 
     @Volatile
-    private var frameQueue = LinkedBlockingQueue<QueuedAudioFrame>(15)
+    private var frameQueue = LinkedBlockingQueue<QueuedAudioFrame>(frameQueueCapacity)
 
     private val ptsLock = Any()
 
@@ -171,7 +172,7 @@ class AudioPlayer(
     ): Boolean {
         close()
         closeStarted.set(false)
-        frameQueue = LinkedBlockingQueue(15)
+        frameQueue = LinkedBlockingQueue(frameQueueCapacity)
         synchronized(ptsLock) {
             anchorAudioPtsMs = null
             anchorPlayedMs = 0L

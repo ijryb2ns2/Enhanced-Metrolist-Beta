@@ -107,9 +107,11 @@ internal fun playbackPollIntervalMs(
     playbackSpeed: Float,
     crossfadeEnabled: Boolean,
     crossfadeDurationMs: Long,
+    scheduledStartPositionMs: Long? = null,
 ): Long {
     if (fineProgressActive) return 100L
     if (!crossfadeEnabled || durationMs <= 0L) return 1_000L
-    val untilCrossfadeMs = durationMs - positionMs - crossfadeDurationMs
+    val untilCrossfadeMs =
+        scheduledStartPositionMs?.minus(positionMs) ?: durationMs - positionMs - crossfadeDurationMs
     return if (untilCrossfadeMs <= 1_100L * playbackSpeed.coerceAtLeast(1f)) 100L else 1_000L
 }

@@ -246,6 +246,8 @@ internal fun TabletPlayerContent(
     isVideoModeResolving: Boolean,
     usesFullscreenThumbnail: Boolean = false,
     usesCanvasThumbnail: Boolean = false,
+    displaySong: PlayerViewModel.SongUiModel? = currentSong,
+    transitionPositionMs: Long? = null,
 ) {
     val repeatMode = uiState.repeatMode
     val isShuffleOn = uiState.isShuffleOn
@@ -470,6 +472,7 @@ internal fun TabletPlayerContent(
                                             url = url,
                                             contentDescription = null,
                                             contentScale = ContentScale.Crop,
+                                            alignment = Alignment.TopCenter,
                                             modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(PlayerArtworkCornerRadius)),
                                         )
                                     },
@@ -507,7 +510,7 @@ internal fun TabletPlayerContent(
                             Spacer(modifier = Modifier.height(24.dp))
 
                             Text(
-                                text = currentSong?.title ?: stringResource(Res.string.unknown),
+                                text = displaySong?.title ?: stringResource(Res.string.unknown),
                                 style = MaterialTheme.typography.headlineMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = textBackgroundColor,
@@ -519,10 +522,10 @@ internal fun TabletPlayerContent(
                                     Modifier
                                         .fillMaxWidth()
                                         .clipToBounds()
-                                        .clickable(enabled = currentSong?.albumId != null) {
-                                            currentSong?.albumId?.let(onNavigateToAlbum)
+                                        .clickable(enabled = displaySong?.albumId != null) {
+                                            displaySong?.albumId?.let(onNavigateToAlbum)
                                         }.then(
-                                            currentSong?.let { song ->
+                                            displaySong?.let { song ->
                                                 rememberTrackMarquee(
                                                     trackId = song.id,
                                                     enabled = LocalPlayerContentActive.current,
@@ -535,7 +538,7 @@ internal fun TabletPlayerContent(
                             Spacer(modifier = Modifier.height(6.dp))
 
                             PlayerArtistLine(
-                                artists = currentSong?.artists,
+                                artists = displaySong?.artists,
                                 onNavigateToArtist = onNavigateToArtist,
                                 iterations = if (LocalPlayerContentActive.current) 1 else 0,
                                 style = MaterialTheme.typography.titleMedium,
@@ -569,9 +572,10 @@ internal fun TabletPlayerContent(
                                 PlayerProgressSlider(
                                     viewModel = viewModel,
                                     duration = duration,
+                                    positionMs = transitionPositionMs,
                                     isPlaying = isPlaying,
                                     textBackgroundColor = textBackgroundColor,
-                                    canSeek = !isListenTogetherGuest,
+                                    canSeek = !isListenTogetherGuest && transitionPositionMs == null,
                                     isCasting = castState.isConnected,
                                     songId = currentSong?.id,
                                     progressColor = textBackgroundColor.takeIf { playerType == PlayerType.CLASSIC },
@@ -942,6 +946,8 @@ internal fun LandscapePlayerContent(
     isVideoModeResolving: Boolean = false,
     usesFullscreenThumbnail: Boolean = false,
     usesCanvasThumbnail: Boolean = false,
+    displaySong: PlayerViewModel.SongUiModel? = currentSong,
+    transitionPositionMs: Long? = null,
 ) {
     val repeatMode = uiState.repeatMode
     val isShuffleOn = uiState.isShuffleOn
@@ -1336,6 +1342,7 @@ internal fun LandscapePlayerContent(
                                             url = url,
                                             contentDescription = null,
                                             contentScale = ContentScale.Crop,
+                                            alignment = Alignment.TopCenter,
                                             modifier =
                                                 if (usesFullscreenThumbnail || usesCanvasThumbnail) {
                                                     Modifier.fillMaxSize()
@@ -1442,7 +1449,7 @@ internal fun LandscapePlayerContent(
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = currentSong?.title ?: stringResource(Res.string.unknown),
+                                        text = displaySong?.title ?: stringResource(Res.string.unknown),
                                         style =
                                             if (compactHeight) {
                                                 MaterialTheme.typography.titleLarge
@@ -1457,10 +1464,10 @@ internal fun LandscapePlayerContent(
                                             Modifier
                                                 .fillMaxWidth()
                                                 .clipToBounds()
-                                                .clickable(enabled = currentSong?.albumId != null) {
-                                                    currentSong?.albumId?.let(onNavigateToAlbum)
+                                                .clickable(enabled = displaySong?.albumId != null) {
+                                                    displaySong?.albumId?.let(onNavigateToAlbum)
                                                 }.then(
-                                                    currentSong?.let { song ->
+                                                    displaySong?.let { song ->
                                                         rememberTrackMarquee(
                                                             trackId = song.id,
                                                             enabled = LocalPlayerContentActive.current,
@@ -1470,7 +1477,7 @@ internal fun LandscapePlayerContent(
                                                 ),
                                     )
                                     PlayerArtistLine(
-                                        artists = currentSong?.artists,
+                                        artists = displaySong?.artists,
                                         onNavigateToArtist = onNavigateToArtist,
                                         iterations = if (LocalPlayerContentActive.current) 1 else 0,
                                         style =
@@ -1535,9 +1542,10 @@ internal fun LandscapePlayerContent(
                             PlayerProgressSlider(
                                 viewModel = viewModel,
                                 duration = duration,
+                                positionMs = transitionPositionMs,
                                 isPlaying = isPlaying,
                                 textBackgroundColor = controlsColor,
-                                canSeek = !isListenTogetherGuest,
+                                canSeek = !isListenTogetherGuest && transitionPositionMs == null,
                                 isCasting = castState.isConnected,
                                 songId = currentSong?.id,
                                 progressColor = controlsColor.takeIf { isClassic },
