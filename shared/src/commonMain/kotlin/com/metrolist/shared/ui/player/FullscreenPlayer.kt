@@ -658,7 +658,7 @@ private fun FullscreenControlsOverlay(
 }
 
 @Composable
-private fun SubtitleOverlay(
+internal fun SubtitleOverlay(
     uiState: PlayerViewModel.PlayerUiState,
     currentPositionFlow: StateFlow<Long>,
     isPlaying: Boolean,

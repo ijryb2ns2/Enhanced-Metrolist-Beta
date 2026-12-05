@@ -272,7 +272,7 @@ internal fun MusicVideoTheaterOverlay(
                 }
 
                 // Top + Bottom Theater Controls Overlay
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = controlsVisible || !videoReadyToDisplay,
                     enter = fadeIn(),
                     exit = fadeOut(),
@@ -457,7 +457,7 @@ internal fun MusicVideoTheaterOverlay(
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
                                             TheaterBarPillIcon(
-                                                icon = MetrolistIcons.AutoMirrored.Rounded.Queue,
+                                                icon = MetrolistIcons.AutoMirrored.Rounded.QueueMusic,
                                                 contentDescription = stringResource(Res.string.queue),
                                                 active = showQueueDrawer,
                                                 onClick = {
