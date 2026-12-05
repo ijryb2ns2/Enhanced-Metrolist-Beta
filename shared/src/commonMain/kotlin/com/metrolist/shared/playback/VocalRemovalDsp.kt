@@ -100,6 +100,9 @@ class VocalRemovalDsp(
     private var bypassActive = true
     private var smoothedVocalLevel = 1.0f
     private var avgSideShare = 0.25f
+    private var dryEnergyEnv = 0f
+    private var wetEnergyEnv = 0f
+    private var smoothedMakeupGain = 1.0f
 
     init {
         // 1. Bit-reversal table
@@ -124,18 +127,18 @@ class VocalRemovalDsp(
         }
 
         // 3. Per-bin frequency shaping:
-        //    - Sub-bass & kick (< 90 Hz) protected 100%
-        //    - Full vocal spectrum (145 Hz .. 9000 Hz) targeted 100%
-        //    - Upper sibilance / air (> 9000 Hz) smoothly tapered
+        //    - Sub-bass & kick punch (< 150 Hz) protected 100% so rhythm & weight never collapse
+        //    - Vocal range (230 Hz .. 8500 Hz) targeted smoothly
+        //    - Upper air / cymbals (> 8500 Hz) preserved gently
         for (k in 0 until NUM_BINS) {
             val f = k * sr / FFT_SIZE
             bandWeight[k] =
                 when {
-                    f <= 88.0 -> 0f
-                    f < 145.0 -> (0.5 * (1.0 - cos(PI * (f - 88.0) / 57.0))).toFloat()
-                    f <= 9000.0 -> 1f
-                    f < 12800.0 -> (0.55 + 0.45 * 0.5 * (1.0 + cos(PI * (f - 9000.0) / 3800.0))).toFloat()
-                    else -> 0.25f
+                    f <= 150.0 -> 0f
+                    f < 230.0 -> (0.5 * (1.0 - cos(PI * (f - 150.0) / 80.0))).toFloat()
+                    f <= 8500.0 -> 1f
+                    f < 12000.0 -> (0.45 + 0.55 * 0.5 * (1.0 + cos(PI * (f - 8500.0) / 3500.0))).toFloat()
+                    else -> 0.20f
                 }
             formantWeight[k] =
                 when {
@@ -202,6 +205,15 @@ class VocalRemovalDsp(
         bypassActive = true
         smoothedVocalLevel = 1.0f
         avgSideShare = 0.25f
+        dryEnergyEnv = 0f
+        wetEnergyEnv = 0f
+        smoothedMakeupGain = 1.0f
+    }
+
+    fun resetIfActive() {
+        if (!bypassActive) {
+            reset()
+        }
     }
 
     fun canBypass(targetVocalLevel: Float): Boolean =
@@ -370,6 +382,9 @@ class VocalRemovalDsp(
         hopPos = 0
         stftWarmupFrames = 0
         bypassActive = true
+        dryEnergyEnv = 0f
+        wetEnergyEnv = 0f
+        smoothedMakeupGain = 1.0f
     }
 
     private fun processStftHop(vocalLevel: Float) {
@@ -392,11 +407,12 @@ class VocalRemovalDsp(
         val clampedLevel = vocalLevel.coerceIn(0f, 1f)
         val r = 1f - clampedLevel
         val deep = ((r - 0.45f) / 0.55f).coerceIn(0f, 1f)
-        // Perceptual loudness curve: 15% slider feels quiet (-26 dB), 0% slider = -infinity dB on center vocals
-        val midKeep = clampedLevel.toDouble().pow(1.6).toFloat()
+        // Responsive Apple Music Sing curve: smooth and audible across 10%-100%, deep suppression at 0%
+        val midKeep = clampedLevel.toDouble().pow(1.12).toFloat()
 
         var frameMidEnergy = 0f
         var frameSideEnergy = 0f
+        var frameDryTotalEnergy = 0f
 
         for (k in 0 until NUM_BINS) {
             val lRe: Float
@@ -431,6 +447,7 @@ class VocalRemovalDsp(
 
             val em = mRe * mRe + mIm * mIm
             val es = sRe * sRe + sIm * sIm
+            frameDryTotalEnergy += em + es
             val bw = bandWeight[k]
             if (bw > 0.5f) {
                 frameMidEnergy += em
@@ -447,33 +464,33 @@ class VocalRemovalDsp(
             val coherence = (lRe * rRe + lIm * rIm) / (magL * magR + EPS)
 
             val fw = formantWeight[k]
-            // Hard-panned stereo instruments have low lrBalance (< 0.38) -> preserve their Mid untouched.
-            // Centered & near-center vocals have high lrBalance and positive coherence -> cancel cleanly.
-            val balGate = ((lrBalance - 0.36f) / 0.28f).coerceIn(0f, 1f)
-            val cohGate = ((coherence + 0.05f) / 0.45f).coerceIn(0f, 1f)
+            // Hard-panned stereo instruments have low lrBalance (< 0.40) -> preserve their Mid untouched.
+            // Centered & near-center vocals have high lrBalance and positive coherence -> attenuate cleanly.
+            val balGate = ((lrBalance - 0.40f) / 0.28f).coerceIn(0f, 1f)
+            val cohGate = ((coherence + 0.02f) / 0.46f).coerceIn(0f, 1f)
 
             // Track vocal harmonics to catch trailing stereo plate/hall reverb (~180ms decay)
             val instVoc =
-                ((centerRatio - 0.58f) / 0.28f).coerceIn(0f, 1f) *
+                ((centerRatio - 0.62f) / 0.26f).coerceIn(0f, 1f) *
                     balGate *
-                    ((coherence - 0.18f) / 0.50f).coerceIn(0f, 1f) *
+                    ((coherence - 0.22f) / 0.48f).coerceIn(0f, 1f) *
                     fw
             val prevTrail = vocalTrail[k] * trailDecay
             val trail = if (instVoc > prevTrail) instVoc else prevTrail
             vocalTrail[k] = trail
 
-            // Layer 1: Center vocal cancellation (kills dry lead vocal + vocal reverb in Mid)
-            val centerProb = balGate * (0.38f + 0.62f * cohGate) * bw
-            val trailMidProb = trail * 0.95f
+            // Layer 1: Center vocal attenuation (reduces dry lead vocal while leaving stereo instruments full)
+            val centerProb = balGate * (0.36f + 0.64f * cohGate) * bw
+            val trailMidProb = trail * 0.90f
             val midVocalProb = if (centerProb > trailMidProb) centerProb else trailMidProb
             rawMidMask[k] = 1f - midVocalProb * (1f - midKeep)
 
-            // Layer 2 & 3: Near-center pan-cone (kills doubled/chorused vocals) + stereo reverb-tail suppression
-            val cone = ((centerRatio - 0.52f) / 0.30f).coerceIn(0f, 1f)
-            val coh = ((coherence - 0.10f) / 0.55f).coerceIn(0f, 1f)
-            val leakProb = cone * balGate * (0.45f + 0.55f * coh) * bw
-            val panMask = 1f - r * (0.70f + 0.28f * deep) * leakProb
-            val revMask = 1f - r * (0.62f + 0.34f * deep) * trail
+            // Layer 2 & 3: Gentle pan-cone & reverb-tail control that keeps backing music wide and lively
+            val cone = ((centerRatio - 0.58f) / 0.28f).coerceIn(0f, 1f)
+            val coh = ((coherence - 0.16f) / 0.52f).coerceIn(0f, 1f)
+            val leakProb = cone * balGate * (0.40f + 0.60f * coh) * bw
+            val panMask = 1f - r * (0.50f + 0.24f * deep) * leakProb
+            val revMask = 1f - r * (0.46f + 0.24f * deep) * trail
             rawSideMask[k] = if (panMask < revMask) panMask else revMask
         }
 
@@ -484,15 +501,16 @@ class VocalRemovalDsp(
             avgSideShare += (instantSideShare - avgSideShare) * 0.04f
         }
         val monoFloor =
-            if (avgSideShare < 0.02f) {
-                ((0.02f - avgSideShare) / 0.02f).coerceIn(0f, 1f) * 0.18f * r
+            if (avgSideShare < 0.03f) {
+                ((0.03f - avgSideShare) / 0.03f).coerceIn(0f, 1f) * 0.26f * r
             } else {
                 0f
             }
 
-        // 4. Smooth spectral masks across 5 frequency bins + temporal attack/release so music stays silky & never harsh
-        val midSoftFloor = 0.006f * r // -44.4 dB floor prevents hard digital zero-gating while keeping vocals silent
-        val sideSoftFloor = 0.05f * r // -26 dB floor keeps stereo ambience smooth and organic
+        // 4. Smooth spectral masks across 5 frequency bins + temporal attack/release + constant-loudness AGC
+        val midSoftFloor = 0.015f * r // Keep subtle musical floor so backing track never goes hollow or robotic
+        val sideSoftFloor = 0.40f * r // Preserve rich stereo guitars, piano, strings, and synths
+        var frameWetTotalEnergy = 0f
         for (k in 0 until NUM_BINS) {
             var mTarget = rawMidMask[k]
             var sTarget = rawSideMask[k]
@@ -529,14 +547,15 @@ class VocalRemovalDsp(
             val sMask = prevS + (sTarget - prevS) * sCoeff
             smoothedSideMask[k] = sMask
 
-            // Warm musical makeup: round low-end (<165 Hz) + warm stereo body (160 Hz-2.8 kHz), never boosting harsh glare
-            val bassBoost = 1f + r * 0.14f * lowWarmthWeight[k]
-            val stereoBoost = 1f + r * 0.22f * warmBodyWeight[k] * sMask
+            // Warm musical makeup: round low-end (<165 Hz) + warm stereo body (160 Hz-2.8 kHz)
+            val bassBoost = 1f + r * 0.20f * lowWarmthWeight[k]
+            val stereoBoost = 1f + r * 0.28f * warmBodyWeight[k] * sMask
 
             val oMre = midRe[k] * mMask * bassBoost
             val oMim = midIm[k] * mMask * bassBoost
             val oSre = sideRe[k] * sMask * stereoBoost
             val oSim = sideIm[k] * sMask * stereoBoost
+            frameWetTotalEnergy += oMre * oMre + oMim * oMim + oSre * oSre + oSim * oSim
 
             val yLre = oMre + oSre
             val yLim = oMim + oSim
@@ -555,10 +574,25 @@ class VocalRemovalDsp(
             }
         }
 
-        // 5. Single inverse FFT -> Hann synthesis window -> Overlap-Add (sum of w^2 == 1.5 -> / 1.5f)
+        // Constant-loudness RMS matching: automatically restores instrumental volume so 0% vocals stays full & loud
+        val envAlpha = if (frameDryTotalEnergy > dryEnergyEnv) 0.10f else 0.04f
+        dryEnergyEnv += (frameDryTotalEnergy - dryEnergyEnv) * envAlpha
+        wetEnergyEnv += (frameWetTotalEnergy - wetEnergyEnv) * envAlpha
+        val rawMakeup =
+            if (dryEnergyEnv > 1e-4f && wetEnergyEnv > 1e-5f) {
+                sqrt(dryEnergyEnv / wetEnergyEnv).coerceIn(1.0f, MAX_STFT_MAKEUP)
+            } else {
+                1.0f
+            }
+        val targetMakeup = 1f + (rawMakeup - 1f) * r * 0.92f
+        val makeupAlpha = if (targetMakeup < smoothedMakeupGain) 0.14f else 0.06f
+        smoothedMakeupGain += (targetMakeup - smoothedMakeupGain) * makeupAlpha
+
+        // 5. Single inverse FFT -> Hann synthesis window -> Overlap-Add with automatic loudness makeup
         fftInPlace(inverse = true)
+        val synthScale = INV_WOLA_NORM * smoothedMakeupGain
         for (i in 0 until FFT_SIZE) {
-            val scale = window[i] * INV_WOLA_NORM
+            val scale = window[i] * synthScale
             outAccumL[i] += fftRe[i] * scale
             outAccumR[i] += fftIm[i] * scale
         }
@@ -683,6 +717,7 @@ class VocalRemovalDsp(
         private const val INV_WOLA_NORM = 1f / 1.5f
         private const val INV_PCM16 = 1f / 32768f
         private const val PCM16_SCALE = 32767f
+        private const val MAX_STFT_MAKEUP = 2.75f
         private const val EPS = 1e-12f
     }
 }
