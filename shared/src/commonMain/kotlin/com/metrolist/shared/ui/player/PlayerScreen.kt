@@ -930,9 +930,22 @@ fun PlayerScreen(
     var showPlayerMenu by remember { mutableStateOf(false) }
     var showSongDetails by remember { mutableStateOf(false) }
     var showAutoMixEditor by remember { mutableStateOf(false) }
+    var showVideoTheater by remember { mutableStateOf(false) }
     var showSleepTimerDialog by remember { mutableStateOf(false) }
     var showLyricsMenu by remember { mutableStateOf(false) }
     var showLyricsOffsetEditor by rememberSaveable(currentSong?.id) { mutableStateOf(false) }
+    val videoModeError = playerConnection?.videoModeError?.collectAsState()?.value
+
+    LaunchedEffect(isVideoModeResolving, isVideoModeActive, videoModeError) {
+        if (isVideoModeResolving || isVideoModeActive || videoModeError != null) {
+            showVideoTheater = true
+        }
+    }
+    LaunchedEffect(showVideoTheater, currentSong?.id) {
+        if (showVideoTheater && currentSong != null && !isVideoModeActive && !isVideoModeResolving && videoModeError == null) {
+            playerConnection?.setVideoMode(true)
+        }
+    }
     val hapticManager = rememberMetrolistHaptics()
     var seekFeedback by remember { mutableStateOf<SeekFeedback?>(null) }
     var seekFeedbackVisible by remember { mutableStateOf(false) }
@@ -955,6 +968,10 @@ fun PlayerScreen(
 
     NavigationBackHandler(enabled = isPlayerBackHandlerEnabled) {
         when {
+            showVideoTheater -> {
+                showVideoTheater = false
+                playerConnection?.setVideoMode(false)
+            }
             showLyricsOffsetEditor -> showLyricsOffsetEditor = false
             uiState.isLyricsExpanded -> viewModel.setLyricsExpanded(false)
             uiState.isQueueVisible -> viewModel.setQueueVisible(false)
@@ -969,6 +986,10 @@ fun PlayerScreen(
     LaunchedEffect(bottomSheetState.isCollapsed, bottomSheetState.isDismissed, isInPipMode) {
         if ((bottomSheetState.isCollapsed || bottomSheetState.isDismissed || isInPipMode) && uiState.isFullscreen) {
             viewModel.setFullscreen(false)
+        }
+        if ((bottomSheetState.isCollapsed || bottomSheetState.isDismissed) && showVideoTheater) {
+            showVideoTheater = false
+            playerConnection?.setVideoMode(false)
         }
     }
 
@@ -1093,7 +1114,7 @@ fun PlayerScreen(
             presentationAllowed = playerContentState.isVisible,
         )
     val showVideoSurface =
-        shouldPresentMusicVideo && !uiState.isLyricsVisible &&
+        shouldPresentMusicVideo && !showVideoTheater && !uiState.isLyricsVisible &&
             currentSong?.id == uiState.currentSong?.id
 
     val isCanvasBackdropVisible =
@@ -3122,6 +3143,44 @@ fun PlayerScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = showVideoTheater && currentSong != null,
+                        enter = fadeIn(),
+                        exit = fadeOut(),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        CompositionLocalProvider(LocalPlayerPositionActive provides true) {
+                            MusicVideoTheaterOverlay(
+                                viewModel = viewModel,
+                                currentSong = currentSong,
+                                isPlaying = isPlaying,
+                                duration = duration,
+                                isLiked = isLiked,
+                                uiState = uiState,
+                                isVideoModeActive = isVideoModeActive,
+                                isVideoResolving = isVideoModeResolving,
+                                hasVideoResource = videoPlaybackResource?.hasVideo == true,
+                                videoError = videoModeError,
+                                isCasting = castState.isConnected,
+                                isBuffering = castState.isBuffering,
+                                canControlPlayback = !isListenTogetherGuest,
+                                onClose = {
+                                    showVideoTheater = false
+                                    playerConnection?.setVideoMode(false)
+                                },
+                                onRetryVideo = {
+                                    playerConnection?.setVideoMode(true)
+                                },
+                                onToggleLike = toggleDisplayedLike,
+                                onShareSong = shareDisplayedSong,
+                                onAltShareSong = copyDisplayedSongLink,
+                                onShowPlayerMenu = { showPlayerMenu = true },
+                                onShowSleepTimer = { showSleepTimerDialog = true },
+                                onNavigateToArtist = onNavigateToArtist,
+                            )
                         }
                     }
 

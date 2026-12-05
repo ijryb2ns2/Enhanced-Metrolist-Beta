@@ -836,4 +836,8 @@
     <string name="lyrics_frosted_artwork_blur_desc">調整歌詞背景的毛玻璃模糊強度</string>
     <string name="automix_preview_loading">正在載入下一首以試聽混音…</string>
     <string name="automix_preview_no_next">請先在佇列中加入下一首歌曲以試聽混音過渡</string>
+    <string name="mv_theater_loading">正在載入音樂影片…</string>
+    <string name="mv_theater_unavailable">目前無法載入這首歌曲的音樂影片</string>
+    <string name="mv_theater_return_audio">返回音樂播放</string>
+    <string name="mv_theater_retry">重試</string>
 </resources>

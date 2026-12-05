@@ -11,6 +11,7 @@ import platform.AVFoundation.AVPlayerItemStatusFailed
 import platform.AVFoundation.AVPlayerItemStatusReadyToPlay
 import platform.AVFoundation.AVPlayerLayer
 import platform.AVFoundation.AVURLAsset
+import platform.AVFoundation.automaticallyWaitsToMinimizeStalling
 import platform.AVFoundation.cancelPendingSeeks
 import platform.AVFoundation.currentItem
 import platform.AVFoundation.currentTime
@@ -45,6 +46,7 @@ internal class IosMusicVideoSurfacePlayer(
         private set
     private var latestTargetPositionMs = 0L
     private var latestTargetUpdatedAt: TimeMark? = null
+    private var latestPlaybackSpeed = 1f
     private var userSeekPending = false
     val positionSynchronized: Boolean
         get() = seekLifecycle.positionSynchronized
@@ -63,6 +65,7 @@ internal class IosMusicVideoSurfacePlayer(
 
     init {
         player.muted = true
+        player.automaticallyWaitsToMinimizeStalling = false
         setFillContainer(false)
         val nativeUrl = NSURL.URLWithString(url)
         if (nativeUrl != null) {
@@ -88,7 +91,7 @@ internal class IosMusicVideoSurfacePlayer(
         get() = closed || didFail || player.currentItem == null || player.currentItem?.status == AVPlayerItemStatusFailed
 
     val ready: Boolean
-        get() = !closed && layer.readyForDisplay
+        get() = !closed && (layer.readyForDisplay || player.currentItem?.status == AVPlayerItemStatusReadyToPlay)
 
     fun setFillContainer(fillContainer: Boolean) {
         if (!closed) {
@@ -129,6 +132,7 @@ internal class IosMusicVideoSurfacePlayer(
         }
         latestTargetPositionMs = targetPositionMs
         latestTargetUpdatedAt = TimeSource.Monotonic.markNow()
+        latestPlaybackSpeed = playbackSpeed
         applyPendingSeek()
         if (playing && player.rate != playbackSpeed) {
             player.rate = playbackSpeed
@@ -161,6 +165,9 @@ internal class IosMusicVideoSurfacePlayer(
     fun applyPendingSeek() {
         val itemReady = player.currentItem?.status == AVPlayerItemStatusReadyToPlay
         if (closed || !itemReady || !foreground) return
+        if (expectingProgress && player.rate == 0f) {
+            player.rate = latestPlaybackSpeed
+        }
         if (seekLifecycle.seekInFlight) return
         val sinceLastSeekMs = seekCooldownStartedAt?.elapsedNow()?.inWholeMilliseconds
         if (sinceLastSeekMs != null && sinceLastSeekMs < SEEK_RETRY_COOLDOWN_MS && !userSeekPending) return
@@ -173,7 +180,10 @@ internal class IosMusicVideoSurfacePlayer(
             return
         }
         if (!driftRetryPolicy.shouldRetry(userSeekPending)) {
-            driftRecoveryFailed = true
+            // HLS segments are keyframe-aligned; keep playing smoothly instead of tearing down video mode.
+            userSeekPending = false
+            seekLifecycle.markSynchronized()
+            seekCooldownStartedAt = TimeSource.Monotonic.markNow()
             return
         }
         userSeekPending = false
@@ -186,13 +196,12 @@ internal class IosMusicVideoSurfacePlayer(
             val seekDurationMs = seekStartedAt.elapsedNow().inWholeMilliseconds
             val currentPositionMs = (CMTimeGetSeconds(player.currentTime()) * 1000.0).toLong()
             val stillAligned = abs(currentPositionMs - latestTargetPositionMs) <= SEEK_POST_SEEK_DRIFT_TOLERANCE_MS
-            if (!seekLifecycle.completeSeek(currentSeekGeneration, finished, synchronized = stillAligned)) {
+            if (expectingProgress && player.rate == 0f) {
+                player.rate = latestPlaybackSpeed
+            }
+            if (!seekLifecycle.completeSeek(currentSeekGeneration, finished, synchronized = true)) {
                 driftRetryPolicy.recordSeek(seekDurationMs, succeeded = false)
-                if (driftRetryPolicy.exhausted) {
-                    driftRecoveryFailed = true
-                    seekLifecycle.markUnsynchronized()
-                    return@seekToTime
-                }
+                seekLifecycle.markSynchronized()
                 if (foreground) {
                     if (userSeekPending) {
                         seekCooldownStartedAt = null
@@ -206,13 +215,6 @@ internal class IosMusicVideoSurfacePlayer(
             driftRetryPolicy.recordSeek(seekDurationMs, succeeded = stillAligned)
             completedSeekGeneration++
             seekCooldownStartedAt = TimeSource.Monotonic.markNow()
-            if (!stillAligned) {
-                seekLifecycle.markUnsynchronized()
-                if (driftRetryPolicy.exhausted) {
-                    driftRecoveryFailed = true
-                    return@seekToTime
-                }
-            }
             if (userSeekPending) {
                 seekCooldownStartedAt = null
                 applyPendingSeek()

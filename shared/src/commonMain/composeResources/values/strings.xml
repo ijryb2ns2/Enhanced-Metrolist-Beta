@@ -5952,4 +5952,8 @@
     <string name="lyrics_frosted_artwork_blur_desc">Adjust the frosted glass blur intensity behind lyrics</string>
     <string name="automix_preview_loading">Preparing mix preview…</string>
     <string name="automix_preview_no_next">Queue a next song to preview the transition</string>
+    <string name="mv_theater_loading">Loading music video…</string>
+    <string name="mv_theater_unavailable">Music video is unavailable for this track</string>
+    <string name="mv_theater_return_audio">Return to Audio</string>
+    <string name="mv_theater_retry">Retry</string>
 </resources>

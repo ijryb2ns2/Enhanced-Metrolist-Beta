@@ -43,6 +43,7 @@ import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationDidBecomeActiveNotification
 import platform.UIKit.UIApplicationState
 import platform.UIKit.UIApplicationWillResignActiveNotification
+import platform.UIKit.UIColor
 import platform.UIKit.UIView
 
 @OptIn(ExperimentalForeignApi::class)
@@ -128,12 +129,12 @@ internal actual fun MobileMusicVideoSurface(
                 break
             }
             if (foreground && surfaceVisible) video.applyPendingSeek()
-            if (foreground && surfaceVisible && video.ready && video.positionSynchronized) {
+            if (foreground && surfaceVisible && video.ready) {
                 firstFrameRendered = true
             } else {
                 firstFrameRendered = false
             }
-            delay(250)
+            delay(200)
         }
     }
 
@@ -143,7 +144,9 @@ internal actual fun MobileMusicVideoSurface(
                 factory = {
                     object : UIView(frame = CGRectMake(0.0, 0.0, 0.0, 0.0)) {
                         init {
+                            backgroundColor = UIColor.blackColor
                             clipsToBounds = true
+                            video.layer.removeFromSuperlayer()
                             layer.addSublayer(video.layer)
                         }
 
@@ -155,6 +158,16 @@ internal actual fun MobileMusicVideoSurface(
                             CATransaction.commit()
                         }
                     }
+                },
+                update = { view ->
+                    if (video.layer.superlayer != view.layer) {
+                        video.layer.removeFromSuperlayer()
+                        view.layer.addSublayer(video.layer)
+                    }
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    video.layer.frame = view.bounds
+                    CATransaction.commit()
                 },
                 modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(cornerRadius)),
                 properties = UIKitInteropProperties(interactionMode = null, isNativeAccessibilityEnabled = false),

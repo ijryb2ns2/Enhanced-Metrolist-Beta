@@ -228,6 +228,7 @@ interface PlaybackController {
 
     val autoMixPreviewProgress: StateFlow<Float?> get() = NoOpAutoMixPreviewProgress
     val autoMixPreviewLoading: StateFlow<Boolean> get() = NoOpAutoMixPreviewLoading
+    val videoModeError: StateFlow<String?> get() = NoOpVideoModeError
 
     fun previewAutoMixTransition(config: AutoMixTransitionConfig) = Unit
 
@@ -238,6 +239,7 @@ interface PlaybackController {
 
 private val NoOpAutoMixPreviewProgress: StateFlow<Float?> = MutableStateFlow(null)
 private val NoOpAutoMixPreviewLoading: StateFlow<Boolean> = MutableStateFlow(false)
+private val NoOpVideoModeError: StateFlow<String?> = MutableStateFlow(null)
 
 internal fun preferredPlaybackDurationMs(
     metadataSeconds: Long?,

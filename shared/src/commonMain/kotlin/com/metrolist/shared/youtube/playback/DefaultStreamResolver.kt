@@ -1096,16 +1096,37 @@ class DefaultStreamResolver(
         sourceDurationSeconds: Long?,
     ): PlaybackResource? =
         try {
-            val response =
+            var hlsClient = YouTubeClient.ANDROID
+            var response =
                 innerTube
                     .player(YouTubeClient.ANDROID, extractVideoId)
                     .bodyLimited<JsonObject>(PLAYER_NEXT_RESPONSE_LIMIT)
-            val hlsUrl =
+            var hlsUrl =
                 response["streamingData"]
                     .asObject()
                     ?.get("hlsManifestUrl")
                     .primitiveText()
                     ?.takeIf { it.isNotBlank() }
+            if (hlsUrl == null && extractWantVideo) {
+                val iosResponse =
+                    runCatching {
+                        innerTube
+                            .player(YouTubeClient.IOS, extractVideoId)
+                            .bodyLimited<JsonObject>(PLAYER_NEXT_RESPONSE_LIMIT)
+                    }.getOrNull()
+                val iosHls =
+                    iosResponse
+                        ?.get("streamingData")
+                        .asObject()
+                        ?.get("hlsManifestUrl")
+                        .primitiveText()
+                        ?.takeIf { it.isNotBlank() }
+                if (iosHls != null && iosResponse != null) {
+                    hlsClient = YouTubeClient.IOS
+                    response = iosResponse
+                    hlsUrl = iosHls
+                }
+            }
             val durationSeconds =
                 response["videoDetails"]
                     .asObject()
@@ -1129,7 +1150,7 @@ class DefaultStreamResolver(
                             try {
                                 client
                                     .get(hlsUrl) {
-                                        header("User-Agent", YouTubeClient.ANDROID.userAgent)
+                                        header("User-Agent", hlsClient.userAgent)
                                     }.bodyAsTextLimited(64 * 1024)
                             } finally {
                                 client.close()
@@ -1160,7 +1181,7 @@ class DefaultStreamResolver(
 
                             YtLogger.d(
                                 TAG,
-                                "Resolved HLS stream variants: " +
+                                "Resolved HLS stream variants (${hlsClient.clientName}): " +
                                     "video=${chosenVideo.width}x${chosenVideo.height}@${chosenVideo.bandwidth}bps " +
                                     "audio=${chosenAudio.width}x${chosenAudio.height}",
                             )
@@ -1173,12 +1194,12 @@ class DefaultStreamResolver(
                 PlaybackResource(
                     videoId = videoId,
                     url = resolvedAudioUrl,
-                    headers = mapOf("User-Agent" to YouTubeClient.ANDROID.userAgent),
+                    headers = mapOf("User-Agent" to hlsClient.userAgent),
                     loudnessDb = null,
                     expiresAt = null,
                     mimeType = "application/x-mpegURL",
-                    clientName = YouTubeClient.ANDROID.clientName,
-                    profileId = if (isLive) "ANDROID_LIVE" else "ANDROID_HLS",
+                    clientName = hlsClient.clientName,
+                    profileId = if (isLive) "${hlsClient.clientName}_LIVE" else "${hlsClient.clientName}_HLS",
                     durationSeconds = durationSeconds.takeUnless { isLive },
                     isLive = isLive,
                     requireBoundedRange = false,
@@ -1196,7 +1217,7 @@ class DefaultStreamResolver(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            YtLogger.w(TAG, "Android HLS stream resolution failed type=${e::class.simpleName ?: "unknown"}")
+            YtLogger.w(TAG, "HLS stream resolution failed type=${e::class.simpleName ?: "unknown"}")
             null
         }
 

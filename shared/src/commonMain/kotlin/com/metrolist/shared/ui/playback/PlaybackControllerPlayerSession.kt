@@ -300,6 +300,7 @@ class PlaybackControllerPlayerSession(
 
     override val autoMixPreviewProgress: StateFlow<Float?> get() = controller.autoMixPreviewProgress
     override val autoMixPreviewLoading: StateFlow<Boolean> get() = controller.autoMixPreviewLoading
+    override val videoModeError: StateFlow<String?> get() = controller.videoModeError
 
     override fun previewAutoMixTransition(config: AutoMixTransitionConfig) = controller.previewAutoMixTransition(config)
 
