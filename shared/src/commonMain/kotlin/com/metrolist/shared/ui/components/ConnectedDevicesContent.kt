@@ -249,7 +249,7 @@ fun ConnectedDevicesContent(
                     }
                 }
             }
-            if (!deviceState.enabled && onEnableDeviceConnect != null) {
+            if ((!deviceState.enabled || permissionRequired) && onEnableDeviceConnect != null) {
                 Button(onClick = onEnableDeviceConnect, modifier = Modifier.fillMaxWidth(), shapes = ButtonDefaults.shapes()) {
                     Text(
                         stringResource(

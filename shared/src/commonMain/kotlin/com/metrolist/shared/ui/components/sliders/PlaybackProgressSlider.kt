@@ -72,6 +72,8 @@ fun PlaybackProgressSlider(
     animate: Boolean = true,
     trackThicknessDp: Float = Settings.shared.sliderTrackThicknessDp,
     valueProvider: () -> Float = { value },
+    minimumTrackThicknessDp: Float = 2f,
+    drawLinearThumb: Boolean = false,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
 
@@ -164,7 +166,7 @@ fun PlaybackProgressSlider(
         return
     }
 
-    val trackThickness = trackThicknessDp.coerceIn(2f, 10f).dp
+    val trackThickness = trackThicknessDp.coerceIn(minimumTrackThicknessDp.coerceIn(1f, 10f), 10f).dp
     val dragging by interactionSource.collectIsDraggedAsState()
     val activeColor = if (enabled) colors.activeTrackColor else colors.disabledActiveTrackColor
     val inactiveColor = activeColor.copy(alpha = activeColor.alpha * (77f / 255f))
@@ -270,6 +272,14 @@ fun PlaybackProgressSlider(
                                 )
                             }
                             drawLine(activeColor, Offset(0f, center.y), Offset(playedX, center.y), strokeWidth, StrokeCap.Round)
+                        }
+                        if (showThumb && drawLinearThumb) {
+                            val fraction = if (layoutDirection == LayoutDirection.Rtl) 1f - state.value else state.value
+                            drawCircle(
+                                color = if (enabled) colors.thumbColor else colors.disabledThumbColor,
+                                radius = 3.dp.toPx(),
+                                center = Offset(size.width * fraction, center.y),
+                            )
                         }
                     }
                 }

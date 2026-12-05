@@ -160,6 +160,7 @@ fun FullscreenPlayerContent(
     onOpenCast: () -> Unit,
     isCasting: Boolean,
     isBuffering: Boolean = false,
+    showSleepTimerButton: Boolean = true,
     canControlPlayback: Boolean,
     backHandlerEnabled: Boolean = true,
 ) {
@@ -282,6 +283,7 @@ fun FullscreenPlayerContent(
                         onToggleSubtitle = { viewModel.setSubtitleActive(!uiState.isSubtitleActive) },
                         onOpenCast = onOpenCast,
                         isCasting = isCasting,
+                        showSleepTimerButton = showSleepTimerButton,
                         canControlPlayback = canControlPlayback,
                         visible = controlsVisible,
                         onVisibilityChange = { controlsVisible = it },
@@ -387,6 +389,7 @@ private fun FullscreenControlsOverlay(
     onOpenCast: () -> Unit,
     isCasting: Boolean,
     isBuffering: Boolean = false,
+    showSleepTimerButton: Boolean = true,
     canControlPlayback: Boolean,
     visible: Boolean,
     onVisibilityChange: (Boolean) -> Unit,
@@ -635,7 +638,7 @@ private fun FullscreenControlsOverlay(
                                         2 -> RepeatMode.ALL
                                         else -> RepeatMode.OFF
                                     },
-                                onSleepTimerClick = onShowSleepTimer.takeIf { canControlPlayback },
+                                onSleepTimerClick = onShowSleepTimer.takeIf { canControlPlayback && showSleepTimerButton },
                                 isSleepTimerActive = sleepTimerState.isActive,
                                 sleepTimerDisplay =
                                     sleepTimerState.remainingMs

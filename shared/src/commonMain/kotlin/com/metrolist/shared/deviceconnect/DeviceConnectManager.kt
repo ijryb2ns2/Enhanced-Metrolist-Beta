@@ -595,7 +595,9 @@ class DeviceConnectManager
             var controller: DeviceDiscoveryController? = null
             try {
                 val generation = ++discoveryGeneration
-                stateMutex.withLock { _state.value = _state.value.copy(discoveryFailed = false) }
+                stateMutex.withLock {
+                    _state.value = _state.value.copy(discoveryFailed = false, requiresPermission = false)
+                }
                 discoveryFailed.value = false
                 lateinit var started: DeviceDiscoveryController
                 started =
@@ -614,6 +616,15 @@ class DeviceConnectManager
                         onClosed = { onDiscoveryClosed(started) },
                         onFailure = {
                             if (generation == discoveryGeneration) discoveryFailed.value = true
+                        },
+                        onPermissionRequired = {
+                            scope.launch {
+                                stateMutex.withLock {
+                                    if (generation == discoveryGeneration) {
+                                        _state.value = _state.value.copy(requiresPermission = true)
+                                    }
+                                }
+                            }
                         },
                     )
                 controller = started

@@ -82,6 +82,7 @@ fun PlayerConnectedButtonGroup(
     isCasting: Boolean = false,
     onDeviceConnectClick: (() -> Unit)? = null,
     isDeviceConnectActive: Boolean = false,
+    includeDeviceConnectInPrimaryActions: Boolean = false,
     touchTarget: Dp = 40.dp,
     sectioned: Boolean = false,
     iconTint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -116,7 +117,27 @@ fun PlayerConnectedButtonGroup(
                 checked = isLyricsActive,
             )
         }
-    val primaryActions = listOfNotNull(queueAction, sleepTimerAction, lyricsAction)
+    val deviceConnectAction =
+        onDeviceConnectClick?.let {
+            PlayerControlAction(
+                icon =
+                    if (isDeviceConnectActive) {
+                        MetrolistIcons.Filled.Devices
+                    } else {
+                        MetrolistIcons.Outlined.Devices
+                    },
+                contentDescription = stringResource(Res.string.device_connect_title),
+                onClick = it,
+                checked = isDeviceConnectActive,
+            )
+        }
+    val primaryActions =
+        listOfNotNull(
+            queueAction,
+            sleepTimerAction,
+            deviceConnectAction.takeIf { includeDeviceConnectInPrimaryActions },
+            lyricsAction,
+        )
     val actions =
         if (!isTv) {
             primaryActions
@@ -149,19 +170,7 @@ fun PlayerConnectedButtonGroup(
                         checked = isCasting,
                     )
                 },
-                onDeviceConnectClick?.let {
-                    PlayerControlAction(
-                        icon =
-                            if (isDeviceConnectActive) {
-                                MetrolistIcons.Filled.Devices
-                            } else {
-                                MetrolistIcons.Outlined.Devices
-                            },
-                        contentDescription = stringResource(Res.string.device_connect_title),
-                        onClick = it,
-                        checked = isDeviceConnectActive,
-                    )
-                },
+                deviceConnectAction,
                 onVideoClick?.takeIf { Settings.shared.showPlayerVideoButton }?.let {
                     PlayerControlAction(
                         icon = MetrolistIcons.Filled.Movie,

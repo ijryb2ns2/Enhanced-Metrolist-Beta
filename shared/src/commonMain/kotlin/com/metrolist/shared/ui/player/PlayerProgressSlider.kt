@@ -38,13 +38,17 @@ import com.metrolist.shared.generated.resources.live
 import com.metrolist.shared.generated.resources.playback_position_time
 import com.metrolist.shared.playback.PendingSeekPosition
 import com.metrolist.shared.playback.interpolatePlaybackPosition
+import com.metrolist.shared.settings.Settings
+import com.metrolist.shared.settings.SliderStyle
 import com.metrolist.shared.ui.components.LiveBadge
+import com.metrolist.shared.ui.components.LocalAppDeviceType
 import com.metrolist.shared.ui.components.sliders.PlaybackProgressSlider
 import com.metrolist.shared.ui.components.sliders.collectPlaybackDisplayState
 import com.metrolist.shared.ui.components.sliders.progressAtPixel
 import com.metrolist.shared.ui.components.sliders.rememberPendingSeekPosition
 import com.metrolist.shared.ui.haptics.HapticEvent
 import com.metrolist.shared.ui.haptics.rememberMetrolistHaptics
+import com.metrolist.shared.ui.utils.isAppleMobile
 import com.metrolist.shared.utils.Logger
 import com.metrolist.shared.utils.formatDuration
 import com.metrolist.shared.viewmodels.PlayerViewModel
@@ -64,6 +68,8 @@ internal fun PlayerProgressSlider(
     timerTextStyle: TextStyle = MaterialTheme.typography.labelMedium,
     isLive: Boolean = false,
 ) {
+    val useAppleMusicStyle = LocalAppDeviceType.current.isAppleMobile
+    // Keep seeking generous while rendering the iPhone and iPad track as a slim Apple Music-style line.
     val active = LocalPlayerContentActive.current
     val positionActive = LocalPlayerPositionActive.current
     var trackWidthPx by remember { mutableIntStateOf(0) }
@@ -192,9 +198,13 @@ internal fun PlayerProgressSlider(
             },
             enabled = canSeek && !isLive && duration > 0L,
             showThumb = true,
+            style = if (useAppleMusicStyle) SliderStyle.LINEAR else Settings.shared.sliderStyle,
             isPlaying = isPlaying && !isPlaybackLoading,
             bufferedFraction = if (isLive) 1f else bufferedProgress,
             animate = active,
+            trackThicknessDp = if (useAppleMusicStyle) 1.5f else Settings.shared.sliderTrackThicknessDp,
+            minimumTrackThicknessDp = if (useAppleMusicStyle) 1f else 2f,
+            drawLinearThumb = useAppleMusicStyle,
             colors =
                 if (isLive) {
                     val activeColor = progressColor ?: MaterialTheme.colorScheme.primary

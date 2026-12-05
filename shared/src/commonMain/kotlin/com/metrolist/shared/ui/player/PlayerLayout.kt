@@ -153,6 +153,7 @@ import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.LocalIsTv
 import com.metrolist.shared.ui.components.CrossfadeArtwork
 import com.metrolist.shared.ui.components.FloatingVocalControlPill
+import com.metrolist.shared.ui.components.LocalAppDeviceType
 import com.metrolist.shared.ui.components.PlayerConnectedButtonGroup
 import com.metrolist.shared.ui.components.PlayerLikeShareButtons
 import com.metrolist.shared.ui.components.PlayerPrimaryControls
@@ -184,6 +185,7 @@ import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.navigation.navigationPopupSource
 import com.metrolist.shared.ui.theme.ComponentShapes
 import com.metrolist.shared.ui.tv.tvFocusHighlight
+import com.metrolist.shared.ui.utils.isAppleMobile
 import com.metrolist.shared.ui.utils.verticalScrollWithDrag
 import com.metrolist.shared.utils.Logger
 import com.metrolist.shared.viewmodels.PlayerViewModel
@@ -235,6 +237,8 @@ internal fun TabletPlayerContent(
     playPauseFocusRequester: FocusRequester? = null,
     showVideoSurface: Boolean = false,
     onOpenCast: () -> Unit,
+    onOpenDeviceConnect: (() -> Unit)? = null,
+    isDeviceConnectActive: Boolean = false,
     onClose: () -> Unit,
     castState: CastState,
     showVideoButton: Boolean,
@@ -246,6 +250,7 @@ internal fun TabletPlayerContent(
     val repeatMode = uiState.repeatMode
     val isShuffleOn = uiState.isShuffleOn
     val isTv = LocalIsTv.current
+    val isAppleMobile = LocalAppDeviceType.current.isAppleMobile
     val hapticManager = rememberMetrolistHaptics()
     val platform = LocalPlayerPlatform.current
     val playerConnection = LocalPlayerSession.current
@@ -340,7 +345,7 @@ internal fun TabletPlayerContent(
                                 // Beside the queue the row spans the player, so close stays at the start and cast
                                 // at the end like the portrait player instead of pairing up in the middle.
                                 if (compactWidth) Spacer(Modifier.weight(1f))
-                                if (showVideoButton) {
+                                if (showVideoButton && !isAppleMobile) {
                                     if (playerType == PlayerType.CLASSIC) {
                                         VintageAudioVideoModeSwitcher(
                                             songDescription = stringResource(Res.string.song),
@@ -661,10 +666,15 @@ internal fun TabletPlayerContent(
                         isLyricsVisible = uiState.isLyricsVisible,
                         onIsLyricsVisibleChange = onIsLyricsVisibleChange,
                         isVideoAvailable = uiState.isVideoAvailable,
+                        onDeviceConnectClick = onOpenDeviceConnect.takeUnless { isListenTogetherGuest },
+                        isDeviceConnectActive = isDeviceConnectActive,
                         modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth(),
                         isListenTogetherGuest = isListenTogetherGuest,
                         controlHeight = if (compactHeight) 48.dp else 56.dp,
                         touchTarget = if (compactWidth) 40.dp else 48.dp,
+                        showSleepTimerButton = !isAppleMobile,
+                        includeDeviceConnectInPrimaryActions = isAppleMobile && !compactWidth,
+                        centerPrimaryActions = isAppleMobile && !compactWidth,
                     )
                 }
             }
@@ -936,6 +946,7 @@ internal fun LandscapePlayerContent(
     val repeatMode = uiState.repeatMode
     val isShuffleOn = uiState.isShuffleOn
     val isTv = LocalIsTv.current
+    val isAppleMobile = LocalAppDeviceType.current.isAppleMobile
     val artworkBehindControls =
         Settings.shared.playerBackgroundStyle != PlayerBackgroundStyle.SOLID && currentSong?.displayThumbnail != null
     val controlsColor =
@@ -976,8 +987,8 @@ internal fun LandscapePlayerContent(
         val horizontalPadding = if (compactHeight) 16.dp else LandscapePlayerHorizontalPadding
         val verticalPadding = if (compactHeight) 8.dp else LandscapePlayerVerticalPadding
         val topButtonSize = if (compactHeight) 36.dp else 40.dp
-        // Short phone landscape windows keep the audio/video switch in the player menu; tablets and TV have room on top.
-        val showTopVideoSwitch = showVideoButton && (isTv || !compactHeight)
+        // iPhone and iPad mode switching stays in the overflow menu; other layouts keep the top switcher.
+        val showTopVideoSwitch = showVideoButton && !isAppleMobile && (isTv || !compactHeight)
         // Only the top audio/video switcher and the classic header sit above the controls.
         val controlsTopPadding =
             if (showTopVideoSwitch || playerType == PlayerType.CLASSIC) {
@@ -1029,7 +1040,7 @@ internal fun LandscapePlayerContent(
                         isSleepTimerEnabled = sleepTimerState.isActive,
                         sleepTimerDescription = sleepTimerContentDescription(sleepTimerState),
                         onSleepTimerClick =
-                            if (!isListenTogetherGuest) {
+                            if (!isListenTogetherGuest && !isAppleMobile) {
                                 {
                                     hapticManager.perform(HapticEvent.PRESS)
                                     onShowSleepTimer()
@@ -1094,7 +1105,7 @@ internal fun LandscapePlayerContent(
                                     else -> RepeatMode.OFF
                                 },
                             onSleepTimerClick =
-                                if (!isListenTogetherGuest) {
+                                if (!isListenTogetherGuest && !isAppleMobile) {
                                     {
                                         hapticManager.perform(HapticEvent.PRESS)
                                         onShowSleepTimer()

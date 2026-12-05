@@ -114,6 +114,8 @@ internal fun PlayerBottomControls(
     controlHeight: Dp = QueuePeekHeight,
     touchTarget: Dp = 40.dp,
     showQueueHandle: Boolean = true,
+    includeDeviceConnectInPrimaryActions: Boolean = false,
+    centerPrimaryActions: Boolean = false,
 ) {
     val hapticManager = rememberMetrolistHaptics()
     val playerConnection = LocalPlayerSession.current
@@ -190,7 +192,7 @@ internal fun PlayerBottomControls(
             // With a leading collapse button the group sits centered between the two side buttons.
             Box(
                 modifier = Modifier.weight(1f),
-                contentAlignment = if (onCollapse != null) Alignment.Center else Alignment.CenterStart,
+                contentAlignment = if (onCollapse != null || centerPrimaryActions) Alignment.Center else Alignment.CenterStart,
             ) {
                 PlayerConnectedButtonGroup(
                     onQueueClick = onOpenQueue,
@@ -230,7 +232,7 @@ internal fun PlayerBottomControls(
                             else -> RepeatMode.OFF
                         },
                     onSleepTimerClick =
-                        if ((showSleepTimerButton || !LocalIsTv.current) && !isListenTogetherGuest) {
+                        if ((showSleepTimerButton || LocalIsTv.current) && !isListenTogetherGuest) {
                             {
                                 hapticManager.perform(HapticEvent.PRESS)
                                 onShowSleepTimer()
@@ -246,6 +248,7 @@ internal fun PlayerBottomControls(
                     sleepTimerContentDescription = sleepTimerContentDescription(sleepTimerState),
                     onDeviceConnectClick = onDeviceConnectClick,
                     isDeviceConnectActive = isDeviceConnectActive,
+                    includeDeviceConnectInPrimaryActions = includeDeviceConnectInPrimaryActions,
                     onCastClick = onCastClick,
                     isCasting = isCasting,
                     onVideoClick = onVideoClick,

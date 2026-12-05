@@ -40,6 +40,7 @@ expect class DeviceDiscoveryController(
     onError: (message: String, throwable: Throwable?) -> Unit,
     onClosed: () -> Unit = {},
     onFailure: () -> Unit = {},
+    onPermissionRequired: () -> Unit = {},
 ) {
     fun registerService(
         deviceId: String,

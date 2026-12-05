@@ -54,7 +54,8 @@ internal data class ArtworkAutoCenterTransform(
 
 /**
  * Computes an edge-safe BiasAlignment and restrained zoom/pan transform for a `ContentScale.Crop` viewport.
- * Wide views place the focal point slightly below center to preserve headroom above portrait subjects.
+ * Wide views place the focal point slightly below center; callers can instead pin the artwork's top edge so a
+ * lower skin/body centroid cannot zoom or pan portrait headroom out of the frame.
  */
 internal fun computeArtworkAutoCenterTransform(
     focalX: Float,
@@ -63,6 +64,7 @@ internal fun computeArtworkAutoCenterTransform(
     viewWidth: Float,
     viewHeight: Float,
     enabled: Boolean,
+    preserveTopEdge: Boolean = false,
 ): ArtworkAutoCenterTransform {
     if (!enabled || viewWidth <= 1f || viewHeight <= 1f) {
         return ArtworkAutoCenterTransform()
@@ -75,17 +77,18 @@ internal fun computeArtworkAutoCenterTransform(
     val dy = targetY - 0.5f
 
     if (viewAspect >= imgAspect) {
-        // Wide tablet backgrounds have vertical crop slack; bias slightly down to protect faces near the top edge.
+        // Wide viewports have vertical crop slack; default framing places the detected focal point slightly below center.
         val visibleYFraction = (imgAspect / viewAspect).coerceIn(0.1f, 1f)
         val halfSlackY = (1f - visibleYFraction) * 0.5f
         val focusFrameY = 0.58f
         val desiredTop = targetY - focusFrameY * visibleYFraction
-        val biasY =
+        val calculatedBiasY =
             if (halfSlackY > 0.01f) {
                 ((desiredTop - halfSlackY) / halfSlackY).coerceIn(-1f, 1f)
             } else {
                 0f
             }
+        val biasY = if (preserveTopEdge) -1f else calculatedBiasY
 
         // Keep the focal point from pulling a wide backdrop into an aggressive zoom that clips foreheads or glasses.
         val absDx = abs(dx)
@@ -95,6 +98,8 @@ internal fun computeArtworkAutoCenterTransform(
             } else {
                 1f
             }
+        // Zoom around the artwork center, then offset just enough to keep its top edge in frame.
+        val panY = if (preserveTopEdge) (zoomX - 1f) * 0.5f else 0f
         val maxPanX = (zoomX - 1f) * 0.5f
         val panX = (-dx * zoomX).coerceIn(-maxPanX, maxPanX)
         return ArtworkAutoCenterTransform(
@@ -102,10 +107,10 @@ internal fun computeArtworkAutoCenterTransform(
             biasY = biasY,
             zoom = zoomX,
             panFractionX = panX,
-            panFractionY = 0f,
+            panFractionY = panY,
         )
     } else {
-        // Portrait / taller viewport: horizontal axis has natural crop slack; vertical needs subtle zoom+pan if off-center.
+        // Portrait / taller viewports have horizontal crop slack; default framing may also zoom and pan vertically.
         val visibleXFraction = (viewAspect / imgAspect).coerceIn(0.1f, 1f)
         val halfSlackX = (1f - visibleXFraction) * 0.5f
         val biasX = if (halfSlackX > 0.01f) (dx / halfSlackX).coerceIn(-1f, 1f) else 0f
@@ -113,23 +118,32 @@ internal fun computeArtworkAutoCenterTransform(
 
         val absDy = abs(dy)
         val zoomY =
-            if (absDy > 0.04f) {
+            if (!preserveTopEdge && absDy > 0.04f) {
                 (1f / (1f - 2f * absDy.coerceAtMost(0.16f))).coerceIn(1f, 1.35f)
             } else {
                 1f
             }
-        val absRemDx = abs(remainingDx)
+        // Normalize the remaining focal offset to the visible crop width before zooming. Without this,
+        // near-edge subjects stay noticeably off-center on tall phone viewports with narrow crop windows.
+        val remainingDxOnScreen = remainingDx / visibleXFraction
+        val absRemDxOnScreen = abs(remainingDxOnScreen)
         val zoomX =
-            if (absRemDx > 0.04f) {
-                (1f / (1f - 2f * absRemDx.coerceAtMost(0.14f))).coerceIn(1f, 1.32f)
+            if (absRemDxOnScreen > 0.04f) {
+                (1f / (1f - 2f * absRemDxOnScreen.coerceAtMost(0.14f))).coerceIn(1f, 1.32f)
             } else {
                 1f
             }
         val zoom = maxOf(zoomX, zoomY).coerceIn(1f, 1.35f)
         val maxPanX = (zoom - 1f) * 0.5f
         val maxPanY = (zoom - 1f) * 0.5f
-        val panX = (-remainingDx / visibleXFraction * zoom).coerceIn(-maxPanX, maxPanX)
-        val panY = (-dy * zoom).coerceIn(-maxPanY, maxPanY)
+        val panX = (-remainingDxOnScreen * zoom).coerceIn(-maxPanX, maxPanX)
+        // In tall views, a low skin centroid is often the torso; never pan or zoom the upper edge away.
+        val panY =
+            if (preserveTopEdge) {
+                maxPanY
+            } else {
+                (-dy * zoom).coerceIn(-maxPanY, maxPanY)
+            }
         return ArtworkAutoCenterTransform(
             biasX = biasX,
             biasY = 0f,

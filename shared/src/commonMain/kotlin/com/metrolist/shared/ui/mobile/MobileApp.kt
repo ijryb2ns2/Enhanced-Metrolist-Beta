@@ -116,6 +116,7 @@ import com.metrolist.shared.constants.ModernMiniPlayerBottomSpacing
 import com.metrolist.shared.constants.modernMiniPlayerHeight
 import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.db.isHistoryPlaylistId
+import com.metrolist.shared.deviceconnect.DeviceConnectManager
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.account
 import com.metrolist.shared.generated.resources.action_login
@@ -263,6 +264,7 @@ import com.metrolist.shared.ui.screens.homeContentText
 import com.metrolist.shared.ui.screens.pageKey
 import com.metrolist.shared.ui.screens.searchScreenText
 import com.metrolist.shared.ui.screens.toHomeSection
+import com.metrolist.shared.ui.settings.DeviceConnectSettingsHost
 import com.metrolist.shared.ui.settings.DevtoolsEnabledSwitch
 import com.metrolist.shared.ui.settings.IntegrationPlaybackState
 import com.metrolist.shared.ui.settings.IosPlayerVisibilityEffect
@@ -326,6 +328,9 @@ fun MobileApp(
     database: MusicDatabase,
     playbackController: PlaybackController,
     listenTogetherManager: ListenTogetherManager,
+    deviceConnectManager: DeviceConnectManager? = null,
+    deviceConnectContext: Any? = null,
+    onRequestDeviceConnectPermission: () -> Unit = {},
     playerServices: PlayerPlatformServices,
     lyricsShareAction: @Composable (PlayerViewModel) -> ((String) -> Unit)?,
     onExportStatistics: suspend (ImageBitmap) -> Boolean,
@@ -1434,6 +1439,32 @@ fun MobileApp(
 
                             MobileRoute.Integrations -> {
                                 val integrationPlayback by playbackController.state.collectAsState()
+                                val deviceConnectSettingsHost =
+                                    deviceConnectManager?.let { manager ->
+                                        val deviceState by manager.state.collectAsState()
+                                        LaunchedEffect(manager) { manager.refreshPairingState() }
+                                        DeviceConnectSettingsHost(
+                                            state = manager.state,
+                                            playbackState = manager.remote.state,
+                                            permissionRequired = deviceState.requiresPermission,
+                                            onEnabledChange = { enabled ->
+                                                if (!enabled) {
+                                                    manager.disable()
+                                                } else if (deviceState.requiresPermission) {
+                                                    onRequestDeviceConnectPermission()
+                                                } else {
+                                                    scope.launch { manager.enable(deviceConnectContext) }
+                                                }
+                                            },
+                                            onRequestPermission = onRequestDeviceConnectPermission,
+                                            onUpdateName = manager::updateDeviceName,
+                                            onRescan = manager::rescan,
+                                            onConnectDirect = manager::connectDirect,
+                                            onPair = manager::pair,
+                                            onCancelPairing = manager::rejectPairing,
+                                            onForget = { id -> scope.launch { manager.forget(id) } },
+                                        )
+                                    }
                                 SharedIntegrationsScreen(
                                     host =
                                         SharedIntegrationsHost(
@@ -1451,6 +1482,7 @@ fun MobileApp(
                                                     )
                                                 },
                                             onMessage = onSwipeFeedback,
+                                            deviceConnect = deviceConnectSettingsHost,
                                             listenTogetherManager = listenTogetherManager,
                                             onCopyText = { _, text -> scope.launch { clipboard.setText(text) } },
                                             onShareText = playerServices::shareText,
@@ -2152,6 +2184,9 @@ fun MobileApp(
                             listenTogetherManager,
                             touchExplorationEnabled,
                             lyricsShareAction,
+                            deviceConnectManager,
+                            deviceConnectContext,
+                            onRequestDeviceConnectPermission,
                         ) {
                             MobilePlayerPlatform(
                                 database,
@@ -2161,6 +2196,9 @@ fun MobileApp(
                                 listenTogetherManager,
                                 touchExplorationEnabled,
                                 lyricsShareAction,
+                                deviceConnectManager = deviceConnectManager,
+                                deviceConnectContext = deviceConnectContext,
+                                onRequestDeviceConnectPermission = onRequestDeviceConnectPermission,
                             )
                         }
                     val playerUiState by playerViewModel.uiState.collectAsState()

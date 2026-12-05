@@ -225,6 +225,7 @@ import com.metrolist.shared.ui.components.EXPANDED_ANCHOR
 import com.metrolist.shared.ui.components.FloatingVocalControlPill
 import com.metrolist.shared.ui.components.LiquidBackground
 import com.metrolist.shared.ui.components.LoadingScreen
+import com.metrolist.shared.ui.components.LocalAppDeviceType
 import com.metrolist.shared.ui.components.LocalPlayerArtworkPrefetchUrls
 import com.metrolist.shared.ui.components.LocalPlayerControlBlendMode
 import com.metrolist.shared.ui.components.PlayerMenuAction
@@ -259,6 +260,7 @@ import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.navigation.NavigationBackHandler
 import com.metrolist.shared.ui.navigation.blockInput
 import com.metrolist.shared.ui.theme.ComponentShapes
+import com.metrolist.shared.ui.utils.isAppleMobile
 import com.metrolist.shared.ui.utils.supportsNativeBlur
 import com.metrolist.shared.utils.Logger
 import com.metrolist.shared.viewmodels.PlayerViewModel
@@ -907,6 +909,7 @@ fun PlayerScreen(
     val isVideoViewerVisible by playerConnection?.isVideoViewerVisible?.collectWhilePlayerActive(isPlayerContentVisible && isScreenVisible)
         ?: remember { mutableStateOf(true) }
     val isListenTogetherGuest = platform.isListenTogetherGuest()
+    val isDeviceConnectActive = platform.isDeviceConnectActive()
     val castState by playerConnection?.castState?.collectWhilePlayerActive(isPlayerContentVisible && isScreenVisible) ?: remember {
         mutableStateOf(
             CastState(),
@@ -987,6 +990,7 @@ fun PlayerScreen(
     }
 
     val isTv = LocalIsTv.current
+    val isAppleMobile = LocalAppDeviceType.current.isAppleMobile
     val isInPipMode = LocalIsInPipMode.current
 
     LaunchedEffect(bottomSheetState.isCollapsed, bottomSheetState.isDismissed, isInPipMode) {
@@ -1405,13 +1409,12 @@ fun PlayerScreen(
                                         stringResource(
                                             if (isVideoModeActive) Res.string.switch_to_audio else Res.string.switch_to_video,
                                         ),
-                                    description = if (isVideoModeActive) stringResource(Res.string.active) else null,
-                                    selected = isVideoModeActive,
                                     enabled = !isVideoModeResolving,
                                     isLoading = isVideoModeResolving,
                                     onClick = {
                                         if (!isVideoModeResolving) {
                                             showPlayerMenu = false
+                                            hapticManager.perform(HapticEvent.PRESS)
                                             playerConnection?.setVideoMode(!isVideoModeActive)
                                         }
                                     },
@@ -1785,6 +1788,7 @@ fun PlayerScreen(
                                 onOpenCast = openCastDialog,
                                 isCasting = castState.isConnected,
                                 isBuffering = castState.isBuffering,
+                                showSleepTimerButton = !isAppleMobile,
                             )
                         } else if (useLandscapeLayout) {
                             if (useTabletLayout || landscapeQueueVisible) {
@@ -1827,6 +1831,8 @@ fun PlayerScreen(
                                     playPauseFocusRequester = playPauseFocusRequester,
                                     showVideoSurface = showVideoSurface,
                                     onOpenCast = openCastDialog,
+                                    onOpenDeviceConnect = openCastDialog,
+                                    isDeviceConnectActive = isDeviceConnectActive,
                                     onClose = onClose,
                                     castState = castState,
                                     showVideoButton = showVideoButton,
@@ -1977,7 +1983,8 @@ fun PlayerScreen(
                                                     val isResolvingToVideo = isVideoResolving && !isVideoActive
                                                     val isResolvingToSong = isVideoResolving && isVideoActive
 
-                                                    if (showVideoButton && playerType == PlayerType.CLASSIC) {
+                                                    // Apple mobile mode switching uses the existing three-dot player menu.
+                                                    if (showVideoButton && !isAppleMobile && playerType == PlayerType.CLASSIC) {
                                                         VintageAudioVideoModeSwitcher(
                                                             songDescription = songText,
                                                             videoDescription = videoText,
@@ -1996,7 +2003,7 @@ fun PlayerScreen(
                                                         )
                                                     }
 
-                                                    if (showVideoButton && playerType != PlayerType.CLASSIC) {
+                                                    if (showVideoButton && !isAppleMobile && playerType != PlayerType.CLASSIC) {
                                                         ButtonGroup(
                                                             overflowIndicator = { menuState ->
                                                                 ButtonGroupDefaults.OverflowIndicator(menuState)
@@ -3014,7 +3021,7 @@ fun PlayerScreen(
                                             isSleepTimerEnabled = sleepTimerState.isActive,
                                             sleepTimerDescription = sleepTimerContentDescription(sleepTimerState),
                                             onSleepTimerClick =
-                                                if (!isListenTogetherGuest) {
+                                                if (!isListenTogetherGuest && !isAppleMobile) {
                                                     {
                                                         hapticManager.perform(HapticEvent.PRESS)
                                                         showSleepTimerDialog = true
@@ -3081,7 +3088,7 @@ fun PlayerScreen(
                                             isVideoEnabled = !isVideoModeResolving,
                                             onCollapse = onClose.takeIf { playerActionsAtBottom },
                                             // The player menu also opens the sleep timer.
-                                            showSleepTimerButton = !playerActionsAtBottom,
+                                            showSleepTimerButton = !isAppleMobile && !playerActionsAtBottom,
                                             compactHandleSpace = usesCompactQueuePeek,
                                         )
                                     }

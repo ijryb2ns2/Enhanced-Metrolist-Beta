@@ -125,10 +125,11 @@ class DeviceConnectRemote(
     }
 
     fun attach(playback: DeviceConnectPlaybackPort) {
+        if (port === playback) return
+        port = playback
         enqueue {
-            if (port === playback) return@enqueue
+            if (port !== playback) return@enqueue
             cancelApply()
-            port = playback
             playback.setExternalReportingEnabled(enabled = !isFollowing, session = canonical?.playback?.scrobbleSession)
             _state.value = _state.value.copy(playbackAvailable = true)
             canonical?.let { applyCanonical(it) }

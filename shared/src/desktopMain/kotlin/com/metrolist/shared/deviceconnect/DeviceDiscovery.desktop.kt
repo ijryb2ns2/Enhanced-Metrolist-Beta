@@ -37,6 +37,7 @@ actual class DeviceDiscoveryController actual constructor(
     onError: (message: String, throwable: Throwable?) -> Unit,
     onClosed: () -> Unit,
     onFailure: () -> Unit,
+    onPermissionRequired: () -> Unit,
 ) {
     private val reportError = onError
     private val reportClosed = onClosed

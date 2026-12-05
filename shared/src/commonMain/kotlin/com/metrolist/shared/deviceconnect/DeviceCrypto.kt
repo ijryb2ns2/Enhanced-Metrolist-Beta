@@ -4,8 +4,8 @@
  *
  * DeviceConnect cryptography contract.
  *
- * The actual implementations use platform javax.crypto (Android + Desktop JVM),
- * so no external crypto dependency is required. All functions operate on
+ * Each platform implementation uses its native cryptographic APIs, so no
+ * external crypto dependency is required. All functions operate on
  * platform-neutral types (ByteArray / String) so the common code stays pure.
  */
 

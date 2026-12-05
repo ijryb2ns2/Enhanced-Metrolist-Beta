@@ -785,8 +785,8 @@
     <string name="appearance_play_videos_in_mini_player" tools:ignore="MissingTranslation">用迷你播放器播放影片</string>
     <string name="appearance_play_videos_in_mini_player_desc" tools:ignore="MissingTranslation">迷你播放器關閉時，仍然顯示音樂影片</string>
     <string name="appearance_mini_player_swipe_sensitivity">滑動敏感度</string>
-    <string name="switch_to_audio">切換為音訊</string>
-    <string name="switch_to_video">切換為影片</string>
+    <string name="switch_to_audio">切換成音訊</string>
+    <string name="switch_to_video">切換成影片</string>
     <string name="automix">自動混音（AutoMix）</string>
     <string name="automix_desc">自動偵測混音區並套用 DJ 音量曲線、低頻切換 EQ 與濾波過渡效果</string>
     <string name="automix_preset">混音風格</string>

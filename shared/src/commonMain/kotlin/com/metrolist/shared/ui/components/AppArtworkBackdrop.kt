@@ -29,6 +29,7 @@ import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.components.images.AsyncImage
 import com.metrolist.shared.ui.utils.AppDeviceType
 import com.metrolist.shared.ui.utils.currentAppDeviceType
+import com.metrolist.shared.ui.utils.isAppleMobile
 import com.metrolist.shared.ui.utils.nativeBlurCompat
 import com.metrolist.shared.ui.utils.supportsNativeBlur
 
@@ -67,13 +68,12 @@ internal fun backdropProfileFor(
     val b = blurStrength.coerceIn(0f, 1f)
     val deviceBlurScale =
         when (deviceType) {
-            AppDeviceType.IPAD -> 1.0f
-            AppDeviceType.IPHONE -> 0.90f
+            AppDeviceType.IPAD, AppDeviceType.IPHONE -> 0.45f
             AppDeviceType.ANDROID -> 0.95f
             AppDeviceType.DESKTOP -> 1.05f
         }
-    // Full-resolution GPU blur calibrated for Retina displays:
-    // 0% = 0dp (completely crisp album cover), 20% default = ~3.6dp subtle glass ("微微的"), 100% = 18dp soft frost.
+    // Full-resolution GPU blur keeps the cover visible on Apple mobile:
+    // 0% = 0dp, 20% default = ~1.6dp on iPhone and iPad; maximum blur is ~8.1dp.
     val blurDp = (b * 18f * deviceBlurScale).coerceIn(0f, 22f).dp
 
     // Higher transparency (t -> 1f) = ultra-clear glass pane so the complete album artwork shines clearly through.
@@ -166,9 +166,8 @@ internal fun highResArtworkUrl(url: String?): String? {
 }
 
 /**
- * Full-resolution album artwork layer with native GPU blur (0dp..48dp), smart alignment, and vibrancy.
- * Unlike the 128px downscaled liquid shader, this preserves crisp Retina color fidelity and avoids
- * chopping portrait heads/faces on landscape displays.
+ * Full-resolution album artwork layer with native GPU blur, smart alignment, and vibrancy.
+ * Apple mobile framing pins the artwork's top edge so a lower body/skin focal point cannot crop heads.
  */
 @Composable
 internal fun CrispGlassArtworkImage(
@@ -183,6 +182,7 @@ internal fun CrispGlassArtworkImage(
 ) {
     val resolvedUrl = highResArtworkUrl(thumbnailUrl)
     val useAutoCenter = autoCenter && smartMetrics != null
+    val preserveTopEdge = useAutoCenter && LocalAppDeviceType.current.isAppleMobile
     val animatedFocalX by animateFloatAsState(
         targetValue = if (useAutoCenter) smartMetrics.focalX else 0.5f,
         animationSpec = tween(340),
@@ -205,6 +205,7 @@ internal fun CrispGlassArtworkImage(
                     viewWidth = constraints.maxWidth.toFloat(),
                     viewHeight = constraints.maxHeight.toFloat(),
                     enabled = useAutoCenter,
+                    preserveTopEdge = preserveTopEdge,
                 )
             val resolvedAlignment =
                 if (useAutoCenter) {
@@ -233,7 +234,12 @@ internal fun CrispGlassArtworkImage(
                                                 scaleX = totalScale
                                                 scaleY = totalScale
                                                 translationX = transform.panFractionX * size.width
-                                                translationY = transform.panFractionY * size.height
+                                                translationY =
+                                                    if (preserveTopEdge) {
+                                                        (totalScale - 1f) * 0.5f * size.height
+                                                    } else {
+                                                        transform.panFractionY * size.height
+                                                    }
                                             }.then(
                                                 if (applyBlur) {
                                                     Modifier.nativeBlurCompat(blurRadiusPx, enabled = true)

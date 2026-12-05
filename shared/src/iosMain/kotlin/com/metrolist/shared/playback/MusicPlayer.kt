@@ -210,6 +210,9 @@ class MusicPlayer internal constructor(
     internal var playbackCache: IosPlaybackCache? = null
     internal var onRemotePlay: (() -> Boolean)? = null
     internal var onRemotePause: (() -> Boolean)? = null
+    internal var onRemoteToggle: (() -> Boolean)? = null
+    internal var onRemoteSkip: ((next: Boolean) -> Boolean)? = null
+    private var audioOutputEnabled = true
     internal val sabrPreparationFailures = MutableSharedFlow<IosAudioCaptureFailure>(extraBufferCapacity = 8)
     private val playbackCommandEvents = MutableStateFlow(0L)
     internal val playbackCommands = playbackCommandEvents.asStateFlow()
@@ -1419,6 +1422,16 @@ class MusicPlayer internal constructor(
         applyPlaybackVolume()
     }
 
+    internal fun setAudioOutputEnabled(enabled: Boolean) {
+        if (audioOutputEnabled == enabled) return
+        audioOutputEnabled = enabled
+        applyPlaybackVolume()
+    }
+
+    internal fun setExternalReportingEnabled(enabled: Boolean) {
+        playbackReporter.setReportingEnabled(enabled)
+    }
+
     private fun applyPlaybackVolume(positionMs: Long = nativePositionMs()) {
         val normalizationEnabled = Settings.shared.audioNormalization
         val level = Settings.shared.loudnessLevel
@@ -1470,7 +1483,7 @@ class MusicPlayer internal constructor(
             }
         player.volume =
             playbackOutputGain(
-                _volume.value,
+                if (audioOutputEnabled) _volume.value else 0f,
                 sleepTimerGain,
                 outgoingGain,
                 if (audioTapInstalled) currentNormalizationGain.coerceAtMost(1f) else currentNormalizationGain,
@@ -1485,7 +1498,7 @@ class MusicPlayer internal constructor(
             }
         preparedPlayback?.player?.volume =
             playbackOutputGain(
-                _volume.value,
+                if (audioOutputEnabled) _volume.value else 0f,
                 sleepTimerGain,
                 incomingGain,
                 incomingNormalizationGain,
@@ -2682,24 +2695,24 @@ class MusicPlayer internal constructor(
             Settings.shared.pendingContinuePlayback = false
             wasPlayingBeforeInterruption = false
             pendingInterruptionRecovery = false
-            onRemotePause?.invoke()
-            pause()
+            if (onRemotePause?.invoke() != true) pause()
             MPRemoteCommandHandlerStatusSuccess
         }
         register(center.togglePlayPauseCommand) {
             if (isListenTogetherGuest()) return@register MPRemoteCommandHandlerStatusCommandFailed
             Settings.shared.pendingContinuePlayback = false
-            if (_isPlaying.value) {
-                wasPlayingBeforeInterruption = false
-                pendingInterruptionRecovery = false
-                onRemotePause?.invoke()
-                pause()
-            } else if (onRemotePause?.invoke() == true) {
-                wasPlayingBeforeInterruption = false
-                pendingInterruptionRecovery = false
-            } else {
-                pendingInterruptionRecovery = false
-                if (onRemotePlay?.invoke() != true) resume()
+            if (onRemoteToggle?.invoke() != true) {
+                if (_isPlaying.value) {
+                    wasPlayingBeforeInterruption = false
+                    pendingInterruptionRecovery = false
+                    if (onRemotePause?.invoke() != true) pause()
+                } else if (onRemotePause?.invoke() == true) {
+                    wasPlayingBeforeInterruption = false
+                    pendingInterruptionRecovery = false
+                } else {
+                    pendingInterruptionRecovery = false
+                    if (onRemotePlay?.invoke() != true) resume()
+                }
             }
             MPRemoteCommandHandlerStatusSuccess
         }
@@ -2748,7 +2761,9 @@ class MusicPlayer internal constructor(
         val center = MPRemoteCommandCenter.sharedCommandCenter()
         val command = if (next) center.nextTrackCommand else center.previousTrackCommand
         if (isListenTogetherGuest() || !command.enabled) return MPRemoteCommandHandlerStatusCommandFailed
-        if (next) skipToNext() else skipToPrevious()
+        if (onRemoteSkip?.invoke(next) != true) {
+            if (next) skipToNext() else skipToPrevious()
+        }
         return MPRemoteCommandHandlerStatusSuccess
     }
 

@@ -50,6 +50,8 @@ import com.metrolist.shared.backup.foreignImportMessage
 import com.metrolist.shared.backup.notifyIosAutomaticBackupSettingsChanged
 import com.metrolist.shared.crash.IosCrashRecovery
 import com.metrolist.shared.db.MusicDatabase
+import com.metrolist.shared.deviceconnect.DeviceConnectDeviceType
+import com.metrolist.shared.deviceconnect.DeviceConnectManager
 import com.metrolist.shared.discord.IosDiscordPresenceEffect
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.back
@@ -154,7 +156,9 @@ import platform.Foundation.currentLocale
 import platform.Foundation.dateWithTimeIntervalSince1970
 import platform.Foundation.localeIdentifier
 import platform.Foundation.preferredLanguages
+import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationDidReceiveMemoryWarningNotification
+import platform.UIKit.UIApplicationOpenSettingsURLString
 import platform.UIKit.UIViewController
 import platform.darwin.NSObjectProtocol
 import kotlin.coroutines.resume
@@ -162,6 +166,12 @@ import kotlin.time.Clock
 import kotlin.time.TimeSource
 
 private const val MAX_PLAYLIST_IMPORT_BYTES = 16L * 1024L * 1024L
+
+@OptIn(ExperimentalForeignApi::class)
+private fun openIosApplicationSettings() {
+    val url = NSURL.URLWithString(UIApplicationOpenSettingsURLString) ?: return
+    UIApplication.sharedApplication.openURL(url, options = emptyMap<Any?, Any>(), completionHandler = { _ -> })
+}
 
 private val oauthCallbackUrlChannel = Channel<String>(Channel.BUFFERED)
 private val oauthCallbackUrls = oauthCallbackUrlChannel.receiveAsFlow()
@@ -224,6 +234,29 @@ fun MetrolistIOSApp() {
                 musicVideoResolver = koin.get(),
             )
         }
+    val deviceConnectManager = remember { DeviceConnectManager(localDeviceType = DeviceConnectDeviceType.IOS) }
+    DisposableEffect(deviceConnectManager, playbackController) {
+        val remote = deviceConnectManager.remote
+        val playbackPort = playbackController.bindDeviceConnect(remote)
+        remote.attach(playbackPort)
+        onDispose {
+            remote.detach(playbackPort)
+            playbackController.unbindDeviceConnect(remote)
+        }
+    }
+    LaunchedEffect(deviceConnectManager, presenter) {
+        deviceConnectManager.restoreIfEnabled(presenter)
+    }
+    LifecycleResumeEffect(deviceConnectManager, presenter) {
+        if (Settings.shared.deviceConnectEnabled) {
+            if (!deviceConnectManager.state.value.enabled) {
+                deviceConnectManager.restoreIfEnabled(presenter)
+            } else if (deviceConnectManager.state.value.requiresPermission) {
+                deviceConnectManager.rescan()
+            }
+        }
+        onPauseOrDispose {}
+    }
     IosDiscordPresenceEffect(playbackController.state, player.playbackSpeed)
     DisposableEffect(playbackController, player, appScope) {
         IosNowPlayingWidget.bind(playbackController, player, appScope)
@@ -560,6 +593,9 @@ fun MetrolistIOSApp() {
                     initialSettingsPage = initialSettingsPage,
                     playbackController = playbackController,
                     listenTogetherManager = listenTogetherManager,
+                    deviceConnectManager = deviceConnectManager,
+                    deviceConnectContext = presenter,
+                    onRequestDeviceConnectPermission = ::openIosApplicationSettings,
                     playerServices = remember(presenter) { IosPlayerPlatformServices(presenter) },
                     lyricsShareAction = { iosLyricsShareAction(it, presenter) },
                     touchExplorationEnabled = rememberVoiceOverEnabled(),

@@ -7,4 +7,7 @@ enum class AppDeviceType {
     DESKTOP,
 }
 
+internal val AppDeviceType.isAppleMobile: Boolean
+    get() = this == AppDeviceType.IPAD || this == AppDeviceType.IPHONE
+
 expect fun currentAppDeviceType(): AppDeviceType
