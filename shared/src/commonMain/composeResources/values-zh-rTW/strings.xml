@@ -893,4 +893,8 @@
     <string name="ambient_glow_thickness">光暈厚度</string>
     <string name="ambient_glow_pulse">隨歌詞脈動</string>
     <string name="ambient_glow_pulse_desc">每唱到一個新字時讓光暈閃一下</string>
+    <string name="home_greeting_morning">早安</string>
+    <string name="home_greeting_afternoon">午安</string>
+    <string name="home_greeting_evening">晚上好</string>
+    <string name="home_greeting_night">夜深了</string>
 </resources>

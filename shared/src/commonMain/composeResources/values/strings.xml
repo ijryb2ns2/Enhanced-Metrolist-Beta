@@ -5998,4 +5998,8 @@
     <string name="ambient_glow_thickness">Glow thickness</string>
     <string name="ambient_glow_pulse">Pulse with lyrics</string>
     <string name="ambient_glow_pulse_desc">Flash the glow whenever a new word starts</string>
+    <string name="home_greeting_morning">Good morning</string>
+    <string name="home_greeting_afternoon">Good afternoon</string>
+    <string name="home_greeting_evening">Good evening</string>
+    <string name="home_greeting_night">Up late</string>
 </resources>

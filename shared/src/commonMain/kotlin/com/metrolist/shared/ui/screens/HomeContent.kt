@@ -11,16 +11,20 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -38,7 +42,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.carousel.CarouselDefaults
@@ -48,6 +54,7 @@ import androidx.compose.material3.carousel.rememberCarouselState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -59,6 +66,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -69,6 +77,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -99,6 +108,7 @@ import com.metrolist.shared.model.YTItem
 import com.metrolist.shared.model.canonicalHomeItemId
 import com.metrolist.shared.model.isPodcast
 import com.metrolist.shared.model.isVideoShelf
+import com.metrolist.shared.playback.LocalPlayerSession
 import com.metrolist.shared.settings.LibraryFilterType
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.settings.displayName
@@ -112,7 +122,9 @@ import com.metrolist.shared.ui.components.VideoShelf
 import com.metrolist.shared.ui.components.YTGridItem
 import com.metrolist.shared.ui.components.YTListItem
 import com.metrolist.shared.ui.components.carouselArtworkShape
+import com.metrolist.shared.ui.components.images.AsyncImage
 import com.metrolist.shared.ui.components.rememberItemPlayback
+import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.navigation.AdaptiveWidthBreakpoint
 import com.metrolist.shared.ui.navigation.ContentMaxWidth
 import com.metrolist.shared.ui.navigation.prefersHorizontalShelves
@@ -125,6 +137,9 @@ import com.metrolist.shared.utils.formatDuration
 import com.metrolist.shared.utils.isDesktop
 import com.metrolist.shared.viewmodels.HomePaginationTrigger
 import com.metrolist.shared.viewmodels.HomeViewModel.HomeUiState
+import kotlinx.datetime.Clock
+import kotlinx.datetime.TimeZone
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
 enum class HomeShelfStyle {
@@ -240,6 +255,9 @@ fun HomeContent(
             contentPadding = contentPadding,
             verticalArrangement = Arrangement.spacedBy(if (isWide) 16.dp else 8.dp),
         ) {
+            item(key = "home_top_section") {
+                HomeTopSection(isWide = isWide)
+            }
             header?.invoke(this, horizontalShelves)
 
             renderHomeShelves(
@@ -770,6 +788,7 @@ private fun HomeCarouselShelf(
                 Modifier
                     .fillMaxWidth()
                     .padding(horizontal = if (isWide) 24.dp else 16.dp)
+                    .shadow(2.dp, RoundedCornerShape(CarouselItemCornerRadius))
                     .clip(RoundedCornerShape(CarouselItemCornerRadius))
                     .carouselScroll(state, carouselFling),
         ) { index ->
@@ -1217,3 +1236,103 @@ internal fun homeCardSubtitle(item: YTItem): String? =
             null
         }
     }?.takeIf(String::isNotBlank)
+
+/** Time-of-day greeting plus the now-playing hero card: the home page's single focal point. */
+@Composable
+private fun HomeTopSection(isWide: Boolean) {
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = if (isWide) 24.dp else 16.dp)
+                .padding(top = 4.dp),
+    ) {
+        Text(
+            text = stringResource(homeGreetingString()),
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Spacer(Modifier.height(12.dp))
+        HomeNowPlayingHero()
+    }
+}
+
+private fun homeGreetingString(): StringResource {
+    val hour =
+        Clock.System
+            .now()
+            .toLocalDateTime(TimeZone.currentSystemDefault())
+            .hour
+    return when (hour) {
+        in 5..11 -> Res.string.home_greeting_morning
+        in 12..17 -> Res.string.home_greeting_afternoon
+        in 18..23 -> Res.string.home_greeting_evening
+        else -> Res.string.home_greeting_night
+    }
+}
+
+@Composable
+private fun HomeNowPlayingHero() {
+    val session = LocalPlayerSession.current ?: return
+    val song by session.currentSong.collectAsState()
+    val current = song ?: return
+    val isPlaying by session.isPlaying.collectAsState()
+    val progress by session.progress.collectAsState()
+    val trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f)
+    val fillColor = MaterialTheme.colorScheme.primary
+    val cardShape = RoundedCornerShape(20.dp)
+    Surface(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .shadow(3.dp, cardShape)
+                .clickable { session.togglePlayPause() },
+        shape = cardShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AsyncImage(
+                url = current.thumbnail,
+                modifier = Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)),
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = current.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = current.artists.joinToString(", ") { it.name },
+                    style =
+                        MaterialTheme.typography.bodySmall.copy(
+                            fontWeight = FontWeight.Light,
+                            letterSpacing = 1.1.sp,
+                        ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(8.dp))
+                Canvas(modifier = Modifier.fillMaxWidth().height(2.dp)) {
+                    val y = size.height / 2f
+                    drawLine(trackColor, Offset(0f, y), Offset(size.width, y), strokeWidth = size.height)
+                    drawLine(fillColor, Offset(0f, y), Offset(size.width * progress.coerceIn(0f, 1f), y), strokeWidth = size.height)
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                imageVector = if (isPlaying) MetrolistIcons.Default.Pause else MetrolistIcons.Default.PlayArrow,
+                contentDescription = null,
+                modifier = Modifier.size(28.dp),
+                tint = MaterialTheme.colorScheme.primary,
+            )
+        }
+    }
+}
