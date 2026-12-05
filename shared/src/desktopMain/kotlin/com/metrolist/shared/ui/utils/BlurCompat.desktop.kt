@@ -12,6 +12,7 @@ import org.jetbrains.skia.RuntimeEffect
 import org.jetbrains.skia.RuntimeShaderBuilder
 
 internal actual val renderEffectBlurSupported: Boolean = true
+internal actual val animatedCoverUsesNativePlatformView: Boolean = false
 
 private val desktopProgressiveEffectH by lazy {
     runCatching { RuntimeEffect.makeForShader(PROGRESSIVE_BLUR_H_SKSL) }.getOrNull()

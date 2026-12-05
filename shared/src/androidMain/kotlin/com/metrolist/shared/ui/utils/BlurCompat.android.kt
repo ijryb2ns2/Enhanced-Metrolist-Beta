@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 internal actual val renderEffectBlurSupported: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+internal actual val animatedCoverUsesNativePlatformView: Boolean = false
 
 @Composable
 actual fun Modifier.queueVerticalBlur(

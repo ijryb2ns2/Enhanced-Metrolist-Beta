@@ -88,6 +88,7 @@ import com.metrolist.shared.ui.components.images.AsyncImage
 import com.metrolist.shared.ui.components.playbackAnimationDelayMillis
 import com.metrolist.shared.ui.components.playbackAnimationOrigin
 import com.metrolist.shared.ui.utils.AppDeviceType
+import com.metrolist.shared.ui.utils.animatedCoverUsesNativePlatformView
 import com.metrolist.shared.ui.utils.artworkHorizontalProgressiveBlur
 import com.metrolist.shared.ui.utils.supportsNativeBlur
 import com.metrolist.shared.ui.utils.toImageBitmap
@@ -541,42 +542,79 @@ internal fun FullscreenThumbnailBackground(
         }
 
         if (animatedCoverUrl != null || canvasContent != null) {
-            val videoModifier =
-                Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        this.alpha = if (canvasContent != null) 1f else videoVisible
-                        compositingStrategy = CompositingStrategy.Offscreen
-                    }.drawWithContent {
-                        drawContent()
-                        drawRect(brush = artworkFadeMask, blendMode = BlendMode.DstIn)
+            val videoAlpha = if (canvasContent != null) 1f else videoVisible
+            val portraitEdgeMask =
+                remember(seamFadeStart, seam, canvasTall) {
+                    if (canvasTall) {
+                        val normalizedStart = (seamFadeStart / seam.coerceAtLeast(0.01f)).coerceIn(0f, 0.98f)
+                        AnimatedCoverEdgeMask(
+                            orientation = AnimatedCoverMaskOrientation.VERTICAL,
+                            stops =
+                                listOf(
+                                    AnimatedCoverMaskStop(0.0f, 1f),
+                                    AnimatedCoverMaskStop(normalizedStart, 1f),
+                                    AnimatedCoverMaskStop(1.0f, 0f),
+                                ),
+                        )
+                    } else {
+                        AnimatedCoverEdgeMask(
+                            orientation = AnimatedCoverMaskOrientation.VERTICAL,
+                            stops =
+                                listOf(
+                                    AnimatedCoverMaskStop(0.0f, 1f),
+                                    AnimatedCoverMaskStop((seamFadeStart - 0.03f).coerceAtLeast(0f), 1f),
+                                    AnimatedCoverMaskStop(seamFadeStart, 1f),
+                                    AnimatedCoverMaskStop(seam, 0f),
+                                    AnimatedCoverMaskStop(1.0f, 0f),
+                                ),
+                        )
                     }
-            if (canvasContent != null && canvasTall) {
-                Box(videoModifier) {
-                    canvasContent(Modifier.fillMaxWidth().aspectRatio(3f / 4f).align(Alignment.TopCenter)) { canvasFrame = it }
                 }
-            } else if (canvasContent != null) {
-                canvasContent(videoModifier) { canvasFrame = it }
-            } else if (animatedCoverUrl != null) {
-                AnimatedCoverVideo(
-                    url = animatedCoverUrl,
-                    cacheKey = animatedCoverCacheKey,
-                    videoBytes = animatedCoverVideoBytes,
-                    headers = animatedCoverHeaders,
-                    playbackResource = animatedCoverPlaybackResource,
-                    clips = animatedCoverClips,
-                    onError = {
-                        coverReady = false
-                        canvasFrame = null
-                        onAnimatedCoverError(animatedCoverUrl)
-                    },
-                    onReadyChanged = {
-                        coverReady = it
-                        if (!it) canvasFrame = null
-                    },
-                    onFrame = { canvasFrame = it },
-                    modifier = videoModifier,
-                )
+            val videoModifier =
+                if (animatedCoverUsesNativePlatformView) {
+                    Modifier.fillMaxSize()
+                } else {
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            this.alpha = videoAlpha
+                            compositingStrategy = CompositingStrategy.Offscreen
+                        }.drawWithContent {
+                            drawContent()
+                            drawRect(brush = artworkFadeMask, blendMode = BlendMode.DstIn)
+                        }
+                }
+            CompositionLocalProvider(
+                LocalAnimatedCoverEdgeMask provides if (animatedCoverUsesNativePlatformView) portraitEdgeMask else null,
+                LocalAnimatedCoverAlpha provides videoAlpha,
+            ) {
+                if (canvasContent != null && canvasTall) {
+                    Box(videoModifier) {
+                        canvasContent(Modifier.fillMaxWidth().aspectRatio(3f / 4f).align(Alignment.TopCenter)) { canvasFrame = it }
+                    }
+                } else if (canvasContent != null) {
+                    canvasContent(videoModifier) { canvasFrame = it }
+                } else if (animatedCoverUrl != null) {
+                    AnimatedCoverVideo(
+                        url = animatedCoverUrl,
+                        cacheKey = animatedCoverCacheKey,
+                        videoBytes = animatedCoverVideoBytes,
+                        headers = animatedCoverHeaders,
+                        playbackResource = animatedCoverPlaybackResource,
+                        clips = animatedCoverClips,
+                        onError = {
+                            coverReady = false
+                            canvasFrame = null
+                            onAnimatedCoverError(animatedCoverUrl)
+                        },
+                        onReadyChanged = {
+                            coverReady = it
+                            if (!it) canvasFrame = null
+                        },
+                        onFrame = { canvasFrame = it },
+                        modifier = videoModifier,
+                    )
+                }
             }
         }
 
@@ -774,20 +812,71 @@ private fun LandscapeFullscreenThumbnailBackground(
                 }
             }
 
+        val landscapeEdgeMask =
+            remember(leftFadeFraction, fadeStartFraction, fadeEndFraction) {
+                val stops =
+                    if (leftFadeFraction > 0f) {
+                        listOf(
+                            AnimatedCoverMaskStop(0.00f, 0f),
+                            AnimatedCoverMaskStop(leftFadeFraction * 0.20f, 0.25f),
+                            AnimatedCoverMaskStop(leftFadeFraction * 0.40f, 0.60f),
+                            AnimatedCoverMaskStop(leftFadeFraction * 0.73f, 0.90f),
+                            AnimatedCoverMaskStop(leftFadeFraction, 1f),
+                            AnimatedCoverMaskStop(fadeStartFraction, 1f),
+                            AnimatedCoverMaskStop(0.89f, 0.90f),
+                            AnimatedCoverMaskStop(0.94f, 0.60f),
+                            AnimatedCoverMaskStop(0.97f, 0.25f),
+                            AnimatedCoverMaskStop(fadeEndFraction, 0f),
+                        )
+                    } else {
+                        listOf(
+                            AnimatedCoverMaskStop(0.00f, 1f),
+                            AnimatedCoverMaskStop(fadeStartFraction, 1f),
+                            AnimatedCoverMaskStop(0.89f, 0.90f),
+                            AnimatedCoverMaskStop(0.94f, 0.60f),
+                            AnimatedCoverMaskStop(0.97f, 0.25f),
+                            AnimatedCoverMaskStop(fadeEndFraction, 0f),
+                        )
+                    }
+                AnimatedCoverEdgeMask(
+                    orientation = AnimatedCoverMaskOrientation.HORIZONTAL,
+                    stops = stops,
+                )
+            }
+
         Box(
             modifier =
                 Modifier
                     .fillMaxHeight()
                     .width(artWidth)
                     .align(Alignment.CenterStart)
-                    .artworkHorizontalProgressiveBlur(
+                    .then(
+                        if (!animatedCoverUsesNativePlatformView) {
+                            Modifier.artworkHorizontalProgressiveBlur(
+                                leftStartFraction = if (leftProgressiveFraction > 0f) 0.02f else 0f,
+                                leftEndFraction = leftProgressiveFraction,
+                                rightStartFraction = 0.82f,
+                                rightEndFraction = 0.98f,
+                                maxRadius = 56.dp,
+                            )
+                        } else {
+                            Modifier
+                        },
+                    ),
+        ) {
+            val staticBlurModifier =
+                if (animatedCoverUsesNativePlatformView) {
+                    Modifier.artworkHorizontalProgressiveBlur(
                         leftStartFraction = if (leftProgressiveFraction > 0f) 0.02f else 0f,
                         leftEndFraction = leftProgressiveFraction,
                         rightStartFraction = 0.82f,
                         rightEndFraction = 0.98f,
                         maxRadius = 56.dp,
-                    ),
-        ) {
+                    )
+                } else {
+                    Modifier
+                }
+
             PlayerBackgroundArtwork(thumbnailUrl, artworkCrossfade) { currentUrl ->
                 if (hasVideo) {
                     val videoReady = (canvasContent != null && canvasReady) || (animatedCoverUrl != null && coverReady)
@@ -798,6 +887,7 @@ private fun LandscapeFullscreenThumbnailBackground(
                             modifier =
                                 Modifier
                                     .fillMaxSize()
+                                    .then(staticBlurModifier)
                                     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                                     .drawWithContent {
                                         drawContent()
@@ -813,6 +903,7 @@ private fun LandscapeFullscreenThumbnailBackground(
                         modifier =
                             Modifier
                                 .fillMaxSize()
+                                .then(staticBlurModifier)
                                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                                 .drawWithContent {
                                     drawContent()
@@ -824,34 +915,44 @@ private fun LandscapeFullscreenThumbnailBackground(
             }
 
             if (animatedCoverUrl != null || canvasContent != null) {
+                val videoAlpha = if (canvasContent != null) 1f else videoVisible
                 val videoModifier =
-                    Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            this.alpha = if (canvasContent != null) 1f else videoVisible
-                            compositingStrategy = CompositingStrategy.Offscreen
-                        }.drawWithContent {
-                            drawContent()
-                            drawRect(brush = artworkFadeMask, blendMode = BlendMode.DstIn)
-                        }
-                if (canvasContent != null) {
-                    canvasContent(videoModifier) { canvasFrame = it }
-                } else if (animatedCoverUrl != null) {
-                    AnimatedCoverVideo(
-                        url = animatedCoverUrl,
-                        cacheKey = animatedCoverCacheKey,
-                        videoBytes = animatedCoverVideoBytes,
-                        headers = animatedCoverHeaders,
-                        playbackResource = animatedCoverPlaybackResource,
-                        clips = animatedCoverClips,
-                        onError = {
-                            coverReady = false
-                            onAnimatedCoverError(animatedCoverUrl)
-                        },
-                        onReadyChanged = { coverReady = it },
-                        modifier = videoModifier,
-                        onFrame = { canvasFrame = it },
-                    )
+                    if (animatedCoverUsesNativePlatformView) {
+                        Modifier.fillMaxSize()
+                    } else {
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                this.alpha = videoAlpha
+                                compositingStrategy = CompositingStrategy.Offscreen
+                            }.drawWithContent {
+                                drawContent()
+                                drawRect(brush = artworkFadeMask, blendMode = BlendMode.DstIn)
+                            }
+                    }
+                CompositionLocalProvider(
+                    LocalAnimatedCoverEdgeMask provides if (animatedCoverUsesNativePlatformView) landscapeEdgeMask else null,
+                    LocalAnimatedCoverAlpha provides videoAlpha,
+                ) {
+                    if (canvasContent != null) {
+                        canvasContent(videoModifier) { canvasFrame = it }
+                    } else if (animatedCoverUrl != null) {
+                        AnimatedCoverVideo(
+                            url = animatedCoverUrl,
+                            cacheKey = animatedCoverCacheKey,
+                            videoBytes = animatedCoverVideoBytes,
+                            headers = animatedCoverHeaders,
+                            playbackResource = animatedCoverPlaybackResource,
+                            clips = animatedCoverClips,
+                            onError = {
+                                coverReady = false
+                                onAnimatedCoverError(animatedCoverUrl)
+                            },
+                            onReadyChanged = { coverReady = it },
+                            modifier = videoModifier,
+                            onFrame = { canvasFrame = it },
+                        )
+                    }
                 }
             }
         }

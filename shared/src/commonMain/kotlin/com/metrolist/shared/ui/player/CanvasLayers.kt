@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -19,6 +20,7 @@ import com.metrolist.shared.api.artwork.animatedArtworkSource
 import com.metrolist.shared.api.artwork.animatedCoverCacheQuality
 import com.metrolist.shared.api.artwork.selectAnimatedCoverUrl
 import com.metrolist.shared.settings.Settings
+import com.metrolist.shared.ui.utils.animatedCoverUsesNativePlatformView
 import com.metrolist.shared.viewmodels.PlayerViewModel.MusicVideoCanvas
 import com.metrolist.shared.viewmodels.PlayerViewModel.SongUiModel
 import kotlinx.coroutines.delay
@@ -141,30 +143,39 @@ internal class CanvasLayers {
                         if (layer.key in ready && (layer.key == current?.key || layer.key == retained?.key)) 1f else 0f,
                         tween(CANVAS_CROSSFADE_DURATION_MS),
                     )
-                    AnimatedCoverVideo(
-                        url = layer.url,
-                        cacheKey = layer.cacheKey,
-                        videoBytes = layer.video?.videoBytes,
-                        clips = layer.video?.clips.orEmpty(),
-                        playbackResource = layer.video?.resource,
-                        headers =
-                            layer.video
-                                ?.resource
-                                ?.headers
-                                .orEmpty(),
-                        playing = playing,
-                        onFrame = if (layer.key == current?.key) onFrame else null,
-                        onReadyChanged = {
-                            ready = if (it) ready + layer.key else ready - layer.key
-                            if (!it && layer.key == current?.key) onFrame?.invoke(null)
-                        },
-                        onError = {
-                            failed = failed + layer.key
-                            if (layer.key == current?.key) onFrame?.invoke(null)
-                            onError(layer)
-                        },
-                        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = fade },
-                    )
+                    val inheritedAlpha = LocalAnimatedCoverAlpha.current
+                    val layerModifier =
+                        if (animatedCoverUsesNativePlatformView) {
+                            Modifier.fillMaxSize()
+                        } else {
+                            Modifier.fillMaxSize().graphicsLayer { alpha = fade }
+                        }
+                    CompositionLocalProvider(LocalAnimatedCoverAlpha provides (inheritedAlpha * fade)) {
+                        AnimatedCoverVideo(
+                            url = layer.url,
+                            cacheKey = layer.cacheKey,
+                            videoBytes = layer.video?.videoBytes,
+                            clips = layer.video?.clips.orEmpty(),
+                            playbackResource = layer.video?.resource,
+                            headers =
+                                layer.video
+                                    ?.resource
+                                    ?.headers
+                                    .orEmpty(),
+                            playing = playing,
+                            onFrame = if (layer.key == current?.key) onFrame else null,
+                            onReadyChanged = {
+                                ready = if (it) ready + layer.key else ready - layer.key
+                                if (!it && layer.key == current?.key) onFrame?.invoke(null)
+                            },
+                            onError = {
+                                failed = failed + layer.key
+                                if (layer.key == current?.key) onFrame?.invoke(null)
+                                onError(layer)
+                            },
+                            modifier = layerModifier,
+                        )
+                    }
                 }
             }
         }
