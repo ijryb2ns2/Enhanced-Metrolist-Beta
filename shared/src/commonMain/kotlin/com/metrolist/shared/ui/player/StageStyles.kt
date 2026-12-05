@@ -9,6 +9,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -43,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
@@ -65,6 +68,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -100,7 +104,12 @@ internal enum class StageStyle(
 
 /** One motion grammar for every style: a single spring family, one easing curve, one stagger. */
 internal val StageWordSpring = spring<Float>(dampingRatio = 0.72f, stiffness = 420f)
-internal val StageLineSpringInt = spring<Int>(dampingRatio = 0.86f, stiffness = 320f)
+internal val StageLineSpringOffset =
+    spring<IntOffset>(
+        dampingRatio = 0.86f,
+        stiffness = 320f,
+        visibilityThreshold = IntOffset.VisibilityThreshold,
+    )
 internal val StageEase = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
 internal const val STAGGER_MS = 26L
 
@@ -390,7 +399,7 @@ private fun StageFisheye(
     AnimatedContent(
         targetState = currentIndex,
         transitionSpec = {
-            (fadeIn(tween(durationMillis = 140, easing = StageEase)) + slideInHorizontally(StageLineSpringInt) { it / 8 })
+            (fadeIn(tween(durationMillis = 140, easing = StageEase)) + slideInHorizontally(StageLineSpringOffset) { it / 8 })
                 .togetherWith(fadeOut(tween(durationMillis = 120, easing = StageEase)))
         },
         label = "FisheyeLens",
@@ -664,7 +673,7 @@ private fun StageBranches(
             if (length > 0f && litFraction > 0f) {
                 litPath.rewind()
                 measure.getSegment(0f, length * litFraction, litPath, true)
-                drawPath(litPath, accentColor, style = stroke.copy(width = 3f.dp.toPx()))
+                drawPath(litPath, accentColor, style = Stroke(width = 3f.dp.toPx(), cap = StrokeCap.Round))
             }
             nodes.forEachIndexed { index, node ->
                 when {
@@ -913,7 +922,7 @@ private fun StageNativeThread(
     AnimatedContent(
         targetState = mainIndex,
         transitionSpec = {
-            (fadeIn(tween(durationMillis = 220, easing = StageEase)) + slideInVertically(StageLineSpringInt) { it / 6 })
+            (fadeIn(tween(durationMillis = 220, easing = StageEase)) + slideInVertically(StageLineSpringOffset) { it / 6 })
                 .togetherWith(fadeOut(tween(durationMillis = 140, easing = StageEase)))
         },
         label = "NativeThread",

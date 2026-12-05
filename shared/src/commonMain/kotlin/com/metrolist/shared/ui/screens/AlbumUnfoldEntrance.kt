@@ -21,7 +21,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSave
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
@@ -87,7 +87,7 @@ internal class CollectionUnfoldState(
 internal fun rememberCollectionUnfold(pageId: String?): CollectionUnfoldState {
     val enabled = Settings.shared.albumUnfoldEnter && rememberNavigationMotion().enabled
     val progress = remember(pageId) { Animatable(1f) }
-    val entered = rememberSave(pageId) { mutableStateOf(false) }
+    val entered = rememberSaveable(pageId) { mutableStateOf(false) }
     var artworkWindowRect by remember { mutableStateOf<Rect?>(null) }
     var overlayOrigin by remember { mutableStateOf(Offset.Zero) }
     LaunchedEffect(pageId) {
