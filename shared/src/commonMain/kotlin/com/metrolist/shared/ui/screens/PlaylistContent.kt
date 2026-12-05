@@ -824,6 +824,16 @@ fun PlaylistContent(
                 Modifier.align(Alignment.TopCenter).padding(top = contentPadding.calculateTopPadding()),
             )
         }
+
+        if (unfold.active) {
+            CollectionUnfoldOverlay(
+                thumbnail = playlist?.customThumbnail ?: playlist?.thumbnail ?: previewThumbnail,
+                artworkRect = unfold.artworkRectLocal,
+                progress = unfold.progress,
+                surfaceColor = MaterialTheme.colorScheme.surface,
+                modifier = unfold.overlayModifier,
+            )
+        }
     }
 }
 
@@ -1057,16 +1067,6 @@ private fun PlaylistSuggestionItemRow(
                             }
                         }
                     },
-            )
-        }
-
-        if (unfold.active) {
-            CollectionUnfoldOverlay(
-                thumbnail = playlist?.customThumbnail ?: playlist?.thumbnail ?: previewThumbnail,
-                artworkRect = unfold.artworkRectLocal,
-                progress = unfold.progress,
-                surfaceColor = MaterialTheme.colorScheme.surface,
-                modifier = unfold.overlayModifier,
             )
         }
     }

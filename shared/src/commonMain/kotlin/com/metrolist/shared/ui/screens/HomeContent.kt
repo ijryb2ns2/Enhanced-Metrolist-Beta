@@ -95,6 +95,10 @@ import com.metrolist.shared.constants.currentGridThumbnailHeight
 import com.metrolist.shared.constants.gridCaptionHeight
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.artist_play_all
+import com.metrolist.shared.generated.resources.home_greeting_afternoon
+import com.metrolist.shared.generated.resources.home_greeting_evening
+import com.metrolist.shared.generated.resources.home_greeting_morning
+import com.metrolist.shared.generated.resources.home_greeting_night
 import com.metrolist.shared.generated.resources.refreshing
 import com.metrolist.shared.model.AlbumItem
 import com.metrolist.shared.model.ArtistItem
@@ -137,8 +141,8 @@ import com.metrolist.shared.utils.formatDuration
 import com.metrolist.shared.utils.isDesktop
 import com.metrolist.shared.viewmodels.HomePaginationTrigger
 import com.metrolist.shared.viewmodels.HomeViewModel.HomeUiState
-import kotlinx.datetime.Clock
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -1260,7 +1264,7 @@ private fun HomeTopSection(isWide: Boolean) {
 
 private fun homeGreetingString(): StringResource {
     val hour =
-        Clock.System
+        kotlin.time.Clock.System
             .now()
             .toLocalDateTime(TimeZone.currentSystemDefault())
             .hour
