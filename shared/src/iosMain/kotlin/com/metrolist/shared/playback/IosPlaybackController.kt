@@ -408,6 +408,8 @@ internal class IosPlaybackController(
     private var videoModeRequestId = 0L
     private var videoModeSongId: String? = null
     private val failedVideoResourceIds = mutableSetOf<String>()
+    private val videoFallbackCandidates = ArrayDeque<PlaybackResource>()
+    private var videoFallbackSongId: String? = null
     private var deferredVideoModeSongId: String? = null
     private var videoSurfacePlayer: IosMusicVideoSurfacePlayer? = null
     private var videoSurfaceUrl: String? = null
@@ -1354,12 +1356,25 @@ internal class IosPlaybackController(
         return muxedFallbackUrl?.let { resource.copy(videoUrl = it) }
     }
 
-    private suspend fun resolveDirectIosVideoFallback(videoId: String): PlaybackResource? =
+    private suspend fun resolveDirectClientVideo(
+        client: YouTubeClient,
+        videoId: String,
+        visitorData: String?,
+    ): PlaybackResource? =
         runCatching {
             val response =
                 GlobalYouTube.innerTube
-                    .player(YouTubeClient.IOS, videoId)
+                    .player(client, videoId, requestVisitorData = visitorData)
                     .bodyAsJsonObjectLimited(4 * 1024 * 1024)
+            val playabilityStatus =
+                response["playabilityStatus"]
+                    ?.jsonObject
+                    ?.get("status")
+                    ?.jsonPrimitive
+                    ?.contentOrNull
+            if (playabilityStatus != null && !playabilityStatus.equals("OK", ignoreCase = true)) {
+                return@runCatching null
+            }
             val streamingData = response["streamingData"]?.jsonObject ?: return@runCatching null
             val durationSeconds =
                 response["videoDetails"]
@@ -1368,66 +1383,205 @@ internal class IosPlaybackController(
                     ?.jsonPrimitive
                     ?.contentOrNull
                     ?.toLongOrNull()
-            val hlsUrl = streamingData["hlsManifestUrl"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            val headers = buildMap {
+                put("User-Agent", client.userAgent)
+                if (client.clientName.startsWith("WEB", ignoreCase = true)) {
+                    put("Origin", "https://music.youtube.com")
+                    put("Referer", "https://music.youtube.com/")
+                }
+            }
+
+            // 1. Prefer adaptive H.264 MP4 up to 1080p (natively hardware-decoded by AVPlayer)
+            var bestAdaptiveUrl: String? = null
+            var bestAdaptiveHeight = 0
+            var bestAdaptiveWidth: Int? = null
+            streamingData["adaptiveFormats"]?.jsonArray?.forEach { entry ->
+                val obj = entry as? JsonObject ?: return@forEach
+                val fmtUrl = obj["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("http", ignoreCase = true) } ?: return@forEach
+                val mimeType = obj["mimeType"]?.jsonPrimitive?.contentOrNull?.lowercase().orEmpty()
+                if (!mimeType.startsWith("video/mp4")) return@forEach
+                if (mimeType.contains("av01") || mimeType.contains("vp09") || mimeType.contains("vp9")) return@forEach
+                val height = obj["height"]?.jsonPrimitive?.intOrNull ?: 0
+                val width = obj["width"]?.jsonPrimitive?.intOrNull
+                if (height in (bestAdaptiveHeight + 1)..1080 || (bestAdaptiveUrl == null && height > 0)) {
+                    bestAdaptiveUrl = fmtUrl
+                    bestAdaptiveHeight = height
+                    bestAdaptiveWidth = width
+                }
+            }
+            bestAdaptiveUrl?.let { mp4Url ->
+                return@runCatching PlaybackResource(
+                    videoId = videoId,
+                    url = mp4Url,
+                    videoUrl = mp4Url,
+                    headers = headers,
+                    loudnessDb = null,
+                    expiresAt = null,
+                    mimeType = "video/mp4",
+                    videoMimeType = "video/mp4",
+                    videoCodecs = "avc1",
+                    videoWidth = bestAdaptiveWidth,
+                    videoHeight = bestAdaptiveHeight.takeIf { it > 0 },
+                    clientName = client.clientName,
+                    profileId = "${client.clientName}_MP4_DIRECT",
+                    durationSeconds = durationSeconds,
+                    requireBoundedRange = false,
+                )
+            }
+
+            // 2. Native Apple HLS manifest if returned
+            val hlsUrl = streamingData["hlsManifestUrl"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("http", ignoreCase = true) }
             if (hlsUrl != null) {
                 return@runCatching PlaybackResource(
                     videoId = videoId,
                     url = hlsUrl,
                     videoUrl = hlsUrl,
-                    headers = mapOf("User-Agent" to YouTubeClient.IOS.userAgent),
+                    headers = headers,
                     loudnessDb = null,
                     expiresAt = null,
                     mimeType = "application/x-mpegURL",
                     videoMimeType = "application/x-mpegURL",
-                    clientName = YouTubeClient.IOS.clientName,
-                    profileId = "IOS_HLS_DIRECT",
+                    clientName = client.clientName,
+                    profileId = "${client.clientName}_HLS_DIRECT",
                     durationSeconds = durationSeconds,
                     requireBoundedRange = false,
                 )
             }
-            val candidateArrays =
-                listOfNotNull(
-                    streamingData["adaptiveFormats"]?.jsonArray,
-                    streamingData["formats"]?.jsonArray,
-                )
-            var bestUrl: String? = null
-            var bestHeight = 0
-            var bestWidth: Int? = null
-            for (formats in candidateArrays) {
-                for (entry in formats) {
-                    val obj = entry as? JsonObject ?: continue
-                    val fmtUrl = obj["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("http", ignoreCase = true) } ?: continue
-                    val mimeType = obj["mimeType"]?.jsonPrimitive?.contentOrNull?.lowercase().orEmpty()
-                    if (!mimeType.startsWith("video/mp4")) continue
-                    if (mimeType.contains("av01")) continue
-                    val height = obj["height"]?.jsonPrimitive?.intOrNull ?: 0
-                    val width = obj["width"]?.jsonPrimitive?.intOrNull
-                    if (height in (bestHeight + 1)..1080 || (bestUrl == null && height > 0)) {
-                        bestUrl = fmtUrl
-                        bestHeight = height
-                        bestWidth = width
-                    }
+
+            // 3. Muxed progressive H.264 MP4 (e.g., itag 18 / 22 — tokenless & unthrottled on IOS_PRODUCER)
+            var bestProgressiveUrl: String? = null
+            var bestProgressiveHeight = 0
+            var bestProgressiveWidth: Int? = null
+            streamingData["formats"]?.jsonArray?.forEach { entry ->
+                val obj = entry as? JsonObject ?: return@forEach
+                val fmtUrl = obj["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("http", ignoreCase = true) } ?: return@forEach
+                val mimeType = obj["mimeType"]?.jsonPrimitive?.contentOrNull?.lowercase().orEmpty()
+                if (!mimeType.startsWith("video/mp4")) return@forEach
+                if (mimeType.contains("av01") || mimeType.contains("vp09") || mimeType.contains("vp9")) return@forEach
+                val height = obj["height"]?.jsonPrimitive?.intOrNull ?: 360
+                val width = obj["width"]?.jsonPrimitive?.intOrNull
+                if (height in (bestProgressiveHeight + 1)..1080 || bestProgressiveUrl == null) {
+                    bestProgressiveUrl = fmtUrl
+                    bestProgressiveHeight = height
+                    bestProgressiveWidth = width
                 }
             }
-            bestUrl?.let { mp4Url ->
+            bestProgressiveUrl?.let { progUrl ->
                 PlaybackResource(
                     videoId = videoId,
-                    url = mp4Url,
-                    videoUrl = mp4Url,
-                    headers = mapOf("User-Agent" to YouTubeClient.IOS.userAgent),
+                    url = progUrl,
+                    videoUrl = progUrl,
+                    headers = headers,
                     loudnessDb = null,
                     expiresAt = null,
                     mimeType = "video/mp4",
                     videoMimeType = "video/mp4",
-                    videoWidth = bestWidth,
-                    videoHeight = bestHeight.takeIf { it > 0 },
-                    clientName = YouTubeClient.IOS.clientName,
-                    profileId = "IOS_MP4_DIRECT",
+                    videoCodecs = "avc1",
+                    videoWidth = bestProgressiveWidth,
+                    videoHeight = bestProgressiveHeight.takeIf { it > 0 },
+                    clientName = client.clientName,
+                    profileId = "${client.clientName}_PROGRESSIVE",
                     durationSeconds = durationSeconds,
                     requireBoundedRange = false,
                 )
             }
         }.getOrNull()
+
+    private suspend fun resolveIosVideoCandidates(videoSong: SongItem): List<PlaybackResource> {
+        val candidates = mutableListOf<PlaybackResource>()
+        val seenUrls = mutableSetOf<String>()
+        fun addCandidate(resource: PlaybackResource?) {
+            val normalized = normalizeIosPlayableVideoResource(resource) ?: return
+            val videoUrl = normalized.videoUrl?.takeIf { it.startsWith("http", ignoreCase = true) } ?: return
+            if (seenUrls.add(videoUrl)) {
+                candidates += normalized
+            }
+        }
+
+        val visitorData =
+            GlobalYouTube.innerTube.visitorData?.takeIf { it.isNotBlank() }
+                ?: runCatching { GlobalYouTube.innerTube.fetchFreshVisitorData() }.getOrNull()?.takeIf { it.isNotBlank() }
+
+        // Tier 1: Tokenless Apple clients & direct H.264 / progressive clients (fast, zero WebM/VP9)
+        // VISIONOS_0_1 gives HD H.264 MP4; IOS_PRODUCER gives guaranteed tokenless unthrottled itag 18 H.264 MP4.
+        val directClients =
+            listOf(
+                YouTubeClient.VISIONOS_0_1,
+                YouTubeClient.VISIONOS,
+                YouTubeClient.IOS_PRODUCER,
+                YouTubeClient.ANDROID_VR_1_43_32,
+                YouTubeClient.IPADOS,
+                YouTubeClient.IOS,
+            )
+        var hasHdDirect = false
+        var hasProgressiveFallback = false
+        for (client in directClients) {
+            val res = resolveDirectClientVideo(client, videoSong.id, visitorData)
+            if (res != null) {
+                addCandidate(res)
+                if ((res.videoHeight ?: 0) >= 720 || res.videoMimeType.orEmpty().contains("mpegurl", ignoreCase = true)) {
+                    hasHdDirect = true
+                }
+                if (client == YouTubeClient.IOS_PRODUCER || res.profileId.endsWith("_PROGRESSIVE")) {
+                    hasProgressiveFallback = true
+                }
+                if (hasHdDirect && hasProgressiveFallback) break
+            }
+        }
+
+        // Tier 2: Full StreamResolver (WEB_REMIX / WEB_CREATOR / TVHTML5 / IOS_PRODUCER with cipher & PoToken)
+        if (!hasHdDirect) {
+            val hints =
+                videoSong
+                    .toContentHints(wantVideo = true)
+                    .withIosAudioCapabilities(
+                        allowHls = true,
+                        allowSabr = false,
+                        allowBoundedRange = true,
+                    ).withStreamCapabilities(allowProgressive = true)
+            val refreshFailedResource = videoSong.id in failedVideoResourceIds
+            val resolvedResource =
+                runCatching {
+                    if (refreshFailedResource) {
+                        resolver.refresh(videoSong.id, hints, AudioQuality.MP4, videoSong)
+                    } else {
+                        resolver.resolve(videoSong.id, hints, AudioQuality.MP4, videoSong)
+                    }
+                }.getOrNull()
+            val normalized = normalizeIosPlayableVideoResource(resolvedResource)
+            if (normalized != null) {
+                // Prefer HD StreamResolver candidate ahead of 360p progressive fallback
+                val videoUrl = normalized.videoUrl
+                if (videoUrl != null && seenUrls.add(videoUrl)) {
+                    if ((normalized.videoHeight ?: 0) >= 720 || normalized.videoMimeType.orEmpty().contains("mpegurl", ignoreCase = true)) {
+                        candidates.add(0, normalized)
+                    } else {
+                        candidates.add(normalized)
+                    }
+                }
+            }
+        }
+
+        // Tier 3: Explicit IOS_PRODUCER override through StreamResolver if still empty
+        if (candidates.isEmpty()) {
+            val producerHints =
+                videoSong
+                    .toContentHints(wantVideo = true)
+                    .copy(playbackClientOverrideId = "IOS_PRODUCER")
+                    .withIosAudioCapabilities(
+                        allowHls = false,
+                        allowSabr = false,
+                        allowBoundedRange = true,
+                    ).withStreamCapabilities(allowProgressive = true)
+            val producerResource =
+                runCatching {
+                    resolver.resolve(videoSong.id, producerHints, AudioQuality.MP4, videoSong)
+                }.getOrNull()
+            addCandidate(producerResource)
+        }
+
+        return candidates
+    }
 
     override fun setVideoMode(wantVideo: Boolean) {
         videoModeRequestId++
@@ -1454,6 +1608,8 @@ internal class IosPlaybackController(
         }
         deferredVideoModeSongId = null
         videoModeSongId = song.id
+        videoFallbackCandidates.clear()
+        videoFallbackSongId = song.id
         _videoModeError.value = null
         isVideoResolving.value = true
         videoModeJob =
@@ -1479,44 +1635,31 @@ internal class IosPlaybackController(
                             if (base.isVideoSong) base else base.copy(musicVideoType = MUSIC_VIDEO_TYPE_OMV)
                         }
 
-                    // Prefer Apple-native HLS / MP4 streams directly from YouTubeClient.IOS first for instant AVPlayer playback,
-                    // then fall back to StreamResolver with bounded range + progressive enabled.
-                    var playableResource =
-                        withContext(videoPlaybackDispatcher) {
-                            resolveDirectIosVideoFallback(videoSong.id)
-                        }
-
-                    if (playableResource == null) {
-                        val hints =
-                            videoSong
-                                .toContentHints(wantVideo = true)
-                                .withIosAudioCapabilities(
-                                    allowHls = true,
-                                    allowSabr = false,
-                                    allowBoundedRange = true,
-                                ).withStreamCapabilities(allowProgressive = true)
-                        val refreshFailedResource = videoSong.id in failedVideoResourceIds
-                        val resolvedResource =
-                            runCatching {
-                                withContext(videoPlaybackDispatcher) {
-                                    if (refreshFailedResource) {
-                                        resolver.refresh(videoSong.id, hints, AudioQuality.MP4, videoSong)
-                                    } else {
-                                        resolver.resolve(videoSong.id, hints, AudioQuality.MP4, videoSong)
-                                    }
-                                }
-                            }.getOrNull()
-                        playableResource = normalizeIosPlayableVideoResource(resolvedResource)
+                    var candidates = withContext(videoPlaybackDispatcher) { resolveIosVideoCandidates(videoSong) }
+                    var usedOriginalSongFallback = false
+                    if (candidates.isEmpty() && videoSong.id != song.id) {
+                        val fallbackSong = if (song.isVideoSong) song else song.copy(musicVideoType = MUSIC_VIDEO_TYPE_OMV)
+                        candidates = withContext(videoPlaybackDispatcher) { resolveIosVideoCandidates(fallbackSong) }
+                        usedOriginalSongFallback = candidates.isNotEmpty()
                     }
 
                     if (requestId != videoModeRequestId || player.currentSong.value?.id != song.id) return@launch
-                    if (playableResource == null || !playableResource.hasDirectVideo) {
+                    val primary = candidates.firstOrNull()
+                    if (primary == null || !primary.hasDirectVideo) {
                         failedVideoResourceIds += videoSong.id
                         _videoModeError.value = "NO_VIDEO"
                         return@launch
                     }
-                    videoPositionMap.value = resolvedVideo?.positionMap ?: playableResource.musicVideoPositionMap
-                    videoPlaybackResource.value = playableResource
+                    videoFallbackCandidates.clear()
+                    videoFallbackSongId = song.id
+                    candidates.drop(1).forEach { videoFallbackCandidates.addLast(it) }
+                    videoPositionMap.value =
+                        if (usedOriginalSongFallback) {
+                            null
+                        } else {
+                            resolvedVideo?.positionMap ?: primary.musicVideoPositionMap
+                        }
+                    videoPlaybackResource.value = primary
                     failedVideoResourceIds -= videoSong.id
                     _videoModeError.value = null
                     isVideoModeActive.value = true
@@ -1538,6 +1681,8 @@ internal class IosPlaybackController(
         videoPlaybackResource.value = null
         videoPositionMap.value = null
         videoModeSongId = null
+        videoFallbackCandidates.clear()
+        videoFallbackSongId = null
         releaseMusicVideoSurfacePlayer()
     }
 
@@ -1549,10 +1694,24 @@ internal class IosPlaybackController(
     }
 
     override fun reportVideoPlaybackFailure() {
+        val currentSongId = player.currentSong.value?.id
+        if (currentSongId != null && videoFallbackSongId == currentSongId && videoFallbackCandidates.isNotEmpty()) {
+            val nextCandidate = videoFallbackCandidates.removeFirst()
+            Logger.w(
+                "IosPlaybackController",
+                "Video stream failed, switching to fallback client=${nextCandidate.clientName} profile=${nextCandidate.profileId}",
+            )
+            releaseMusicVideoSurfacePlayer()
+            videoPlaybackResource.value = nextCandidate
+            _videoModeError.value = null
+            isVideoModeActive.value = true
+            return
+        }
         videoPlaybackResource.value?.videoId?.let(failedVideoResourceIds::add)
         videoModeRequestId++
         videoModeJob?.cancel()
         clearVideoMode()
+        _videoModeError.value = "NO_VIDEO"
     }
 
     override fun seekTo(positionMs: Long) {

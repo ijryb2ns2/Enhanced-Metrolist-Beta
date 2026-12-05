@@ -168,12 +168,12 @@ fun AutoMixTransitionSheet(
     var config by remember(outgoingSong.id, incomingSong?.id) { mutableStateOf(initialConfig) }
     var activePicker by remember { mutableStateOf<AutoMixPickerSection?>(null) }
     var isSimulatedPreviewing by remember { mutableStateOf(false) }
-    var simulatedPreviewProgress by remember { mutableFloatStateOf(0.45f) }
+    var simulatedPreviewProgress by remember { mutableFloatStateOf(0.50f) }
     var showNoNextTrackHint by remember { mutableStateOf(false) }
 
     val hasAudioPreview = onStartAudioPreview != null && incomingSong != null
     val isPreviewing = if (hasAudioPreview) livePreviewProgress != null else isSimulatedPreviewing
-    val previewProgress = if (hasAudioPreview) (livePreviewProgress ?: 0.45f) else simulatedPreviewProgress
+    val previewProgress = if (hasAudioPreview) (livePreviewProgress ?: 0.50f) else simulatedPreviewProgress
 
     DisposableEffect(Unit) {
         onDispose {
@@ -194,13 +194,24 @@ fun AutoMixTransitionSheet(
 
     LaunchedEffect(isSimulatedPreviewing, plan.fadeDurationMs) {
         if (!isSimulatedPreviewing) return@LaunchedEffect
-        val totalMs = plan.fadeDurationMs.coerceIn(2_500L, 12_000L)
-        val stepMs = 33L
+        val leadInMs = 1_500L
+        val leadOutMs = 1_500L
+        val mixMs = plan.fadeDurationMs.coerceIn(2_500L, 12_000L)
+        val totalMs = leadInMs + mixMs + leadOutMs
+        val stepMs = 16L
         val steps = (totalMs / stepMs).coerceAtLeast(30L)
         simulatedPreviewProgress = 0f
         for (i in 1..steps) {
             delay(stepMs)
-            simulatedPreviewProgress = i.toFloat() / steps.toFloat()
+            val elapsedMs = i * stepMs
+            simulatedPreviewProgress =
+                when {
+                    elapsedMs < leadInMs -> (elapsedMs.toFloat() / leadInMs.toFloat()) * 0.14f
+                    elapsedMs < leadInMs + mixMs ->
+                        0.14f + ((elapsedMs - leadInMs).toFloat() / mixMs.toFloat()) * (0.86f - 0.14f)
+                    else ->
+                        0.86f + ((elapsedMs - leadInMs - mixMs).toFloat() / leadOutMs.toFloat()).coerceIn(0f, 1f) * 0.14f
+                }
         }
         isSimulatedPreviewing = false
     }
@@ -630,11 +641,13 @@ private fun AutoMixWaveformDeck(
     onShiftIncomingMs: (Long) -> Unit,
     onOpenBarsPicker: () -> Unit,
 ) {
-    val animatedPlayhead by animateFloatAsState(
+    val restingPlayhead by animateFloatAsState(
         targetValue = previewProgress.coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = if (isPreviewing) 33 else 180, easing = LinearEasing),
+        animationSpec = tween(durationMillis = 160, easing = LinearEasing),
         label = "autoMixPlayhead",
     )
+    // During live audio preview, drive the green playhead directly from the real audio clock (zero tween lag).
+    val activePlayhead = if (isPreviewing) previewProgress.coerceIn(0f, 1f) else restingPlayhead
 
     Box(
         modifier =
@@ -709,8 +722,8 @@ private fun AutoMixWaveformDeck(
                 bottomLaneBottom = bottomCenterY + laneHalfHeight,
             )
 
-            // Green vertical playhead line
-            val playheadX = zoneLeft + zoneWidth * animatedPlayhead
+            // Green vertical playhead line synced 1:1 across lead-in (0..14%), mix zone (14%..86%), and lead-out (86%..100%)
+            val playheadX = (w * activePlayhead).coerceIn(2.dp.toPx(), w - 2.dp.toPx())
             drawLine(
                 color = MixAccentGreen,
                 start = Offset(playheadX, 4.dp.toPx()),
