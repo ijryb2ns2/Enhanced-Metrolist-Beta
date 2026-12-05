@@ -249,6 +249,47 @@ internal fun SettingsUiRegistryBuilder.registerLyricsSettings(host: SharedSettin
                 steps = 29,
             ) { settings.subtitleTextSize = it.roundToInt().toFloat() }
         }
+        group("stage", stringResource(Res.string.lyrics_stage)) {
+            switch(
+                id = "lyricsStageEnabled",
+                title = stringResource(Res.string.lyrics_stage),
+                description = stringResource(Res.string.lyrics_stage_desc),
+                checked = settings.lyricsStageEnabled,
+            ) { settings.lyricsStageEnabled = it }
+            switch(
+                id = "ambientGlowEnabled",
+                title = stringResource(Res.string.ambient_glow),
+                description = stringResource(Res.string.ambient_glow_desc),
+                checked = settings.ambientGlowEnabled,
+            ) { settings.ambientGlowEnabled = it }
+            inlineSlider(
+                id = "ambientGlowIntensity",
+                title = stringResource(Res.string.ambient_glow_intensity),
+                valueLabel = "${(settings.ambientGlowIntensity * 100f).roundToInt()}%",
+                value = settings.ambientGlowIntensity,
+                defaultValue = settings.defaultValue(settings::ambientGlowIntensity),
+                range = 0f..1f,
+                steps = 19,
+                enabled = settings.ambientGlowEnabled,
+            ) { settings.ambientGlowIntensity = it.coerceIn(0f, 1f) }
+            inlineSlider(
+                id = "ambientGlowThickness",
+                title = stringResource(Res.string.ambient_glow_thickness),
+                valueLabel = "${(settings.ambientGlowThickness * 100f).roundToInt()}%",
+                value = settings.ambientGlowThickness,
+                defaultValue = settings.defaultValue(settings::ambientGlowThickness),
+                range = 0.04f..0.4f,
+                steps = 17,
+                enabled = settings.ambientGlowEnabled,
+            ) { settings.ambientGlowThickness = it.coerceIn(0.04f, 0.4f) }
+            switch(
+                id = "ambientGlowPulse",
+                title = stringResource(Res.string.ambient_glow_pulse),
+                description = stringResource(Res.string.ambient_glow_pulse_desc),
+                checked = settings.ambientGlowPulse,
+                enabled = settings.ambientGlowEnabled,
+            ) { settings.ambientGlowPulse = it }
+        }
         group("accessibility", stringResource(Res.string.lyrics_accessibility)) {
             switch(
                 id = "lyricsActiveByRealTiming",

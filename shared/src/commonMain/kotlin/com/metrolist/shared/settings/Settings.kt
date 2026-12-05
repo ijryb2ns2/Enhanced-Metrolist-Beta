@@ -23,6 +23,10 @@ import com.metrolist.shared.constants.AiSlopBlocklistCacheKey
 import com.metrolist.shared.constants.AiSlopBlocklistUpdatedAtKey
 import com.metrolist.shared.constants.AlbumFilter
 import com.metrolist.shared.constants.AlbumFilterKey
+import com.metrolist.shared.constants.AmbientGlowEnabledKey
+import com.metrolist.shared.constants.AmbientGlowIntensityKey
+import com.metrolist.shared.constants.AmbientGlowPulseKey
+import com.metrolist.shared.constants.AmbientGlowThicknessKey
 import com.metrolist.shared.constants.AndroidActiveFontIdKey
 import com.metrolist.shared.constants.AndroidAutoPinnedPlaylistPlaybackModeKey
 import com.metrolist.shared.constants.AndroidAutoPinnedPlaylistsJsonKey
@@ -172,6 +176,7 @@ import com.metrolist.shared.constants.LyricsPlusLighterKey
 import com.metrolist.shared.constants.LyricsProgressiveBlurKey
 import com.metrolist.shared.constants.LyricsShareImageStyleKey
 import com.metrolist.shared.constants.LyricsShowOriginalLyricsKey
+import com.metrolist.shared.constants.LyricsStageEnabledKey
 import com.metrolist.shared.constants.LyricsYoutubeCaptionsEnabledKey
 import com.metrolist.shared.constants.MatugenThemeKey
 import com.metrolist.shared.constants.MinimumSongDurationSecondsKey
@@ -583,6 +588,11 @@ class Settings(
     var activeLyricsAboveArtwork by preference(ActiveLyricsAboveArtworkKey, false)
     var lyricsActiveByRealTiming by preference(LyricsActiveByRealTimingKey, false)
     var lyricsProgressiveBlur by preference(LyricsProgressiveBlurKey, false)
+    var lyricsStageEnabled by preference(LyricsStageEnabledKey, true)
+    var ambientGlowEnabled by preference(AmbientGlowEnabledKey, true)
+    var ambientGlowIntensity by preference(AmbientGlowIntensityKey, 0.65f)
+    var ambientGlowThickness by preference(AmbientGlowThicknessKey, 0.14f)
+    var ambientGlowPulse by preference(AmbientGlowPulseKey, true)
 
     var lyricsTextPosition by preference("CENTER")
     var activeLyricsTextPosition by preference(ActiveLyricsTextPositionKey, "CENTER")

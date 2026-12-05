@@ -6000,4 +6000,12 @@
     <string name="ai_assistant_plays_count">%1$d plays</string>
     <string name="audio_queue_exclude_videos">Keep audio-only auto-play queue</string>
     <string name="audio_queue_exclude_videos_desc">When you start playback from an audio-only song, exclude music videos and video versions from auto-loaded radio queues</string>
+    <string name="lyrics_stage">Lyrics stage</string>
+    <string name="lyrics_stage_desc">Show lyrics as large word-by-word text across the whole player</string>
+    <string name="ambient_glow">Ambient glow</string>
+    <string name="ambient_glow_desc">Soft light around the screen edges that takes its colours from the artwork</string>
+    <string name="ambient_glow_intensity">Glow intensity</string>
+    <string name="ambient_glow_thickness">Glow thickness</string>
+    <string name="ambient_glow_pulse">Pulse with lyrics</string>
+    <string name="ambient_glow_pulse_desc">Flash the glow whenever a new word starts</string>
 </resources>

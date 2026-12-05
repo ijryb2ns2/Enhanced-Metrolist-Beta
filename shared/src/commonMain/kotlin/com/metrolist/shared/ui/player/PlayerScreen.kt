@@ -1008,6 +1008,8 @@ fun PlayerScreen(
         derivedStateOf { bottomSheetState.progress > 0.2f && !bottomSheetState.isDismissed }
     }
 
+    // The lyric stage takes over the whole player while lyrics are on and nothing else needs the screen.
+    val lyricsStageRequested = Settings.shared.lyricsStageEnabled && uiState.isLyricsVisible
     NavigationBackHandler(enabled = isPlayerBackHandlerEnabled) {
         when {
             showVideoTheater -> {
@@ -1015,6 +1017,7 @@ fun PlayerScreen(
                 playerConnection?.setVideoMode(false)
             }
             showLyricsOffsetEditor -> showLyricsOffsetEditor = false
+            lyricsStageRequested -> viewModel.setLyricsVisible(false)
             uiState.isLyricsExpanded -> viewModel.setLyricsExpanded(false)
             uiState.isQueueVisible -> viewModel.setQueueVisible(false)
             isFullscreen && !uiState.isLyricsVisible -> viewModel.toggleFullscreen()
@@ -1051,7 +1054,7 @@ fun PlayerScreen(
         !isInPipMode &&
             (
                 (isFullscreen && isPlayerContentVisible) ||
-                    (bottomSheetState.isExpanded && (isImmersive || uiState.isLyricsExpanded))
+                    (bottomSheetState.isExpanded && (isImmersive || uiState.isLyricsExpanded || lyricsStageRequested))
             )
 
     val playerType = Settings.shared.playerType
@@ -1129,6 +1132,21 @@ fun PlayerScreen(
             currentSong?.displayThumbnail != null
     val useRoundedRectPlayButton = Settings.shared.useRoundedRectPlayButton
     val playPauseFocusRequester = remember { FocusRequester() }
+    val glowPulseActive =
+        Settings.shared.ambientGlowEnabled &&
+            Settings.shared.ambientGlowPulse &&
+            uiState.isLyricsVisible &&
+            playerContentState.isPositionActive
+    val lyricsPulseKey by rememberLyricsPulseKey(
+        viewModel = viewModel,
+        lyrics = uiState.lyrics,
+        timingOffsetMs = uiState.lyricsOffsetMs,
+        isPlaying = isPlaying,
+        songId = currentSong?.id,
+        isCasting = castState.isConnected,
+        isBuffering = castState.isBuffering,
+        active = glowPulseActive,
+    )
     val lyricsFullscreen = uiState.isLyricsVisible && uiState.isLyricsExpanded
     val showControlsInFullscreen = !Settings.shared.lyricsHideStatusBarInFullscreen
     val controlsVisible = !uiState.isLyricsExpanded || showControlsInFullscreen
@@ -1829,7 +1847,36 @@ fun PlayerScreen(
                                 },
                     ) {
                         val sharedTransitionScope = this
-                        if (isFullscreen) {
+                        val showLyricsStage =
+                            lyricsStageRequested &&
+                                !showVideoTheater &&
+                                !isInPipMode &&
+                                (uiState.isLyricsLoading || LyricsUtils.hasPlaybackTiming(uiState.lyrics))
+                        if (showLyricsStage) {
+                            LyricsStageScreen(
+                                viewModel = viewModel,
+                                lyrics = uiState.lyrics,
+                                timingOffsetMs = uiState.lyricsOffsetMs,
+                                isLoading = uiState.isLyricsLoading,
+                                isPlaying = isPlaying,
+                                duration = duration,
+                                songId = currentSong?.id,
+                                songTitle = displaySong?.title,
+                                artists = displaySong?.artists,
+                                artworkUrl = currentSong?.displayThumbnail,
+                                isLive = uiState.isLive,
+                                isCasting = castState.isConnected,
+                                isBuffering = castState.isBuffering,
+                                canControlPlayback = !isListenTogetherGuest,
+                                accentColor = uiState.gradientColors.firstOrNull() ?: MaterialTheme.colorScheme.primary,
+                                playPauseFocusRequester = playPauseFocusRequester,
+                                onClose = { if (isFullscreen) viewModel.toggleFullscreen() else onClose() },
+                                onHideLyrics = { viewModel.setLyricsVisible(false) },
+                                onShowPlayerMenu = { showPlayerMenu = true },
+                                onNavigateToArtist = onNavigateToArtist,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else if (isFullscreen) {
                             FullscreenPlayerContent(
                                 canControlPlayback = !isListenTogetherGuest,
                                 backHandlerEnabled = isPlayerBackHandlerEnabled,
@@ -3334,6 +3381,17 @@ fun PlayerScreen(
                                 onNavigateToArtist = onNavigateToArtist,
                             )
                         }
+                    }
+
+                    if (Settings.shared.ambientGlowEnabled && playerContentState.isVisible && !isInPipMode) {
+                        AmbientRimGlow(
+                            colors = gradientColors,
+                            intensity = Settings.shared.ambientGlowIntensity,
+                            thickness = Settings.shared.ambientGlowThickness,
+                            pulseKey = lyricsPulseKey,
+                            pulseEnabled = Settings.shared.ambientGlowPulse,
+                            modifier = Modifier.fillMaxSize(),
+                        )
                     }
 
                     PopupVisibility(visible = showPlayerMenu) {
