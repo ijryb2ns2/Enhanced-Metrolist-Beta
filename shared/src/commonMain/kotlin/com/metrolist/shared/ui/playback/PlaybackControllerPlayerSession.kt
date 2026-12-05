@@ -6,6 +6,7 @@ import com.metrolist.shared.cast.CastState
 import com.metrolist.shared.model.RadioQueueChip
 import com.metrolist.shared.model.RepeatMode
 import com.metrolist.shared.model.SongItem
+import com.metrolist.shared.playback.AutoMixTransitionConfig
 import com.metrolist.shared.playback.MusicQueueEntry
 import com.metrolist.shared.playback.MusicQueueState
 import com.metrolist.shared.playback.PlaybackSeekSource
@@ -296,6 +297,13 @@ class PlaybackControllerPlayerSession(
     override fun stopCastDiscovery() = controller.stopCastDiscovery()
 
     override fun castTo(device: CastDevice) = controller.castTo(device)
+
+    override val autoMixPreviewProgress: StateFlow<Float?> get() = controller.autoMixPreviewProgress
+    override val autoMixPreviewLoading: StateFlow<Boolean> get() = controller.autoMixPreviewLoading
+
+    override fun previewAutoMixTransition(config: AutoMixTransitionConfig) = controller.previewAutoMixTransition(config)
+
+    override fun stopAutoMixPreview() = controller.stopAutoMixPreview()
 
     override fun disconnectCast() = controller.disconnectCast()
 }

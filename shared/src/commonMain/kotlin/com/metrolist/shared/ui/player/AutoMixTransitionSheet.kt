@@ -27,6 +27,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -34,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -79,6 +81,8 @@ import com.metrolist.shared.generated.resources.automix_preset_blend
 import com.metrolist.shared.generated.resources.automix_preset_cut
 import com.metrolist.shared.generated.resources.automix_preset_fade
 import com.metrolist.shared.generated.resources.automix_preset_rise
+import com.metrolist.shared.generated.resources.automix_preview_loading
+import com.metrolist.shared.generated.resources.automix_preview_no_next
 import com.metrolist.shared.generated.resources.automix_status_beat_matched
 import com.metrolist.shared.generated.resources.automix_status_harmonic
 import com.metrolist.shared.generated.resources.automix_status_key_clash
@@ -135,6 +139,10 @@ fun AutoMixTransitionSheet(
     incomingSong: SongItem?,
     onDismiss: () -> Unit,
     onSaved: () -> Unit = {},
+    livePreviewProgress: Float? = null,
+    isPreviewLoading: Boolean = false,
+    onStartAudioPreview: ((AutoMixTransitionConfig) -> Unit)? = null,
+    onStopAudioPreview: (() -> Unit)? = null,
 ) {
     val effectiveIncoming =
         incomingSong ?: remember(outgoingSong.id) {
@@ -159,8 +167,19 @@ fun AutoMixTransitionSheet(
 
     var config by remember(outgoingSong.id, incomingSong?.id) { mutableStateOf(initialConfig) }
     var activePicker by remember { mutableStateOf<AutoMixPickerSection?>(null) }
-    var isPreviewing by remember { mutableStateOf(false) }
-    var previewProgress by remember { mutableFloatStateOf(0.45f) }
+    var isSimulatedPreviewing by remember { mutableStateOf(false) }
+    var simulatedPreviewProgress by remember { mutableFloatStateOf(0.45f) }
+    var showNoNextTrackHint by remember { mutableStateOf(false) }
+
+    val hasAudioPreview = onStartAudioPreview != null && incomingSong != null
+    val isPreviewing = if (hasAudioPreview) livePreviewProgress != null else isSimulatedPreviewing
+    val previewProgress = if (hasAudioPreview) (livePreviewProgress ?: 0.45f) else simulatedPreviewProgress
+
+    DisposableEffect(Unit) {
+        onDispose {
+            onStopAudioPreview?.invoke()
+        }
+    }
 
     val plan =
         remember(outgoingSong.id, effectiveIncoming.id, config) {
@@ -173,21 +192,24 @@ fun AutoMixTransitionSheet(
             )
         }
 
-    LaunchedEffect(isPreviewing, plan.fadeDurationMs) {
-        if (!isPreviewing) return@LaunchedEffect
+    LaunchedEffect(isSimulatedPreviewing, plan.fadeDurationMs) {
+        if (!isSimulatedPreviewing) return@LaunchedEffect
         val totalMs = plan.fadeDurationMs.coerceIn(2_500L, 12_000L)
         val stepMs = 33L
         val steps = (totalMs / stepMs).coerceAtLeast(30L)
-        previewProgress = 0f
+        simulatedPreviewProgress = 0f
         for (i in 1..steps) {
             delay(stepMs)
-            previewProgress = i.toFloat() / steps.toFloat()
+            simulatedPreviewProgress = i.toFloat() / steps.toFloat()
         }
-        isPreviewing = false
+        isSimulatedPreviewing = false
     }
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            onStopAudioPreview?.invoke()
+            onDismiss()
+        },
         containerColor = DeckBg,
         contentColor = Color.White,
         sheetMaxWidth = 560.dp,
@@ -284,7 +306,23 @@ fun AutoMixTransitionSheet(
                 plan = plan,
                 previewProgress = previewProgress,
                 isPreviewing = isPreviewing,
-                onTogglePreview = { isPreviewing = !isPreviewing },
+                isPreviewLoading = isPreviewLoading,
+                onTogglePreview = {
+                    if (onStartAudioPreview != null) {
+                        if (incomingSong == null) {
+                            showNoNextTrackHint = true
+                        } else {
+                            showNoNextTrackHint = false
+                            if (isPreviewing || isPreviewLoading) {
+                                onStopAudioPreview?.invoke()
+                            } else {
+                                onStartAudioPreview(config)
+                            }
+                        }
+                    } else {
+                        isSimulatedPreviewing = !isSimulatedPreviewing
+                    }
+                },
                 onShiftOutgoingMs = { deltaMs ->
                     config =
                         config.copy(
@@ -304,9 +342,15 @@ fun AutoMixTransitionSheet(
                 },
             )
 
+            val previewStatusText =
+                when {
+                    isPreviewLoading -> stringResource(Res.string.automix_preview_loading)
+                    showNoNextTrackHint -> stringResource(Res.string.automix_preview_no_next)
+                    else -> stringResource(Res.string.automix_drag_hint)
+                }
             Text(
-                text = stringResource(Res.string.automix_drag_hint),
-                color = Color.White.copy(alpha = 0.52f),
+                text = previewStatusText,
+                color = if (isPreviewLoading || showNoNextTrackHint) MixAccentGreen else Color.White.copy(alpha = 0.52f),
                 style = MaterialTheme.typography.labelSmall,
                 modifier = Modifier.align(Alignment.CenterHorizontally),
             )
@@ -580,6 +624,7 @@ private fun AutoMixWaveformDeck(
     plan: AutoMixPlan,
     previewProgress: Float,
     isPreviewing: Boolean,
+    isPreviewLoading: Boolean,
     onTogglePreview: () -> Unit,
     onShiftOutgoingMs: (Long) -> Unit,
     onShiftIncomingMs: (Long) -> Unit,
@@ -689,12 +734,20 @@ private fun AutoMixWaveformDeck(
                     .clickable(onClick = onTogglePreview),
         ) {
             Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = if (isPreviewing) MetrolistIcons.Filled.Pause else MetrolistIcons.Filled.PlayArrow,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(18.dp),
-                )
+                if (isPreviewLoading) {
+                    CircularProgressIndicator(
+                        color = Color.White,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(16.dp),
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (isPreviewing) MetrolistIcons.Filled.Pause else MetrolistIcons.Filled.PlayArrow,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
         }
 

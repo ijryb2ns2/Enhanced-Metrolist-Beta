@@ -59,8 +59,12 @@ import com.metrolist.shared.constants.BlockAiSlopArtistsKey
 import com.metrolist.shared.constants.BlockedArtistsUndoHintShownKey
 import com.metrolist.shared.constants.BlockedSongsUndoHintShownKey
 import com.metrolist.shared.constants.BlockedUsersUndoHintShownKey
+import com.metrolist.shared.constants.BlurredAppBackgroundBlurKey
 import com.metrolist.shared.constants.BlurredAppBackgroundKey
+import com.metrolist.shared.constants.BlurredAppBackgroundTransparencyKey
 import com.metrolist.shared.constants.LyricsFrostedArtworkBackgroundKey
+import com.metrolist.shared.constants.LyricsFrostedArtworkBlurKey
+import com.metrolist.shared.constants.LyricsFrostedArtworkTransparencyKey
 import com.metrolist.shared.constants.CacheWholeSongWhilePlayingKey
 import com.metrolist.shared.constants.CachedCollectionSortDirectionKey
 import com.metrolist.shared.constants.CachedCollectionSortKey
@@ -390,7 +394,11 @@ class Settings(
     var uiEnhancements by preference(true)
     var dynamicTheme by preference(true)
     var blurredAppBackground by preference(BlurredAppBackgroundKey, false)
+    var blurredAppBackgroundTransparency by preference(BlurredAppBackgroundTransparencyKey, 0.55f)
+    var blurredAppBackgroundBlur by preference(BlurredAppBackgroundBlurKey, 0.45f)
     var lyricsFrostedArtworkBackground by preference(LyricsFrostedArtworkBackgroundKey, true)
+    var lyricsFrostedArtworkTransparency by preference(LyricsFrostedArtworkTransparencyKey, 0.50f)
+    var lyricsFrostedArtworkBlur by preference(LyricsFrostedArtworkBlurKey, 0.50f)
     var themeMode by preference(ThemeMode.AUTO)
     var autoPureBlack by preference(AutoPureBlackKey, false)
     var selectedThemeColor by preference(0L)

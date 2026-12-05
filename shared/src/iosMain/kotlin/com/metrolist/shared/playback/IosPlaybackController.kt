@@ -138,6 +138,80 @@ internal class IosPlaybackController(
     override val supportsVideoPlayback = true
     override val supportsCasting = false
     override val playbackVolume = player.volume
+    override val autoMixPreviewProgress: StateFlow<Float?> get() = player.autoMixPreviewProgress
+    private val _autoMixPreviewLoading = MutableStateFlow(false)
+    override val autoMixPreviewLoading: StateFlow<Boolean> get() = _autoMixPreviewLoading
+    private var autoMixPreviewJob: Job? = null
+
+    private fun transitionLeadMs(): Long {
+        val crossfadeMs = if (Settings.shared.crossfadeEnabled) (Settings.shared.crossfadeDuration * 1000f).toLong() else 0L
+        val autoMixMs = if (Settings.shared.autoMixEnabled) 35_000L else 0L
+        return maxOf(crossfadeMs, autoMixMs) + SUGGESTION_PREPARE_LEAD_MS
+    }
+
+    override fun previewAutoMixTransition(config: AutoMixTransitionConfig) {
+        autoMixPreviewJob?.cancel()
+        autoMixPreviewJob =
+            scope.launch {
+                val outgoingSong = player.currentSong.value ?: return@launch
+                val outgoingIndex = player.currentMediaItemIndex.value
+                val queue = player.songQueue.value
+                val nextIndex = outgoingIndex + 1
+                var nextSong =
+                    queue.getOrNull(nextIndex)
+                        ?: if (repeatMode.value == RepeatMode.ALL && queue.size > 1) queue.firstOrNull() else null
+                var targetQueueIndex = if (nextIndex <= queue.lastIndex) nextIndex else 0
+
+                if (nextSong == null) {
+                    val suggested = suggestedTracks.value.firstOrNull() ?: return@launch
+                    val playbackInstanceId = player.playbackInstance.value?.first ?: return@launch
+                    suggestedTracks.value = suggestedTracks.value.filterNot { it.id == suggested.id }
+                    targetQueueIndex = outgoingIndex + 1
+                    editQueue {
+                        addToQueue(listOf(suggested), false)
+                        val promotedQueue = snapshot()
+                        promotedSuggestion =
+                            promotedQueue.displayedEntryKeys?.getOrNull(targetQueueIndex)?.let { key ->
+                                PromotedSuggestion(playbackInstanceId, promotedQueue.undoIdentity, key, suggested)
+                            }
+                    }
+                    nextSong = suggested
+                }
+
+                if (nextSong.id == outgoingSong.id) return@launch
+
+                _autoMixPreviewLoading.value = true
+                try {
+                    if (!player.isPreparedPlaybackReady(nextSong.id)) {
+                        val resource = resolveAudioResource(nextSong)
+                        currentCoroutineContext().ensureActive()
+                        if (player.currentSong.value?.id != outgoingSong.id) return@launch
+                        player.prepareNext(nextSong, resource, targetQueueIndex)
+                        var waitedMs = 0L
+                        while (!player.isPreparedPlaybackReady(nextSong.id) && waitedMs < 6_000L) {
+                            delay(50L)
+                            waitedMs += 50L
+                        }
+                    }
+                    currentCoroutineContext().ensureActive()
+                    if (player.isPreparedPlaybackReady(nextSong.id)) {
+                        player.startAutoMixPreview(config)
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                } finally {
+                    _autoMixPreviewLoading.value = false
+                }
+            }
+    }
+
+    override fun stopAutoMixPreview() {
+        autoMixPreviewJob?.cancel()
+        autoMixPreviewJob = null
+        _autoMixPreviewLoading.value = false
+        player.stopAutoMixPreview()
+    }
     override val canSkipNext: Boolean
         get() = !guestLocked && state.value.canSkipNext(allowSuggestions = !isFiniteQueue || canAutoLoadMore)
     override val canSkipPrevious: Boolean
@@ -799,9 +873,13 @@ internal class IosPlaybackController(
                     preResolveKey = null
                     preResolveInstance = instance
                 }
-                if (!inListenTogether && !sleepTimerController.isStopAfterCurrentSong && dur > 0L &&
-                    (pos >= 15_000L || pos >= dur - 30_000L)
-                ) {
+                val shouldPreResolve =
+                    if (Settings.shared.autoMixEnabled) {
+                        pos >= 3_000L || pos >= dur - 45_000L
+                    } else {
+                        pos >= 15_000L || pos >= dur - 30_000L
+                    }
+                if (!inListenTogether && !sleepTimerController.isStopAfterCurrentSong && dur > 0L && shouldPreResolve) {
                     val queueState = state.value
                     val queue = queueState.queue
                     val outgoingIndex = queueState.currentQueueIndex
@@ -837,18 +915,19 @@ internal class IosPlaybackController(
                                         return@launch
                                     }
                                     if (nextQueuedSong == null) {
-                                        // Queue the suggestion just before the crossfade window so it can be prepared
+                                        // Queue the suggestion just before the AutoMix / crossfade window so it can be prepared
                                         // and faded into. Earlier promotion would persist an unplayed recommendation.
                                         combine(player.currentPosition, player.duration) { position, duration ->
-                                            val leadMs = (Settings.shared.crossfadeDuration * 1000f).toLong() + SUGGESTION_PREPARE_LEAD_MS
-                                            Settings.shared.crossfadeEnabled && duration > 0L && duration - position <= leadMs
+                                            val leadMs = transitionLeadMs()
+                                            (Settings.shared.crossfadeEnabled || Settings.shared.autoMixEnabled) &&
+                                                duration > 0L && duration - position <= leadMs
                                         }.first { it }
                                         // Waiting can outlive a signed URL; the resolver reuses only fresh cache entries.
                                         resource = resolveAudioResource(nextSong)
                                         currentCoroutineContext().ensureActive()
                                         if (guestLocked || pendingPlayback.value != null || inListenTogether ||
                                             sleepTimerController.isStopAfterCurrentSong ||
-                                            !Settings.shared.crossfadeEnabled ||
+                                            (!Settings.shared.crossfadeEnabled && !Settings.shared.autoMixEnabled) ||
                                             repeatMode.value != RepeatMode.OFF ||
                                             (isFiniteQueue && !canAutoLoadMore) ||
                                             player.playbackInstance.value?.first != playbackInstanceId ||
@@ -895,12 +974,18 @@ internal class IosPlaybackController(
         scope.launch {
             combine(
                 snapshotFlow {
-                    Triple(Settings.shared.autoLoadMore, Settings.shared.disableLoadMoreWhenRepeatAll, Settings.shared.crossfadeEnabled)
+                    listOf(
+                        Settings.shared.autoLoadMore,
+                        Settings.shared.disableLoadMoreWhenRepeatAll,
+                        Settings.shared.crossfadeEnabled,
+                        Settings.shared.autoMixEnabled,
+                    )
                 },
                 repeatMode,
                 player.isCrossfadeReportingActive,
             ) { _, mode, overlapping ->
-                (!Settings.shared.crossfadeEnabled || mode != RepeatMode.OFF || (isFiniteQueue && !canAutoLoadMore)) to overlapping
+                val transitionsAllowed = Settings.shared.crossfadeEnabled || Settings.shared.autoMixEnabled
+                (!transitionsAllowed || mode != RepeatMode.OFF || (isFiniteQueue && !canAutoLoadMore)) to overlapping
             }.distinctUntilChanged()
                 .collect { (disallowed, overlapping) ->
                     if (disallowed) {
@@ -916,7 +1001,7 @@ internal class IosPlaybackController(
                 Triple(instance?.first, position, duration)
             }.collect { (instance, position, duration) ->
                 val promoted = promotedSuggestion ?: return@collect
-                val leadMs = (Settings.shared.crossfadeDuration * 1000f).toLong() + SUGGESTION_PREPARE_LEAD_MS
+                val leadMs = transitionLeadMs()
                 // Replaying an earlier entry or seeking back leaves the preparation window.
                 // The extra lead allows small duration corrections before demoting the suggestion.
                 if (instance != null &&
@@ -924,7 +1009,10 @@ internal class IosPlaybackController(
                         instance != promoted.playbackInstanceId ||
                             (duration > 0L && duration - position > leadMs + SUGGESTION_PREPARE_LEAD_MS)
                     ) &&
-                    pendingPlayback.value == null && !player.isCrossfadeReportingActive.value
+                    pendingPlayback.value == null &&
+                    !player.isCrossfadeReportingActive.value &&
+                    player.autoMixPreviewProgress.value == null &&
+                    !_autoMixPreviewLoading.value
                 ) {
                     revokePromotedSuggestion()
                     preResolveJob?.cancel()

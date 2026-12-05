@@ -173,6 +173,28 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                 description = stringResource(Res.string.blurred_app_background_description, detectedDeviceLabel),
                 checked = settings.blurredAppBackground,
             ) { settings.blurredAppBackground = it }
+            inlineSlider(
+                id = "blurredAppBackgroundTransparency",
+                title = stringResource(Res.string.blurred_app_background_transparency),
+                description = stringResource(Res.string.blurred_app_background_transparency_desc),
+                valueLabel = "${(settings.blurredAppBackgroundTransparency * 100f).roundToInt()}%",
+                value = settings.blurredAppBackgroundTransparency,
+                defaultValue = settings.defaultValue(settings::blurredAppBackgroundTransparency),
+                range = 0f..1f,
+                steps = 19,
+                enabled = settings.blurredAppBackground,
+            ) { settings.blurredAppBackgroundTransparency = it.coerceIn(0f, 1f) }
+            inlineSlider(
+                id = "blurredAppBackgroundBlur",
+                title = stringResource(Res.string.blurred_app_background_blur),
+                description = stringResource(Res.string.blurred_app_background_blur_desc),
+                valueLabel = "${(settings.blurredAppBackgroundBlur * 100f).roundToInt()}%",
+                value = settings.blurredAppBackgroundBlur,
+                defaultValue = settings.defaultValue(settings::blurredAppBackgroundBlur),
+                range = 0f..1f,
+                steps = 19,
+                enabled = settings.blurredAppBackground,
+            ) { settings.blurredAppBackgroundBlur = it.coerceIn(0f, 1f) }
             choice(
                 id = "paletteStyle",
                 title = stringResource(Res.string.theme_palette_style),
@@ -769,6 +791,28 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                     description = stringResource(Res.string.lyrics_frosted_artwork_background_desc, lyricsDeviceProfileLabel),
                     checked = settings.lyricsFrostedArtworkBackground,
                 ) { settings.lyricsFrostedArtworkBackground = it }
+                inlineSlider(
+                    id = "lyricsFrostedArtworkTransparency",
+                    title = stringResource(Res.string.lyrics_frosted_artwork_transparency),
+                    description = stringResource(Res.string.lyrics_frosted_artwork_transparency_desc),
+                    valueLabel = "${(settings.lyricsFrostedArtworkTransparency * 100f).roundToInt()}%",
+                    value = settings.lyricsFrostedArtworkTransparency,
+                    defaultValue = settings.defaultValue(settings::lyricsFrostedArtworkTransparency),
+                    range = 0f..1f,
+                    steps = 19,
+                    enabled = settings.lyricsFrostedArtworkBackground,
+                ) { settings.lyricsFrostedArtworkTransparency = it.coerceIn(0f, 1f) }
+                inlineSlider(
+                    id = "lyricsFrostedArtworkBlur",
+                    title = stringResource(Res.string.lyrics_frosted_artwork_blur),
+                    description = stringResource(Res.string.lyrics_frosted_artwork_blur_desc),
+                    valueLabel = "${(settings.lyricsFrostedArtworkBlur * 100f).roundToInt()}%",
+                    value = settings.lyricsFrostedArtworkBlur,
+                    defaultValue = settings.defaultValue(settings::lyricsFrostedArtworkBlur),
+                    range = 0f..1f,
+                    steps = 19,
+                    enabled = settings.lyricsFrostedArtworkBackground,
+                ) { settings.lyricsFrostedArtworkBlur = it.coerceIn(0f, 1f) }
             }
             group("progress", stringResource(Res.string.progress_bar)) {
                 choice(

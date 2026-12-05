@@ -5942,4 +5942,14 @@
     <string name="diagnostics_unavailable" translatable="false">unavailable</string>
     <string name="diagnostics_android" translatable="false">Android</string>
     <string name="linux_audio_legacy_fallback">Metrolist uses PipeWire for audio on Linux. PipeWire is unavailable, so playback is using the legacy audio output. PulseAudio users can keep listening or switch to PipeWire.</string>
+    <string name="blurred_app_background_transparency">App glass transparency</string>
+    <string name="blurred_app_background_transparency_desc">Adjust how clearly the blurred album artwork shows through home and settings</string>
+    <string name="blurred_app_background_blur">App frosted glass blur</string>
+    <string name="blurred_app_background_blur_desc">Adjust the frosted glass blur intensity for app backgrounds</string>
+    <string name="lyrics_frosted_artwork_transparency">Lyrics glass transparency</string>
+    <string name="lyrics_frosted_artwork_transparency_desc">Adjust how bright and clear the album artwork appears behind lyrics</string>
+    <string name="lyrics_frosted_artwork_blur">Lyrics frosted glass blur</string>
+    <string name="lyrics_frosted_artwork_blur_desc">Adjust the frosted glass blur intensity behind lyrics</string>
+    <string name="automix_preview_loading">Preparing mix preview…</string>
+    <string name="automix_preview_no_next">Queue a next song to preview the transition</string>
 </resources>

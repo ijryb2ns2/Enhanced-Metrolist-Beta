@@ -3146,10 +3146,22 @@ fun PlayerScreen(
 
                     PopupVisibility(visible = showAutoMixEditor && currentSong != null) {
                         currentSong?.let { outgoing ->
+                            val previewProgress = playerConnection?.autoMixPreviewProgress?.collectAsState()?.value
+                            val previewLoading = playerConnection?.autoMixPreviewLoading?.collectAsState()?.value ?: false
                             AutoMixTransitionSheet(
                                 outgoingSong = outgoing.toSongItem(),
                                 incomingSong = nextSong?.toSongItem(),
                                 onDismiss = { showAutoMixEditor = false },
+                                livePreviewProgress = previewProgress,
+                                isPreviewLoading = previewLoading,
+                                onStartAudioPreview =
+                                    playerConnection?.let { session ->
+                                        { config -> session.previewAutoMixTransition(config) }
+                                    },
+                                onStopAudioPreview =
+                                    playerConnection?.let { session ->
+                                        { session.stopAutoMixPreview() }
+                                    },
                             )
                         }
                     }

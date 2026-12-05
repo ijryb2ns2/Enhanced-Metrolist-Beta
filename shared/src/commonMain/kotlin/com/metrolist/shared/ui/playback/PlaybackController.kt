@@ -7,11 +7,13 @@ import com.metrolist.shared.cast.CastState
 import com.metrolist.shared.model.RadioQueueChip
 import com.metrolist.shared.model.RepeatMode
 import com.metrolist.shared.model.SongItem
+import com.metrolist.shared.playback.AutoMixTransitionConfig
 import com.metrolist.shared.playback.PlaybackSeekSource
 import com.metrolist.shared.playback.QueueRemoval
 import com.metrolist.shared.playback.SleepTimerState
 import com.metrolist.shared.youtube.playback.PlaybackResource
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
 
@@ -224,8 +226,18 @@ interface PlaybackController {
 
     fun castTo(device: CastDevice) = Unit
 
+    val autoMixPreviewProgress: StateFlow<Float?> get() = NoOpAutoMixPreviewProgress
+    val autoMixPreviewLoading: StateFlow<Boolean> get() = NoOpAutoMixPreviewLoading
+
+    fun previewAutoMixTransition(config: AutoMixTransitionConfig) = Unit
+
+    fun stopAutoMixPreview() = Unit
+
     fun disconnectCast() = Unit
 }
+
+private val NoOpAutoMixPreviewProgress: StateFlow<Float?> = MutableStateFlow(null)
+private val NoOpAutoMixPreviewLoading: StateFlow<Boolean> = MutableStateFlow(false)
 
 internal fun preferredPlaybackDurationMs(
     metadataSeconds: Long?,

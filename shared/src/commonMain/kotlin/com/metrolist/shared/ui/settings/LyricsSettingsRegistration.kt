@@ -167,6 +167,28 @@ internal fun SettingsUiRegistryBuilder.registerLyricsSettings(host: SharedSettin
                 description = stringResource(Res.string.lyrics_frosted_artwork_background_desc, lyricsDeviceProfileLabel),
                 checked = settings.lyricsFrostedArtworkBackground,
             ) { settings.lyricsFrostedArtworkBackground = it }
+            inlineSlider(
+                id = "lyricsFrostedArtworkTransparency",
+                title = stringResource(Res.string.lyrics_frosted_artwork_transparency),
+                description = stringResource(Res.string.lyrics_frosted_artwork_transparency_desc),
+                valueLabel = "${(settings.lyricsFrostedArtworkTransparency * 100f).roundToInt()}%",
+                value = settings.lyricsFrostedArtworkTransparency,
+                defaultValue = settings.defaultValue(settings::lyricsFrostedArtworkTransparency),
+                range = 0f..1f,
+                steps = 19,
+                enabled = settings.lyricsFrostedArtworkBackground,
+            ) { settings.lyricsFrostedArtworkTransparency = it.coerceIn(0f, 1f) }
+            inlineSlider(
+                id = "lyricsFrostedArtworkBlur",
+                title = stringResource(Res.string.lyrics_frosted_artwork_blur),
+                description = stringResource(Res.string.lyrics_frosted_artwork_blur_desc),
+                valueLabel = "${(settings.lyricsFrostedArtworkBlur * 100f).roundToInt()}%",
+                value = settings.lyricsFrostedArtworkBlur,
+                defaultValue = settings.defaultValue(settings::lyricsFrostedArtworkBlur),
+                range = 0f..1f,
+                steps = 19,
+                enabled = settings.lyricsFrostedArtworkBackground,
+            ) { settings.lyricsFrostedArtworkBlur = it.coerceIn(0f, 1f) }
             val colorChoices =
                 listOf(
                     SettingsChoice("Theme", stringResource(Res.string.lyrics_color_follow_theme)),

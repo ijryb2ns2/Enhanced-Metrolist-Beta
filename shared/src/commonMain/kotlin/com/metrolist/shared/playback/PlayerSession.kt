@@ -8,6 +8,7 @@ import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.settings.MusicVideoQuality
 import com.metrolist.shared.state.SongLikeState
 import com.metrolist.shared.youtube.playback.PlaybackResource
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 interface PlayerSession {
@@ -143,7 +144,17 @@ interface PlayerSession {
 
     fun castTo(device: CastDevice)
 
+    val autoMixPreviewProgress: StateFlow<Float?> get() = NoOpSessionAutoMixPreviewProgress
+    val autoMixPreviewLoading: StateFlow<Boolean> get() = NoOpSessionAutoMixPreviewLoading
+
+    fun previewAutoMixTransition(config: AutoMixTransitionConfig) = Unit
+
+    fun stopAutoMixPreview() = Unit
+
     fun disconnectCast()
 }
+
+private val NoOpSessionAutoMixPreviewProgress: StateFlow<Float?> = MutableStateFlow(null)
+private val NoOpSessionAutoMixPreviewLoading: StateFlow<Boolean> = MutableStateFlow(false)
 
 val LocalPlayerSession = staticCompositionLocalOf<PlayerSession?> { null }

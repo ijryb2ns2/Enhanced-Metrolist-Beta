@@ -826,4 +826,14 @@
     <string name="lyrics_device_profile_iphone">iPhone 直向模式</string>
     <string name="lyrics_device_profile_android">Android</string>
     <string name="lyrics_device_profile_desktop">桌面版</string>
+    <string name="blurred_app_background_transparency">毛玻璃背景透明度</string>
+    <string name="blurred_app_background_transparency_desc">調整主頁與設定背後專輯封面的透出程度</string>
+    <string name="blurred_app_background_blur">毛玻璃背景模糊度</string>
+    <string name="blurred_app_background_blur_desc">調整應用程式背景的毛玻璃模糊強度</string>
+    <string name="lyrics_frosted_artwork_transparency">歌詞毛玻璃透明度</string>
+    <string name="lyrics_frosted_artwork_transparency_desc">調整歌詞背後專輯封面的透光度與清晰度</string>
+    <string name="lyrics_frosted_artwork_blur">歌詞毛玻璃模糊度</string>
+    <string name="lyrics_frosted_artwork_blur_desc">調整歌詞背景的毛玻璃模糊強度</string>
+    <string name="automix_preview_loading">正在載入下一首以試聽混音…</string>
+    <string name="automix_preview_no_next">請先在佇列中加入下一首歌曲以試聽混音過渡</string>
 </resources>
