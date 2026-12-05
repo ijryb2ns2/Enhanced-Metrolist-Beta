@@ -122,6 +122,8 @@ internal object IosNowPlayingAnimatedArtworkCache {
     private val inFlight = mutableMapOf<String, CompletableDeferred<String?>>()
     private val activeTempFileNames = mutableSetOf<String>()
     private val activeFileNames = atomic(emptySet<String>())
+    private val urlToPathMap = atomic(emptyMap<String, String>())
+    private val prefetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val directory: String by lazy {
         val caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, true).first() as String
@@ -131,6 +133,66 @@ internal object IosNowPlayingAnimatedArtworkCache {
     internal fun fileNameForArtworkId(artworkId: String): String = "${artworkId.encodeUtf8().sha256().hex()}.mp4"
 
     private fun remuxedFileNameForArtworkId(artworkId: String): String = "${artworkId.encodeUtf8().sha256().hex()}.std.mp4"
+
+    private fun recordUrlPath(
+        sourceUrl: String,
+        path: String,
+    ) {
+        while (true) {
+            val current = urlToPathMap.value
+            if (current[sourceUrl] == path) return
+            val trimmed =
+                if (current.size >= 128) {
+                    current.entries.drop(current.size - 96).associate { it.key to it.value }
+                } else {
+                    current
+                }
+            if (urlToPathMap.compareAndSet(current, trimmed + (sourceUrl to path))) return
+        }
+    }
+
+    /**
+     * Synchronously returns a ready local MP4 path for [sourceUrl] if it is already in the local
+     * animated artwork cache (preferring the remuxed fast-start `.std.mp4` sibling when available).
+     * Allows in-app and fullscreen animated covers to start on Frame 1 with zero network latency.
+     */
+    internal fun cachedLocalFilePathForUrl(sourceUrl: String): String? {
+        if (sourceUrl.isBlank()) return null
+        val fileManager = NSFileManager.defaultManager
+        val candidates =
+            buildList {
+                urlToPathMap.value[sourceUrl]?.let { add(it) }
+                add("$directory/${fileNameForArtworkId(sourceUrl)}")
+            }
+        for (mp4Path in candidates) {
+            val stdPath =
+                if (mp4Path.endsWith(".mp4") && !mp4Path.endsWith(".std.mp4")) {
+                    mp4Path.removeSuffix(".mp4") + ".std.mp4"
+                } else {
+                    null
+                }
+            if (stdPath != null && fileManager.fileExistsAtPath(stdPath) && fileSizeBytes(fileManager, stdPath) > 0L) {
+                return stdPath
+            }
+            if (fileManager.fileExistsAtPath(mp4Path) && fileSizeBytes(fileManager, mp4Path) > 0L) {
+                return mp4Path
+            }
+        }
+        return null
+    }
+
+    /**
+     * Warms the local SSD cache for [sourceUrl] in the background when an in-app cover streams
+     * directly from Apple's CDN (e.g. when Lock Screen artwork is disabled or hasn't finished yet).
+     */
+    internal fun prefetchForUrl(sourceUrl: String) {
+        if (sourceUrl.isBlank() || !isTrustedAnimatedArtworkUrl(sourceUrl)) return
+        if (cachedLocalFilePathForUrl(sourceUrl) != null) return
+        if (!Settings.shared.isAnimatedArtworkAllowedOnNetwork()) return
+        prefetchScope.launch {
+            runCatching { getOrDownloadVideoPath(artworkId = sourceUrl, sourceUrl = sourceUrl) }
+        }
+    }
 
     internal fun updateActiveArtworkIds(activeIds: Set<String>) {
         activeFileNames.value =
@@ -185,9 +247,17 @@ internal object IosNowPlayingAnimatedArtworkCache {
                 Result.failure(OwnerHandle(deferred))
             }
 
-        if (existingOrFlight.isSuccess) return existingOrFlight.getOrNull()
+        if (existingOrFlight.isSuccess) {
+            val cached = existingOrFlight.getOrNull()
+            if (cached != null) recordUrlPath(sourceUrl, cached)
+            return cached
+        }
         val handle = existingOrFlight.exceptionOrNull()
-        if (handle is InFlightHandle) return handle.deferred.await()
+        if (handle is InFlightHandle) {
+            val awaited = handle.deferred.await()
+            if (awaited != null) recordUrlPath(sourceUrl, awaited)
+            return awaited
+        }
 
         val owner = (handle as OwnerHandle).deferred
         var resolvedPath: String? = null
@@ -197,6 +267,7 @@ internal object IosNowPlayingAnimatedArtworkCache {
                     downloadVideoToCache(sourceUrl, destination, httpClient)
                 }
             if (resolvedPath != null) {
+                recordUrlPath(sourceUrl, resolvedPath)
                 mutex.withLock {
                     evictExcessLocked()
                 }

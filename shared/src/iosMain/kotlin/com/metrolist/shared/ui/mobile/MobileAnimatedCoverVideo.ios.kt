@@ -40,6 +40,7 @@ internal actual fun MobileAnimatedCoverVideo(
     modifier: Modifier,
 ) {
     val cover = remember(url, headers) { IosAnimatedCoverPlayer(url, headers) }
+    val currentPlaying by rememberUpdatedState(playing)
     val currentOnError by rememberUpdatedState(onError)
     val currentOnReadyChanged by rememberUpdatedState(onReadyChanged)
     var foreground by remember {
@@ -51,6 +52,7 @@ internal actual fun MobileAnimatedCoverVideo(
         val activeObserver =
             center.addObserverForName(UIApplicationDidBecomeActiveNotification, null, NSOperationQueue.mainQueue) {
                 foreground = true
+                if (currentPlaying) cover.kickPlayback()
             }
         val inactiveObserver =
             center.addObserverForName(UIApplicationWillResignActiveNotification, null, NSOperationQueue.mainQueue) {
@@ -71,7 +73,9 @@ internal actual fun MobileAnimatedCoverVideo(
         val started = TimeSource.Monotonic.markNow()
         var wasReady = false
         while (isActive) {
-            if (cover.hasFailed(started.elapsedNow().inWholeMilliseconds)) {
+            val elapsedMs = started.elapsedNow().inWholeMilliseconds
+            cover.ensurePlayingIfNeeded(elapsedMs)
+            if (cover.hasFailed(elapsedMs)) {
                 cover.close()
                 currentOnReadyChanged?.invoke(false)
                 currentOnError?.invoke()
@@ -91,7 +95,16 @@ internal actual fun MobileAnimatedCoverVideo(
         // maskView and alpha == 1.0; Compose draws the static cover fade-out and edge-feather backdrop
         // AFTER UIKitView so UIWindow never bleeds through.
         UIKitView(
-            factory = { AnimatedCoverHostView(cover.layer) },
+            factory = {
+                AnimatedCoverHostView(
+                    cover.layer,
+                    onAttached = {
+                        if (currentPlaying && foreground) {
+                            cover.setPlaying(true)
+                        }
+                    },
+                )
+            },
             update = { view -> view.ensureAttached() },
             modifier = modifier,
             properties = UIKitInteropProperties(interactionMode = null, isNativeAccessibilityEnabled = false),
@@ -102,6 +115,7 @@ internal actual fun MobileAnimatedCoverVideo(
 @OptIn(ExperimentalForeignApi::class)
 private class AnimatedCoverHostView(
     private val coverLayer: AVPlayerLayer,
+    private val onAttached: () -> Unit,
 ) : UIView(frame = CGRectMake(0.0, 0.0, 0.0, 0.0)) {
     init {
         backgroundColor = UIColor.blackColor
@@ -121,6 +135,14 @@ private class AnimatedCoverHostView(
         CATransaction.setDisableActions(true)
         coverLayer.frame = bounds
         CATransaction.commit()
+    }
+
+    override fun didMoveToWindow() {
+        super.didMoveToWindow()
+        if (window != null) {
+            ensureAttached()
+            onAttached()
+        }
     }
 
     override fun layoutSubviews() {

@@ -205,12 +205,12 @@ class AnimatedArtworkService internal constructor(
         private const val UA =
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
-        private const val CACHE_KEY_VERSION = "v14"
+        private const val CACHE_KEY_VERSION = "v15"
         private const val TOKEN_CACHE_STORAGE_KEY = "__amp_web_token__"
         private const val CACHE_MAX_AGE_SECONDS = 30L * 24 * 60 * 60
         private const val CACHE_MISS_MAX_AGE_SECONDS = 60L
         private const val MAX_COVER_CACHE_ENTRIES = 1_000
-        private const val MAX_COLLECTION_CANDIDATES = 8
+        private const val MAX_COLLECTION_CANDIDATES = 12
         private const val PARALLEL_CANDIDATE_BATCH_SIZE = 4
         private const val ARTIST_NEGATIVE_CACHE_MAX_AGE_SECONDS = 7L * 24 * 60 * 60
         private const val MAX_ARTIST_CACHE_ENTRIES = 500
@@ -930,7 +930,7 @@ class AnimatedArtworkService internal constructor(
                     .filter { r ->
                         matchesArtist(r, artistTokens) &&
                             (relaxExplicit || explicit == null || matchesExplicit(r, explicit, true)) &&
-                            (!isVariantTitle || matchesTitle(r, cleanTitle, title))
+                            (r.kind != "song" || !isVariantTitle || matchesTitle(r, cleanTitle, title))
                     }
             val strictMatches =
                 artistFiltered.filter { r ->
@@ -941,29 +941,35 @@ class AnimatedArtworkService internal constructor(
                     ) &&
                         albumNamesMatch(collectionName, cleanAlbum)
                 }
-            if (strictMatches.isNotEmpty()) {
-                YtLogger.d(TAG, "Resolved animated artwork via album match (${strictMatches.size} candidates)")
-                return rankCandidates(strictMatches)
-            }
             val baseMatches =
                 artistFiltered.filter { r ->
                     val collectionName = r.collectionName ?: return@filter false
                     albumBaseNamesMatch(collectionName, cleanAlbum)
                 }
-            if (baseMatches.isNotEmpty()) {
-                YtLogger.d(TAG, "Resolved animated artwork via base album match (${baseMatches.size} candidates)")
-                return rankCandidates(baseMatches)
+            // Combine exact album matches with edition siblings (e.g. "Starboy" + "Starboy (Deluxe)")
+            // because Apple Music frequently attaches animated artwork only to the Deluxe/Expanded edition.
+            val combined = LinkedHashSet<Long>()
+            rankCandidates(strictMatches).forEach { combined += it }
+            rankCandidates(baseMatches).forEach { combined += it }
+            if (combined.isNotEmpty()) {
+                YtLogger.d(
+                    TAG,
+                    "Resolved animated artwork via album+edition match (${strictMatches.size} exact, ${baseMatches.size} base)",
+                )
+                return combined.take(MAX_COLLECTION_CANDIDATES)
             }
             return emptyList()
         }
 
-        // Run album query and title query in parallel when album is known, or title query alone when album == null.
+        // Run album-entity query, song album query, and title query in parallel when album is known.
         val searchPrimaryArtist = artistTokens.firstOrNull()?.takeIf { it.isNotBlank() } ?: artist
         if (cleanAlbum != null) {
-            val albumQuery = "$searchPrimaryArtist $cleanAlbum"
+            val baseAlbumForQuery = stripAlbumEditionDetails(cleanAlbum).ifBlank { cleanAlbum }
+            val albumQuery = "$searchPrimaryArtist $baseAlbumForQuery"
             val titleQuery = "$searchPrimaryArtist $cleanTitle"
-            val (albumHits, titleHits) =
+            val (albumEntities, albumHits, titleHits) =
                 coroutineScope {
+                    val albumEntityDeferred = async { fetchAlbumSearchResults(albumQuery) }
                     val albumDeferred = async { fetchSearchResults(albumQuery) }
                     val titleDeferred =
                         if (titleQuery.equals(albumQuery, ignoreCase = true)) {
@@ -971,8 +977,13 @@ class AnimatedArtworkService internal constructor(
                         } else {
                             async { fetchSearchResults(titleQuery) }
                         }
-                    albumDeferred.await() to (titleDeferred?.await() ?: emptyList())
+                    Triple(
+                        albumEntityDeferred.await(),
+                        albumDeferred.await(),
+                        titleDeferred?.await() ?: emptyList(),
+                    )
                 }
+            albumEntities.forEach { r -> allResults.add(r to "album_entity") }
             albumHits.forEach { r -> if (seen.add(r.trackId)) allResults.add(r to "album") }
             titleHits.forEach { r -> if (seen.add(r.trackId)) allResults.add(r to "title") }
         } else {
@@ -983,8 +994,10 @@ class AnimatedArtworkService internal constructor(
             }
         }
 
-        matchingAlbums(relaxExplicit = false).takeIf { it.isNotEmpty() }?.let { return it }
-        matchingAlbums(relaxExplicit = true).takeIf { it.isNotEmpty() }?.let { return it }
+        val strictAndBase = LinkedHashSet<Long>()
+        matchingAlbums(relaxExplicit = false).forEach { strictAndBase += it }
+        matchingAlbums(relaxExplicit = true).forEach { strictAndBase += it }
+        if (strictAndBase.isNotEmpty()) return strictAndBase.take(MAX_COLLECTION_CANDIDATES)
 
         val titleMatchesStrict =
             allResults
@@ -1030,6 +1043,33 @@ class AnimatedArtworkService internal constructor(
         }
 
         YtLogger.d(TAG, "No iTunes animated artwork match (${allResults.size} results)")
+        return emptyList()
+    }
+
+    private suspend fun fetchAlbumSearchResults(query: String): List<AniTunesSearchResult> {
+        try {
+            val response =
+                withTimeout(6_000.milliseconds) {
+                    httpClient
+                        .prepareGet("https://itunes.apple.com/search") {
+                            parameter("term", query)
+                            parameter("entity", "album")
+                            parameter("limit", 15)
+                            parameter("country", Settings.shared.lastResolvedContentCountry)
+                        }.readTextLimited(MAX_JSON_RESPONSE_BYTES)
+                }
+            val body = response.body
+            if (!response.status.isSuccess() || body.isNullOrBlank()) return emptyList()
+            val parsed = json.decodeFromString<AniTunesSearchResponse>(body)
+            return parsed.results.filter { it.collectionId != null && !it.collectionName.isNullOrBlank() }
+        } catch (_: TimeoutCancellationException) {
+            YtLogger.w(TAG, "iTunes album search timed out")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            YtLogger.w(TAG, "iTunes album search failed (${e::class.simpleName})")
+        }
         return emptyList()
     }
 
@@ -1598,6 +1638,7 @@ class AnimatedArtworkService internal constructor(
                             parameter("types", "albums,songs")
                             parameter("limit", 15)
                             parameter("extend", "editorialVideo")
+                            parameter("extend[albums]", "editorialVideo")
                             parameter("include", "albums")
                             parameter("platform", "web")
                             if (normalizedStorefront == "us") {
@@ -1613,29 +1654,52 @@ class AnimatedArtworkService internal constructor(
             val body = response.body ?: return null
             val results = json.parseToJsonElement(body).jsonObject["results"]?.jsonObject ?: return null
 
-            // 1. Check matching albums directly from search results (editorialVideo is already inline).
-            //    Check exact matches first, then base-name / edition sibling matches (Explicit/Deluxe).
+            // 1. Check matching albums directly from search results (editorialVideo may be inline,
+            //    or may require a direct /albums/{id}?extend=editorialVideo probe on edition siblings like Deluxe).
             val albums = results["albums"]?.jsonObject?.get("data")?.jsonArray.orEmpty()
             var editionSiblingHit: MotionVideos? = null
+            val exactAlbumProbeIds = LinkedHashSet<Long>()
+            val siblingAlbumProbeIds = LinkedHashSet<Long>()
             for (item in albums) {
-                val attrs = (item as? JsonObject)?.get("attributes") as? JsonObject ?: continue
+                val albumObj = item as? JsonObject ?: continue
+                val attrs = albumObj["attributes"] as? JsonObject ?: continue
                 val artistName = (attrs["artistName"] as? JsonPrimitive)?.content.orEmpty()
                 val albumName = (attrs["name"] as? JsonPrimitive)?.content.orEmpty()
                 if (!matchesArtistName(artistName, artistTokens)) continue
-                val ev = attrs["editorialVideo"] as? JsonObject ?: continue
                 val exactMatch =
                     if (cleanAlbum != null) {
                         albumNamesMatch(albumName, cleanAlbum)
                     } else {
                         stripPunctuationForMatch(stripAlbumEditionDetails(albumName)) == strippedCleanTitle
                     }
-                if (exactMatch) {
-                    extractMotionVideos(ev)?.let { return it }
-                } else if (editionSiblingHit == null && cleanAlbum != null && albumBaseNamesMatch(albumName, cleanAlbum)) {
-                    editionSiblingHit = extractMotionVideos(ev)
+                val siblingMatch = !exactMatch && cleanAlbum != null && albumBaseNamesMatch(albumName, cleanAlbum)
+                if (!exactMatch && !siblingMatch) continue
+                val ev = attrs["editorialVideo"] as? JsonObject
+                if (ev != null) {
+                    val extracted = extractMotionVideos(ev)
+                    if (extracted != null) {
+                        if (exactMatch) return extracted
+                        if (editionSiblingHit == null) editionSiblingHit = extracted
+                    }
+                } else {
+                    val albumId = (albumObj["id"] as? JsonPrimitive)?.content?.toLongOrNull()
+                    if (albumId != null) {
+                        if (exactMatch) exactAlbumProbeIds += albumId else siblingAlbumProbeIds += albumId
+                    }
                 }
             }
             if (editionSiblingHit != null) return editionSiblingHit
+
+            // Probe matching album IDs from AMP search (exact + Deluxe/Expanded siblings) in parallel
+            // because Apple Music's /search endpoint frequently omits inline editorialVideo.
+            val ampProbeIds = (exactAlbumProbeIds + siblingAlbumProbeIds).take(4)
+            if (ampProbeIds.isNotEmpty()) {
+                val probed =
+                    coroutineScope {
+                        ampProbeIds.map { id -> async { fetchMotionVideo(id, token, normalizedStorefront) } }.awaitAll()
+                    }
+                probed.firstOrNull { it != null }?.let { return it }
+            }
 
             // 2. Check matching songs (some releases attach editorialVideo directly, otherwise resolve album
             //    via song relationships.albums.data[0].id or song albumName).
@@ -1673,21 +1737,32 @@ class AnimatedArtworkService internal constructor(
                 }
             }
 
-            // 3. Check inline albums matching song's revealed album name or related album ID.
+            // 3. Check inline albums matching song's revealed album name or collect their IDs (including Deluxe siblings) to probe.
             val matchedAlbum = fallbackAlbumName
             if (matchedAlbum != null) {
                 for (item in albums) {
-                    val attrs = (item as? JsonObject)?.get("attributes") as? JsonObject ?: continue
+                    val albumObj = item as? JsonObject ?: continue
+                    val attrs = albumObj["attributes"] as? JsonObject ?: continue
                     val artistName = (attrs["artistName"] as? JsonPrimitive)?.content.orEmpty()
                     val albumName = (attrs["name"] as? JsonPrimitive)?.content.orEmpty()
                     if (!matchesArtistName(artistName, artistTokens)) continue
                     if (!albumNamesMatch(albumName, matchedAlbum) && !albumBaseNamesMatch(albumName, matchedAlbum)) continue
-                    val ev = attrs["editorialVideo"] as? JsonObject ?: continue
-                    extractMotionVideos(ev)?.let { return it }
+                    val ev = attrs["editorialVideo"] as? JsonObject
+                    if (ev != null) {
+                        extractMotionVideos(ev)?.let { return it }
+                    } else {
+                        val albumId = (albumObj["id"] as? JsonPrimitive)?.content?.toLongOrNull()
+                        if (albumId != null) relatedAlbumIds += albumId
+                    }
                 }
             }
-            for (relId in relatedAlbumIds.take(2)) {
-                fetchMotionVideo(relId, token, normalizedStorefront)?.let { return it }
+            val remainingProbeIds = relatedAlbumIds.filterNot { it in ampProbeIds }.take(4)
+            if (remainingProbeIds.isNotEmpty()) {
+                val probed =
+                    coroutineScope {
+                        remainingProbeIds.map { id -> async { fetchMotionVideo(id, token, normalizedStorefront) } }.awaitAll()
+                    }
+                probed.firstOrNull { it != null }?.let { return it }
             }
             return null
         } catch (_: TimeoutCancellationException) {
