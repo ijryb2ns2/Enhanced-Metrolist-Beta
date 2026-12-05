@@ -11,6 +11,9 @@
 
 package com.metrolist.shared.ui.settings
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -63,7 +66,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -91,6 +96,7 @@ import com.metrolist.shared.ui.components.sliders.PlaybackProgressSlider
 import com.metrolist.shared.ui.haptics.HapticEvent
 import com.metrolist.shared.ui.haptics.rememberMetrolistHaptics
 import com.metrolist.shared.ui.icons.MetrolistIcons
+import com.metrolist.shared.ui.player.StageStyle
 import com.metrolist.shared.ui.theme.parseThemeSeedColor
 import com.metrolist.shared.ui.theme.themeColorScheme
 import org.jetbrains.compose.resources.stringResource
@@ -649,5 +655,189 @@ fun SettingsMainSwitch(
             enabled = enabled,
             modifier = Modifier.height(32.dp).clearAndSetSemantics {},
         )
+    }
+}
+
+/** Tiny animated glyph of one lyric-stage style, for the settings choice tiles. */
+@Composable
+internal fun StageStyleMiniPreview(
+    style: StageStyle,
+    modifier: Modifier = Modifier,
+) {
+    val transition = rememberInfiniteTransition(label = "stageStylePreview")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 3f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 1500, easing = LinearEasing), RepeatMode.Restart),
+        label = "stageStylePreviewPhase",
+    )
+    val lit = phase.toInt().coerceIn(0, 2)
+    val accent = MaterialTheme.colorScheme.primary
+    val dim = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f)
+    Box(
+        modifier =
+            modifier
+                .width(72.dp)
+                .height(32.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        contentAlignment = Alignment.Center,
+    ) {
+        when (style) {
+            StageStyle.SHIP, StageStyle.FISHEYE, StageStyle.FISHEYE_VISUAL -> {
+                Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                    for (i in 0..2) {
+                        val current = i == lit
+                        val scale =
+                            if (style ==
+                                StageStyle.SHIP
+                            ) {
+                                1f
+                            } else if (current) {
+                                1.5f
+                            } else if (i == lit - 1 || i == lit + 1) {
+                                1.15f
+                            } else {
+                                0.85f
+                            }
+                        Box(
+                            Modifier
+                                .width((12 - i * 2).dp)
+                                .height(6.dp)
+                                .graphicsLayer {
+                                    scaleX = scale
+                                    scaleY = scale
+                                    rotationZ = if (style == StageStyle.SHIP) -8f else 0f
+                                }.clip(RoundedCornerShape(2.dp))
+                                .background(if (i <= lit) accent else dim),
+                        )
+                    }
+                }
+            }
+
+            StageStyle.VISUAL -> {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    for (i in 0..2) {
+                        Box(
+                            Modifier
+                                .width((26 - i * 6).dp)
+                                .height(5.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(if (i == lit) accent else dim.copy(alpha = if (i < lit) 0.5f else 0.28f)),
+                        )
+                    }
+                }
+            }
+
+            StageStyle.CODESTYLE, StageStyle.CODESTYLE_VISUAL -> {
+                val cursorOn = phase % 1f < 0.5f
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Box(
+                        Modifier
+                            .width(34.dp)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(dim),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier
+                                .width((10 + lit * 8).dp)
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(accent),
+                        )
+                        Box(Modifier.width(2.dp).height(6.dp).background(if (cursorOn) accent else Color.Transparent))
+                    }
+                }
+            }
+
+            StageStyle.BRANCHES, StageStyle.WEB, StageStyle.CONSTELLATION -> {
+                Canvas(Modifier.fillMaxSize()) {
+                    val nodes =
+                        listOf(
+                            Offset(size.width * 0.22f, size.height * 0.62f),
+                            Offset(size.width * 0.5f, size.height * 0.34f),
+                            Offset(size.width * 0.78f, size.height * 0.66f),
+                        )
+                    val center = Offset(size.width / 2f, size.height / 2f)
+                    for (i in 0..2) {
+                        val litNode = i <= lit
+                        val start =
+                            if (style == StageStyle.WEB) {
+                                center
+                            } else if (i == 0) {
+                                nodes[0]
+                            } else {
+                                nodes[i - 1]
+                            }
+                        if (style != StageStyle.CONSTELLATION || i > 0) {
+                            drawLine(
+                                color = if (litNode) accent else dim,
+                                start = start,
+                                end = nodes[i],
+                                strokeWidth = 1.4f.dp.toPx(),
+                            )
+                        }
+                        drawCircle(
+                            color =
+                                if (i ==
+                                    lit
+                                ) {
+                                    accent
+                                } else if (litNode) {
+                                    accent.copy(alpha = 0.7f)
+                                } else {
+                                    dim
+                                },
+                            radius =
+                                if (i ==
+                                    lit
+                                ) {
+                                    3f.dp.toPx()
+                                } else {
+                                    1.8f.dp.toPx()
+                                },
+                            center = nodes[i],
+                        )
+                    }
+                }
+            }
+
+            StageStyle.NATIVE_DESIGN -> {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp), horizontalAlignment = Alignment.Start) {
+                    Box(
+                        Modifier
+                            .width(30.dp)
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(4.dp, 4.dp, 4.dp, 1.dp))
+                            .background(dim),
+                    )
+                    Row(
+                        modifier =
+                            Modifier
+                                .clip(
+                                    RoundedCornerShape(4.dp, 4.dp, 1.dp, 4.dp),
+                                ).background(accent.copy(alpha = 0.9f))
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        for (i in 0..2) {
+                            Box(
+                                Modifier.width(6.dp).height(4.dp).clip(RoundedCornerShape(1.dp)).background(
+                                    if (i <=
+                                        lit
+                                    ) {
+                                        Color.White
+                                    } else {
+                                        Color.White.copy(alpha = 0.4f)
+                                    },
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }

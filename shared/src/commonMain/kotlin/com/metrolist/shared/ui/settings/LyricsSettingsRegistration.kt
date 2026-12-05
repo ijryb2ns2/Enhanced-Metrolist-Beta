@@ -238,7 +238,10 @@ internal fun SettingsUiRegistryBuilder.registerLyricsSettings(host: SharedSettin
                 title = stringResource(Res.string.lyrics_stage_style),
                 description = stringResource(Res.string.lyrics_stage_style_desc),
                 valueLabel = stringResource(stageStyleLabel(settings.lyricsStageStyle)),
-                choices = StageStyle.entries.map { SettingsChoice(it.name, stringResource(stageStyleLabel(it.id))) },
+                choices =
+                    StageStyle.entries.map {
+                        SettingsChoice(it.name, stringResource(stageStyleLabel(it.id)), preview = { StageStyleMiniPreview(it) })
+                    },
                 selectedChoiceId = StageStyle.fromId(settings.lyricsStageStyle).name,
                 enabled = settings.lyricsStageEnabled,
             ) { settings.lyricsStageStyle = StageStyle.valueOf(it).id }
