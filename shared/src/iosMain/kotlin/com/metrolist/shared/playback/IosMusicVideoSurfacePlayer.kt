@@ -340,8 +340,8 @@ internal class IosMusicVideoSurfacePlayer(
         const val SEEK_USER_TARGET_CHANGE_TOLERANCE_MS = 600L
         const val SEEK_RETRY_COOLDOWN_MS = 1_200L
         const val SEEK_DECODE_LEAD_MS = 120L
-        const val MICRO_DRIFT_START_MS = 55L
-        const val MICRO_DRIFT_LOCK_MS = 35L
+        const val MICRO_DRIFT_START_MS = 35L
+        const val MICRO_DRIFT_LOCK_MS = 18L
         const val MAX_SLOW_SEEK_CORRECTIONS = 3
     }
 

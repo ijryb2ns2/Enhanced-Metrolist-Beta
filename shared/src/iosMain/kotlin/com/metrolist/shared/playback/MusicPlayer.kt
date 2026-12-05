@@ -802,10 +802,14 @@ class MusicPlayer internal constructor(
         preservePlaybackInstance: Boolean = false,
         startPlaying: Boolean = true,
         startPositionMs: Long = 0L,
+        explicitPositionMs: Long? = null,
+        preferResourceDuration: Boolean = false,
     ): Boolean {
         pauseOnMute.cancelResume()
         val wasPlaying = wantsPlayback
-        val positionMs = if (preservePlaybackInstance) currentPositionMs() else startPositionMs.coerceAtLeast(0L)
+        val positionMs =
+            explicitPositionMs?.coerceAtLeast(0L)
+                ?: if (preservePlaybackInstance) currentPositionMs() else startPositionMs.coerceAtLeast(0L)
         if (!preservePlaybackInstance) _loadError.value = null
 
         val nsUrl =
@@ -868,7 +872,12 @@ class MusicPlayer internal constructor(
         readinessFlow.value = PlaybackReadiness.BUFFERING
         _currentPlaybackResource.value = resource
         _currentSong.value = song
-        metadataDurationSeconds = song.duration?.takeIf { it > 0L } ?: resource?.durationSeconds?.takeIf { it > 0L }
+        metadataDurationSeconds =
+            if (preferResourceDuration) {
+                resource?.durationSeconds?.takeIf { it > 0L } ?: song.duration?.takeIf { it > 0L }
+            } else {
+                song.duration?.takeIf { it > 0L } ?: resource?.durationSeconds?.takeIf { it > 0L }
+            }
         _duration.value = preferredPlaybackDurationMs(metadataDurationSeconds, nativeDurationMs = 0L)
         _bufferedPosition.value = 0L
         publishedDurationMs = -1L
@@ -1028,10 +1037,32 @@ class MusicPlayer internal constructor(
         return play(song, resource.url, resource.headers, resource, preservePlaybackInstance = true)
     }
 
+    internal fun replacePlaybackResourceAt(
+        song: SongItem,
+        resource: PlaybackResource,
+        positionMs: Long,
+        preferResourceDuration: Boolean = false,
+    ): Boolean {
+        if (_currentSong.value?.id != song.id || playbackInstanceId == 0L) return false
+        cancelActiveCrossfade()
+        return play(
+            song,
+            resource.url,
+            resource.headers,
+            resource,
+            preservePlaybackInstance = true,
+            explicitPositionMs = positionMs,
+            preferResourceDuration = preferResourceDuration,
+        )
+    }
+
     internal suspend fun replacePlaybackResourceInBackground(
         song: SongItem,
         resource: PlaybackResource,
         shouldCommit: () -> Boolean,
+        mapPosition: (Long) -> Long = { it },
+        preferResourceDuration: Boolean = false,
+        leadMs: Long = 1_000L,
     ): Boolean =
         withContext(Dispatchers.Main.immediate) {
             if (!shouldCommit() || _currentSong.value?.id != song.id) return@withContext false
@@ -1054,7 +1085,8 @@ class MusicPlayer internal constructor(
                     fun advancing() = wantsPlayback && !stalled
                     while (isCurrent()) {
                         val playing = advancing()
-                        val targetMs = currentPositionMs() + if (playing) 1_000L else 0L
+                        val handoffSourceMs = currentPositionMs() + if (playing) leadMs else 0L
+                        val targetMs = mapPosition(handoffSourceMs).coerceAtLeast(0L)
                         val sought =
                             suspendCancellableCoroutine<Boolean> { continuation ->
                                 val time = CMTimeMakeWithSeconds(targetMs.toDouble() / 1000.0, 600)
@@ -1064,16 +1096,18 @@ class MusicPlayer internal constructor(
                                 }
                             }
                         if (!sought || !isCurrent()) return@withTimeoutOrNull false
-                        val ready =
-                            suspendCancellableCoroutine<Boolean> { continuation ->
-                                prepared.player.prerollAtRate(_playbackSpeed.value) { finished ->
-                                    if (continuation.isActive) continuation.resume(finished)
+                        if (playing) {
+                            val ready =
+                                suspendCancellableCoroutine<Boolean> { continuation ->
+                                    prepared.player.prerollAtRate(_playbackSpeed.value) { finished ->
+                                        if (continuation.isActive) continuation.resume(finished)
+                                    }
                                 }
-                            }
-                        if (!ready) return@withTimeoutOrNull false
+                            if (!ready && prepared.item.status == AVPlayerItemStatusFailed) return@withTimeoutOrNull false
+                        }
                         var lastPositionMs = currentPositionMs()
                         var lastProgress = TimeSource.Monotonic.markNow()
-                        while (isCurrent() && playing == advancing() && lastPositionMs < targetMs - 20L) {
+                        while (isCurrent() && playing == advancing() && playing && lastPositionMs < handoffSourceMs - 20L) {
                             delay(10L)
                             val positionMs = currentPositionMs()
                             if (positionMs != lastPositionMs) {
@@ -1084,7 +1118,7 @@ class MusicPlayer internal constructor(
                             }
                         }
                         if (!isCurrent()) return@withTimeoutOrNull false
-                        if (playing != advancing() || abs(currentPositionMs() - targetMs) > 100L) continue
+                        if (playing != advancing() || (playing && abs(currentPositionMs() - handoffSourceMs) > 120L)) continue
 
                         cancelPreparedPlayback()
                         cleanupItemObservers()
@@ -1111,7 +1145,21 @@ class MusicPlayer internal constructor(
                         _currentPosition.value = targetMs
                         _currentPlaybackResource.value = resource
                         _loadError.value = null
-                        metadataDurationSeconds = song.duration?.takeIf { it > 0L } ?: resource.durationSeconds?.takeIf { it > 0L }
+                        metadataDurationSeconds =
+                            if (preferResourceDuration) {
+                                resource.durationSeconds?.takeIf { it > 0L } ?: song.duration?.takeIf { it > 0L }
+                            } else {
+                                song.duration?.takeIf { it > 0L } ?: resource.durationSeconds?.takeIf { it > 0L }
+                            }
+                        val itemDurationSec = CMTimeGetSeconds(prepared.item.duration)
+                        val nativeDurationMs =
+                            if (itemDurationSec.isFinite() && itemDurationSec > 0.0) {
+                                (itemDurationSec * 1000.0).toLong()
+                            } else {
+                                0L
+                            }
+                        _duration.value = preferredPlaybackDurationMs(metadataDurationSeconds, nativeDurationMs)
+                        publishedDurationMs = -1L
                         observePlayerItem(prepared.item)
                         playbackReporter.onPlaybackRecovered(instance, instance, targetMs, format = resource.itag)
                         applyPlaybackVolume()

@@ -268,7 +268,7 @@ internal class IosPlaybackController(
                 if (locked && (isVideoModeActive.value || isVideoResolving.value || videoModeJob?.isActive == true)) {
                     videoModeRequestId++
                     videoModeJob?.cancel()
-                    clearVideoMode()
+                    clearVideoMode(preservePrewarm = false, restoreAudio = true)
                 }
             }
         }
@@ -412,8 +412,10 @@ internal class IosPlaybackController(
     private val videoPlaybackResource = MutableStateFlow<PlaybackResource?>(null)
     private val videoPositionMap = MutableStateFlow<CounterpartPositionMap?>(null)
     private val isVideoModeActive = MutableStateFlow(false)
+    private val isUsingVideoAudioTrack = MutableStateFlow(false)
     private val isVideoResolving = MutableStateFlow(false)
     private var videoModeJob: Job? = null
+    private var videoAudioRestoreJob: Job? = null
     private var videoModeRequestId = 0L
     private var videoModeSongId: String? = null
     private val failedVideoResourceIds = mutableSetOf<String>()
@@ -423,6 +425,14 @@ internal class IosPlaybackController(
     private var videoSurfacePlayer: IosMusicVideoSurfacePlayer? = null
     private var videoSurfaceUrl: String? = null
     private var videoSurfaceHeaders: Map<String, String>? = null
+
+    private data class OriginalAudioBackup(
+        val songId: String,
+        val resource: PlaybackResource,
+        val positionMap: CounterpartPositionMap?,
+    )
+
+    private var originalAudioBackup: OriginalAudioBackup? = null
 
     private data class PrewarmedMusicVideo(
         val songId: String,
@@ -456,8 +466,9 @@ internal class IosPlaybackController(
             base.copy(queueTitle = title, queueChips = chips, isQueueLoading = loading, suggestedTracks = suggested)
         }.combine(videoPlaybackResource) { state, resource -> state.copy(videoPlaybackResource = resource) }
             .combine(videoPositionMap) { state, positionMap -> state.copy(videoPositionMap = positionMap) }
-            .combine(isVideoModeActive) { state, active ->
-                state.copy(isVideoModeActive = active, retimeLyricsOnVideoMode = false)
+            .combine(isVideoModeActive) { state, active -> state.copy(isVideoModeActive = active) }
+            .combine(isUsingVideoAudioTrack) { state, usingVideoAudio ->
+                state.copy(retimeLyricsOnVideoMode = usingVideoAudio)
             }.combine(isVideoResolving) { state, resolving -> state.copy(isVideoResolving = resolving) }
 
     private val sleepTimerPlayer =
@@ -596,7 +607,7 @@ internal class IosPlaybackController(
                 if (!enabled) {
                     videoModeRequestId++
                     videoModeJob?.cancel()
-                    clearVideoMode()
+                    clearVideoMode(preservePrewarm = false, restoreAudio = true)
                 }
             }
         }
@@ -1408,9 +1419,18 @@ internal class IosPlaybackController(
             } else {
                 resolvedVideo?.positionMap ?: primary.musicVideoPositionMap
             }
+        val counterpartVideoId = if (usedOriginalSongFallback) null else videoSong.id.takeIf { it != song.id }
+        val normalizedCandidates =
+            candidates.map { candidate ->
+                candidate.copy(
+                    videoId = song.id,
+                    musicVideoId = counterpartVideoId,
+                    musicVideoPositionMap = positionMap,
+                )
+            }
         return PrewarmedMusicVideo(
             songId = song.id,
-            candidates = candidates,
+            candidates = normalizedCandidates,
             positionMap = positionMap,
             createdAtMs = Clock.System.now().toEpochMilliseconds(),
         )
@@ -1454,24 +1474,128 @@ internal class IosPlaybackController(
             }
     }
 
-    private fun applyResolvedMusicVideoBundle(
+    private suspend fun applyResolvedMusicVideoBundle(
         song: SongItem,
         bundle: PrewarmedMusicVideo,
+        requestId: Long,
     ) {
         val primary = bundle.candidates.firstOrNull()
         if (primary == null || !primary.hasDirectVideo) {
             _videoModeError.value = "NO_VIDEO"
             return
         }
+        videoAudioRestoreJob?.cancel()
+        videoAudioRestoreJob = null
         videoFallbackCandidates.clear()
         videoFallbackSongId = song.id
         bundle.candidates.drop(1).forEach { videoFallbackCandidates.addLast(it) }
+
+        val needsCounterpartAudioSwitch =
+            primary.musicVideoId != null &&
+                player.currentPlaybackResource.value?.musicVideoId != primary.musicVideoId
+
+        if (needsCounterpartAudioSwitch) {
+            val currentAudio = player.currentPlaybackResource.value
+            if (originalAudioBackup?.songId != song.id && currentAudio != null && currentAudio.musicVideoId == null) {
+                originalAudioBackup = OriginalAudioBackup(song.id, currentAudio, bundle.positionMap)
+            }
+            var activeCandidate: PlaybackResource? = null
+            val attempts = listOf(primary) + bundle.candidates.drop(1)
+            for (candidate in attempts) {
+                if (requestId != videoModeRequestId || player.currentSong.value?.id != song.id) return
+                val switched = switchToMusicVideoAudio(song, candidate, bundle.positionMap, requestId)
+                if (switched) {
+                    activeCandidate = candidate
+                    videoFallbackCandidates.clear()
+                    val idx = attempts.indexOf(candidate)
+                    attempts.drop(idx + 1).forEach { videoFallbackCandidates.addLast(it) }
+                    break
+                }
+            }
+            if (requestId != videoModeRequestId || player.currentSong.value?.id != song.id) return
+            val selected = activeCandidate
+            if (selected == null) {
+                if (originalAudioBackup?.songId == song.id) originalAudioBackup = null
+                _videoModeError.value = "NO_VIDEO"
+                return
+            }
+            isUsingVideoAudioTrack.value = true
+            videoPositionMap.value = bundle.positionMap
+            videoPlaybackResource.value = selected
+            failedVideoResourceIds -= (selected.musicVideoId ?: selected.videoId)
+            _videoModeError.value = null
+            isVideoResolving.value = false
+            isVideoModeActive.value = true
+            return
+        }
+
+        // Track is already a music video (or counterpart audio is already loaded).
+        isUsingVideoAudioTrack.value = true
         videoPositionMap.value = bundle.positionMap
         videoPlaybackResource.value = primary
-        failedVideoResourceIds -= primary.videoId
+        failedVideoResourceIds -= (primary.musicVideoId ?: primary.videoId)
         _videoModeError.value = null
         isVideoResolving.value = false
         isVideoModeActive.value = true
+    }
+
+    private suspend fun switchToMusicVideoAudio(
+        song: SongItem,
+        candidate: PlaybackResource,
+        positionMap: CounterpartPositionMap?,
+        requestId: Long,
+    ): Boolean {
+        val switchedInBg =
+            player.replacePlaybackResourceInBackground(
+                song = song,
+                resource = candidate,
+                shouldCommit = { requestId == videoModeRequestId && player.currentSong.value?.id == song.id },
+                mapPosition = { studioPos -> positionMap?.mapPosition(studioPos) ?: studioPos },
+                preferResourceDuration = true,
+                leadMs = 450L,
+            )
+        if (switchedInBg) return true
+        if (requestId != videoModeRequestId || player.currentSong.value?.id != song.id) return false
+        val currentStudioPos = player.currentPositionMs()
+        val mappedMvPos = positionMap?.mapPosition(currentStudioPos) ?: currentStudioPos
+        return player.replacePlaybackResourceAt(
+            song = song,
+            resource = candidate,
+            positionMs = mappedMvPos,
+            preferResourceDuration = true,
+        )
+    }
+
+    private fun restoreOriginalAudioAfterVideoMode() {
+        val backup = originalAudioBackup ?: return
+        val song = player.currentSong.value?.takeIf { it.id == backup.songId } ?: run {
+            originalAudioBackup = null
+            return
+        }
+        originalAudioBackup = null
+        videoAudioRestoreJob?.cancel()
+        videoAudioRestoreJob =
+            scope.launch {
+                val restoredInBg =
+                    player.replacePlaybackResourceInBackground(
+                        song = song,
+                        resource = backup.resource,
+                        shouldCommit = { !isVideoModeActive.value && player.currentSong.value?.id == backup.songId },
+                        mapPosition = { mvPos -> backup.positionMap?.reversed()?.mapPosition(mvPos) ?: mvPos },
+                        preferResourceDuration = false,
+                        leadMs = 450L,
+                    )
+                if (!restoredInBg && !isVideoModeActive.value && player.currentSong.value?.id == backup.songId) {
+                    val mvPos = player.currentPositionMs()
+                    val mappedStudioPos = backup.positionMap?.reversed()?.mapPosition(mvPos) ?: mvPos
+                    player.replacePlaybackResourceAt(
+                        song = song,
+                        resource = backup.resource,
+                        positionMs = mappedStudioPos,
+                        preferResourceDuration = false,
+                    )
+                }
+            }
     }
 
     private fun normalizeIosPlayableVideoResource(resource: PlaybackResource?): PlaybackResource? {
@@ -1479,7 +1603,16 @@ internal class IosPlaybackController(
         val mime = resource.videoMimeType.orEmpty().lowercase()
         val codecs = resource.videoCodecs.orEmpty().lowercase()
         val isUnsupportedWebm = mime.contains("webm") || codecs.contains("vp9") || codecs.contains("vp09") || codecs.contains("av01")
-        if (resource.hasDirectVideo && !isUnsupportedWebm) {
+        val audioMime = resource.mimeType.orEmpty().lowercase()
+        val hasPlayableAudio =
+            resource.url.startsWith("http", ignoreCase = true) &&
+                (
+                    resource.url != resource.videoUrl ||
+                        resource.isMuxedProgressive ||
+                        audioMime.contains("mpegurl") ||
+                        resource.profileId.endsWith("_PROGRESSIVE")
+                )
+        if (resource.hasDirectVideo && !isUnsupportedWebm && hasPlayableAudio) {
             return resource
         }
         val muxedFallbackUrl =
@@ -1487,8 +1620,8 @@ internal class IosPlaybackController(
                 it.startsWith("http", ignoreCase = true) &&
                     (
                         resource.isMuxedProgressive ||
-                            resource.mimeType.orEmpty().contains("mpegurl", ignoreCase = true) ||
-                            resource.mimeType.orEmpty().startsWith("video/mp4", ignoreCase = true)
+                            audioMime.contains("mpegurl") ||
+                            (audioMime.startsWith("video/mp4") && resource.profileId.endsWith("_PROGRESSIVE"))
                     )
             }
         return muxedFallbackUrl?.let { resource.copy(videoUrl = it) }
@@ -1529,33 +1662,43 @@ internal class IosPlaybackController(
                 }
             }
 
-            // 1. Prefer adaptive H.264 MP4 up to 1080p (natively hardware-decoded by AVPlayer)
-            var bestAdaptiveUrl: String? = null
+            // 1. Prefer adaptive H.264 MP4 up to 1080p paired with the MV's own adaptive AAC audio/mp4
+            // (both from the exact same mvVideoId -> guaranteed 100% lip-sync & full EQ/VocalControl tap).
+            var bestAdaptiveVideoUrl: String? = null
             var bestAdaptiveHeight = 0
             var bestAdaptiveWidth: Int? = null
+            var bestAdaptiveAudioUrl: String? = null
+            var bestAdaptiveAudioBitrate = -1
             streamingData["adaptiveFormats"]?.jsonArray?.forEach { entry ->
                 val obj = entry as? JsonObject ?: return@forEach
                 val fmtUrl = obj["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("http", ignoreCase = true) } ?: return@forEach
                 val mimeType = obj["mimeType"]?.jsonPrimitive?.contentOrNull?.lowercase().orEmpty()
-                if (!mimeType.startsWith("video/mp4")) return@forEach
-                if (mimeType.contains("av01") || mimeType.contains("vp09") || mimeType.contains("vp9")) return@forEach
-                val height = obj["height"]?.jsonPrimitive?.intOrNull ?: 0
-                val width = obj["width"]?.jsonPrimitive?.intOrNull
-                if (height in (bestAdaptiveHeight + 1)..1080 || (bestAdaptiveUrl == null && height > 0)) {
-                    bestAdaptiveUrl = fmtUrl
-                    bestAdaptiveHeight = height
-                    bestAdaptiveWidth = width
+                if (mimeType.startsWith("video/mp4")) {
+                    if (mimeType.contains("av01") || mimeType.contains("vp09") || mimeType.contains("vp9")) return@forEach
+                    val height = obj["height"]?.jsonPrimitive?.intOrNull ?: 0
+                    val width = obj["width"]?.jsonPrimitive?.intOrNull
+                    if (height in (bestAdaptiveHeight + 1)..1080 || (bestAdaptiveVideoUrl == null && height > 0)) {
+                        bestAdaptiveVideoUrl = fmtUrl
+                        bestAdaptiveHeight = height
+                        bestAdaptiveWidth = width
+                    }
+                } else if (mimeType.startsWith("audio/mp4")) {
+                    val bitrate = obj["bitrate"]?.jsonPrimitive?.intOrNull ?: obj["averageBitrate"]?.jsonPrimitive?.intOrNull ?: 0
+                    if (bestAdaptiveAudioUrl == null || bitrate > bestAdaptiveAudioBitrate) {
+                        bestAdaptiveAudioUrl = fmtUrl
+                        bestAdaptiveAudioBitrate = bitrate
+                    }
                 }
             }
-            bestAdaptiveUrl?.let { mp4Url ->
+            if (bestAdaptiveVideoUrl != null && bestAdaptiveAudioUrl != null) {
                 return@runCatching PlaybackResource(
                     videoId = videoId,
-                    url = mp4Url,
-                    videoUrl = mp4Url,
+                    url = bestAdaptiveAudioUrl,
+                    videoUrl = bestAdaptiveVideoUrl,
                     headers = headers,
                     loudnessDb = null,
                     expiresAt = null,
-                    mimeType = "video/mp4",
+                    mimeType = "audio/mp4",
                     videoMimeType = "video/mp4",
                     videoCodecs = "avc1",
                     videoWidth = bestAdaptiveWidth,
@@ -1567,7 +1710,7 @@ internal class IosPlaybackController(
                 )
             }
 
-            // 2. Native Apple HLS manifest if returned
+            // 2. Native Apple HLS manifest if returned (muxed MV audio + video)
             val hlsUrl = streamingData["hlsManifestUrl"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("http", ignoreCase = true) }
             if (hlsUrl != null) {
                 return@runCatching PlaybackResource(
@@ -1586,7 +1729,7 @@ internal class IosPlaybackController(
                 )
             }
 
-            // 3. Muxed progressive H.264 MP4 (e.g., itag 18 / 22 — tokenless & unthrottled on IOS_PRODUCER)
+            // 3. Muxed progressive H.264 MP4 (e.g., itag 18 / 22 — contains both MV audio & video)
             var bestProgressiveUrl: String? = null
             var bestProgressiveHeight = 0
             var bestProgressiveWidth: Int? = null
@@ -1755,7 +1898,10 @@ internal class IosPlaybackController(
         }
         if (!wantVideo || !Settings.shared.musicVideoPlaybackEnabled || guestLocked) {
             deferredVideoModeSongId = null
-            clearVideoMode(preservePrewarm = !wantVideo && Settings.shared.musicVideoPlaybackEnabled && !guestLocked)
+            clearVideoMode(
+                preservePrewarm = !wantVideo && Settings.shared.musicVideoPlaybackEnabled && !guestLocked,
+                restoreAudio = true,
+            )
             return
         }
         val song = player.currentSong.value
@@ -1769,13 +1915,7 @@ internal class IosPlaybackController(
         videoModeSongId = song.id
         _videoModeError.value = null
 
-        // Fast path: background prewarm already resolved & buffered the MV — switch INSTANTLY (0ms)!
         val cached = prewarmedVideoIfFresh(song.id)
-        if (cached != null) {
-            applyResolvedMusicVideoBundle(song, cached)
-            return
-        }
-
         videoFallbackCandidates.clear()
         videoFallbackSongId = song.id
         isVideoResolving.value = true
@@ -1784,11 +1924,12 @@ internal class IosPlaybackController(
             scope.launch {
                 try {
                     val bundle =
-                        if (inFlightPrewarm != null) {
-                            inFlightPrewarm.await() ?: resolveMusicVideoBundle(song)
-                        } else {
-                            resolveMusicVideoBundle(song)
-                        }
+                        cached
+                            ?: if (inFlightPrewarm != null) {
+                                inFlightPrewarm.await() ?: resolveMusicVideoBundle(song)
+                            } else {
+                                resolveMusicVideoBundle(song)
+                            }
                     if (requestId != videoModeRequestId || player.currentSong.value?.id != song.id) return@launch
                     if (bundle == null || bundle.candidates.firstOrNull()?.hasDirectVideo != true) {
                         failedVideoResourceIds += song.id
@@ -1796,7 +1937,7 @@ internal class IosPlaybackController(
                         return@launch
                     }
                     prewarmedVideo = bundle
-                    applyResolvedMusicVideoBundle(song, bundle)
+                    applyResolvedMusicVideoBundle(song, bundle, requestId)
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
@@ -1808,15 +1949,26 @@ internal class IosPlaybackController(
             }
     }
 
-    private fun clearVideoMode(preservePrewarm: Boolean = false) {
+    private fun clearVideoMode(
+        preservePrewarm: Boolean = false,
+        restoreAudio: Boolean = false,
+    ) {
         isVideoResolving.value = false
         isVideoModeActive.value = false
+        isUsingVideoAudioTrack.value = false
         _videoModeError.value = null
         videoPlaybackResource.value = null
         videoPositionMap.value = null
         videoModeSongId = null
         videoFallbackCandidates.clear()
         videoFallbackSongId = null
+        if (restoreAudio) {
+            restoreOriginalAudioAfterVideoMode()
+        } else {
+            videoAudioRestoreJob?.cancel()
+            videoAudioRestoreJob = null
+            originalAudioBackup = null
+        }
         if (!preservePrewarm) {
             videoPrewarmJob?.cancel()
             videoPrewarmJob = null
@@ -1838,8 +1990,9 @@ internal class IosPlaybackController(
     }
 
     override fun reportVideoPlaybackFailure() {
-        val currentSongId = player.currentSong.value?.id
-        if (currentSongId != null && videoFallbackSongId == currentSongId && videoFallbackCandidates.isNotEmpty()) {
+        val currentSong = player.currentSong.value
+        val currentSongId = currentSong?.id
+        if (currentSong != null && currentSongId != null && videoFallbackSongId == currentSongId && videoFallbackCandidates.isNotEmpty()) {
             val nextCandidate = videoFallbackCandidates.removeFirst()
             Logger.w(
                 "IosPlaybackController",
@@ -1851,10 +2004,10 @@ internal class IosPlaybackController(
             isVideoModeActive.value = true
             return
         }
-        videoPlaybackResource.value?.videoId?.let(failedVideoResourceIds::add)
+        videoPlaybackResource.value?.let { res -> failedVideoResourceIds += (res.musicVideoId ?: res.videoId) }
         videoModeRequestId++
         videoModeJob?.cancel()
-        clearVideoMode()
+        clearVideoMode(preservePrewarm = false, restoreAudio = true)
         _videoModeError.value = "NO_VIDEO"
     }
 

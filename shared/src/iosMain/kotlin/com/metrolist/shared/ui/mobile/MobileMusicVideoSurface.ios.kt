@@ -111,9 +111,10 @@ internal actual fun MobileMusicVideoSurface(
         surfaceVisible,
     ) {
         val livePos = iosController?.currentLivePositionMs() ?: state.positionMs
+        val usesOwnVideoAudio = state.retimeLyricsOnVideoMode
         val positionMap = state.videoPositionMap
-        val targetPosition = positionMap?.mapPosition(livePos) ?: livePos
-        val positionMapped = positionMap?.containsSourcePosition(livePos) ?: true
+        val targetPosition = if (usesOwnVideoAudio) livePos else (positionMap?.mapPosition(livePos) ?: livePos)
+        val positionMapped = if (usesOwnVideoAudio) true else (positionMap?.containsSourcePosition(livePos) ?: true)
         video.synchronize(
             targetPosition,
             state.isPlaying && !state.isLoading && state.isVideoModeActive && foreground && positionMapped,
@@ -134,9 +135,10 @@ internal actual fun MobileMusicVideoSurface(
             if (foreground && surfaceVisible) {
                 val st = latestState
                 val livePos = iosController?.currentLivePositionMs() ?: st.positionMs
+                val usesOwnVideoAudio = st.retimeLyricsOnVideoMode
                 val positionMap = st.videoPositionMap
-                val targetPosition = positionMap?.mapPosition(livePos) ?: livePos
-                val positionMapped = positionMap?.containsSourcePosition(livePos) ?: true
+                val targetPosition = if (usesOwnVideoAudio) livePos else (positionMap?.mapPosition(livePos) ?: livePos)
+                val positionMapped = if (usesOwnVideoAudio) true else (positionMap?.containsSourcePosition(livePos) ?: true)
                 video.synchronize(
                     targetPosition,
                     st.isPlaying && !st.isLoading && st.isVideoModeActive && foreground && positionMapped,
