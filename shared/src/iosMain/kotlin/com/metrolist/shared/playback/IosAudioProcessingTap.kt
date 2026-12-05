@@ -62,6 +62,8 @@ internal class IosAudioTapState(
     val normalizationGain: StateFlow<Float>,
     val pitch: StateFlow<Float>,
     val pitchAvailable: MutableStateFlow<Boolean>,
+    val autoMixDsp: StateFlow<AutoMixDeckDspState>,
+    val vocalLevel: StateFlow<Float>,
 ) {
     @Volatile private var configuration = EqualizerProfiles.configuration
     private val configurationJob =
@@ -76,7 +78,10 @@ internal class IosAudioTapState(
     var supportsFloat32 = false
     var samples = FloatArray(0)
     var equalizer: ParametricEqualizer? = null
+    var autoMixFilter: AutoMixDeckFilter? = null
     var pitchUnit: IosPitchAudioUnit? = null
+    var vocalIsolationUnit: IosVocalIsolationAudioUnit? = null
+    var vocalRemovalDsp: VocalRemovalDsp? = null
 
     fun process(sampleCount: Int) {
         val eq = equalizer ?: return
@@ -86,6 +91,23 @@ internal class IosAudioTapState(
         val gain = normalizationGain.value
         for (index in 0 until sampleCount) samples[index] *= gain
         eq.processPcmFloat(samples, sampleCount, gainDb)
+        autoMixFilter?.let { filter ->
+            filter.update(autoMixDsp.value)
+            filter.processPcmFloat(samples, sampleCount)
+        }
+        val targetVocal = vocalLevel.value.coerceIn(0f, 1f)
+        val frames = if (channelCount > 0) sampleCount / channelCount else 0
+        val neuralHandled =
+            if (frames > 0) {
+                vocalIsolationUnit?.processInPlace(samples, frames, targetVocal) == true
+            } else {
+                false
+            }
+        if (neuralHandled) {
+            vocalRemovalDsp?.resetIfActive()
+        } else {
+            vocalRemovalDsp?.processPcmFloat(samples, sampleCount, targetVocal)
+        }
         AudioSpectrumMeter.accept(samples, sampleCount, channelCount, sampleRate, eq.gainReductionDb.toFloat())
     }
 
@@ -93,6 +115,9 @@ internal class IosAudioTapState(
         configurationJob.cancel()
         pitchUnit?.close()
         pitchUnit = null
+        vocalIsolationUnit?.close()
+        vocalIsolationUnit = null
+        vocalRemovalDsp = null
     }
 }
 
@@ -104,6 +129,8 @@ internal fun installIosAudioProcessingTap(
     normalizationGain: StateFlow<Float>,
     pitch: StateFlow<Float>,
     pitchAvailable: MutableStateFlow<Boolean>,
+    autoMixDsp: StateFlow<AutoMixDeckDspState>,
+    vocalLevel: StateFlow<Float>,
     onReady: (Boolean) -> Unit,
 ) {
     asset.loadTracksWithMediaType(AVMediaTypeAudio) { tracks, error ->
@@ -125,7 +152,7 @@ internal fun installIosAudioProcessingTap(
             return@loadTracksWithMediaType
         }
         val tap =
-            createIosAudioProcessingTap(scope, normalizationGain, pitch, pitchAvailable) ?: run {
+            createIosAudioProcessingTap(scope, normalizationGain, pitch, pitchAvailable, autoMixDsp, vocalLevel) ?: run {
                 PlaybackEventLog.error(
                     PlaybackEventKind.PLAYER,
                     "AVFoundation could not create an audio processing tap",
@@ -150,8 +177,10 @@ private fun createIosAudioProcessingTap(
     normalizationGain: StateFlow<Float>,
     pitch: StateFlow<Float>,
     pitchAvailable: MutableStateFlow<Boolean>,
+    autoMixDsp: StateFlow<AutoMixDeckDspState>,
+    vocalLevel: StateFlow<Float>,
 ): MTAudioProcessingTapRef? {
-    val state = IosAudioTapState(scope, normalizationGain, pitch, pitchAvailable)
+    val state = IosAudioTapState(scope, normalizationGain, pitch, pitchAvailable, autoMixDsp, vocalLevel)
     val stableState = StableRef.create(state)
     return memScoped {
         val callbacks = alloc<MTAudioProcessingTapCallbacks>()
@@ -213,6 +242,8 @@ private fun prepareIosAudioTap(
     state.supportsFloat32 = format.mBitsPerChannel == 32u && format.mFormatFlags and kAudioFormatFlagIsFloat != 0u
     state.samples = FloatArray(frames * channels)
     state.equalizer = ParametricEqualizer(state.sampleRate, channels)
+    state.autoMixFilter = AutoMixDeckFilter(state.sampleRate.toDouble(), channels)
+    state.vocalRemovalDsp = VocalRemovalDsp(state.sampleRate.toDouble(), channels)
     val details =
         mapOf(
             "tapSampleRate" to format.mSampleRate.toString(),
@@ -228,6 +259,8 @@ private fun prepareIosAudioTap(
     }
     state.pitchUnit?.close()
     state.pitchUnit = null
+    state.vocalIsolationUnit?.close()
+    state.vocalIsolationUnit = null
     state.pitchAvailable.value = false
     if (state.supportsFloat32) {
         state.pitchUnit =
@@ -236,6 +269,20 @@ private fun prepareIosAudioTap(
             }
         state.pitchAvailable.value = state.pitchUnit != null
         if (state.pitchUnit == null) Logger.e("MusicPlayer", "Unable to initialize iOS pitch audio unit")
+        val neuralUnit = IosVocalIsolationAudioUnit.create(processingFormat, frames)
+        state.vocalIsolationUnit = neuralUnit
+        state.scope.launch {
+            PlaybackEventLog.info(
+                PlaybackEventKind.PLAYER,
+                "iOS Sing engine initialized",
+                details =
+                    mapOf(
+                        "neuralSingReady" to (neuralUnit != null).toString(),
+                        "neuralSingHighQuality" to (neuralUnit?.isHighQualityModel == true).toString(),
+                        "neuralSingLatencyFrames" to (neuralUnit?.reportedLatencyFrames ?: 0).toString(),
+                    ),
+            )
+        }
     }
 }
 
@@ -244,12 +291,16 @@ private fun unprepareIosAudioTap(tap: MTAudioProcessingTapRef?) {
     val state = audioTapState(tap) ?: return
     state.pitchUnit?.close()
     state.pitchUnit = null
+    state.vocalIsolationUnit?.close()
+    state.vocalIsolationUnit = null
+    state.vocalRemovalDsp = null
     state.pitchAvailable.value = false
     state.sampleRate = 0
     state.channelCount = 0
     state.maxFrames = 0
     state.samples = FloatArray(0)
     state.equalizer = null
+    state.autoMixFilter = null
 }
 
 @OptIn(ExperimentalForeignApi::class)
@@ -265,6 +316,10 @@ private fun processIosAudioTap(
     val framesOut = numberFramesOut ?: return
     val sourceFlags = flagsOut ?: return
     val state = audioTapState(tap) ?: return
+    if (processingFlags and kMTAudioProcessingTapFlag_StartOfStream != 0u) {
+        state.vocalIsolationUnit?.reset()
+        state.vocalRemovalDsp?.reset()
+    }
     val pitchUnit = state.pitchUnit
     val pitch = state.pitch.value
     val status: OSStatus =

@@ -89,6 +89,7 @@ import com.metrolist.shared.playback.findPlaybackHttpStatusCode
 import com.metrolist.shared.playback.hasSameStructure
 import com.metrolist.shared.playback.isRecommendationGeneratedQueueSource
 import com.metrolist.shared.playback.observePlaybackCheckpoints
+import com.metrolist.shared.playback.AutoMixTransitionStore
 import com.metrolist.shared.playback.playbackCrossfadeDurationMs
 import com.metrolist.shared.playback.shouldPlayAfterSongChange
 import com.metrolist.shared.playback.shouldSkipAfterPlaybackFailure
@@ -2169,7 +2170,7 @@ object PlayerState {
                 snapshotFlow {
                     Triple(
                         crossfadeEnabled to crossfadeDuration,
-                        Settings.shared.crossfadeGapless to repeatMode,
+                        Settings.shared.crossfadeGapless to (repeatMode to Settings.shared.autoMixEnabled),
                         Triple(sleepTimerStopAfterCurrentSong, sleepTimerFadeOut, deviceConnect.isActive),
                     )
                 },
@@ -2194,24 +2195,45 @@ object PlayerState {
                     }
                     val gapless =
                         Settings.shared.crossfadeGapless && songsShareAlbum(currentTrack, next)
-                    val threshold =
-                        if (crossfadeEnabled) {
-                            playbackCrossfadeDurationMs(
-                                enabled = true,
-                                preserveSameAlbumGapless = Settings.shared.crossfadeGapless,
-                                sameAlbum = gapless,
-                                configuredDurationMs = (crossfadeDuration * 1000f).toLong(),
-                                outgoingDurationMs = (dur / speed).toLong(),
-                                incomingDurationMs = ((next.duration?.times(1000L) ?: dur) / speed).toLong(),
+                    val autoMixPlan =
+                        if (Settings.shared.autoMixEnabled && !gapless) {
+                            AutoMixTransitionStore.planTransition(
+                                outgoing = currentTrack,
+                                incoming = next,
+                                outgoingDurationMs = dur,
+                                incomingDurationMs = next.duration?.times(1_000L) ?: dur,
                             )
                         } else {
-                            0L
+                            null
                         }
-                    player.setTransitionSampling(player.currentPlaybackInstanceId, threshold, threshold + TRANSITION_PREPARATION_LEAD_MS)
-                    if (remaining in 1L..(threshold + TRANSITION_PREPARATION_LEAD_MS) &&
-                        pos > DESKTOP_PRELOAD_MIN_POSITION_MS && repeatMode != RepeatMode.ONE
+                    val threshold =
+                        autoMixPlan?.let { (it.fadeDurationMs / speed).toLong().coerceAtLeast(1L) }
+                            ?: if (crossfadeEnabled) {
+                                playbackCrossfadeDurationMs(
+                                    enabled = true,
+                                    preserveSameAlbumGapless = Settings.shared.crossfadeGapless,
+                                    sameAlbum = gapless,
+                                    configuredDurationMs = (crossfadeDuration * 1000f).toLong(),
+                                    outgoingDurationMs = (dur / speed).toLong(),
+                                    incomingDurationMs = ((next.duration?.times(1000L) ?: dur) / speed).toLong(),
+                                )
+                            } else {
+                                0L
+                            }
+                    val transitionStartRemainingMs =
+                        autoMixPlan?.let { desktopRemainingOutputMs(it.outgoingStartMs, dur, speed) } ?: threshold
+                    val prepareWithinMs = transitionStartRemainingMs + TRANSITION_PREPARATION_LEAD_MS
+                    player.setTransitionSampling(
+                        player.currentPlaybackInstanceId,
+                        transitionStartRemainingMs,
+                        prepareWithinMs,
+                    )
+                    if (
+                        remaining in 1L..prepareWithinMs &&
+                        pos > DESKTOP_PRELOAD_MIN_POSITION_MS &&
+                        repeatMode != RepeatMode.ONE
                     ) {
-                        transitions.nearEnd(next, gapless, threshold)
+                        transitions.nearEnd(next, gapless, threshold, autoMixPlan)
                     }
                 }
         }

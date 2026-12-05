@@ -37,7 +37,9 @@ import com.metrolist.shared.settings.desktopDefaultOpenTabs
 import com.metrolist.shared.settings.isDesktopMac
 import com.metrolist.shared.settings.normalizeDefaultOpenTab
 import com.metrolist.shared.settings.updateDefaultOpenTab
+import com.metrolist.shared.ui.components.LocalAppDeviceType
 import com.metrolist.shared.ui.icons.MetrolistIcons
+import com.metrolist.shared.ui.utils.AppDeviceType
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
 
@@ -156,6 +158,43 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                 checked = settings.dynamicTheme,
                 enabled = settings.materialYouEnabled && !matugenActive,
             ) { settings.dynamicTheme = it }
+            val detectedDeviceLabel =
+                stringResource(
+                    when (LocalAppDeviceType.current) {
+                        AppDeviceType.IPAD -> Res.string.device_type_ipad
+                        AppDeviceType.IPHONE -> Res.string.device_type_iphone
+                        AppDeviceType.ANDROID -> Res.string.device_type_android
+                        AppDeviceType.DESKTOP -> Res.string.device_type_desktop
+                    },
+                )
+            switch(
+                id = "blurredAppBackground",
+                title = stringResource(Res.string.blurred_app_background),
+                description = stringResource(Res.string.blurred_app_background_description, detectedDeviceLabel),
+                checked = settings.blurredAppBackground,
+            ) { settings.blurredAppBackground = it }
+            inlineSlider(
+                id = "blurredAppBackgroundTransparency",
+                title = stringResource(Res.string.blurred_app_background_transparency),
+                description = stringResource(Res.string.blurred_app_background_transparency_desc),
+                valueLabel = "${(settings.blurredAppBackgroundTransparency * 100f).roundToInt()}%",
+                value = settings.blurredAppBackgroundTransparency,
+                defaultValue = settings.defaultValue(settings::blurredAppBackgroundTransparency),
+                range = 0f..1f,
+                steps = 19,
+                enabled = settings.blurredAppBackground,
+            ) { settings.blurredAppBackgroundTransparency = it.coerceIn(0f, 1f) }
+            inlineSlider(
+                id = "blurredAppBackgroundBlur",
+                title = stringResource(Res.string.blurred_app_background_blur),
+                description = stringResource(Res.string.blurred_app_background_blur_desc),
+                valueLabel = "${(settings.blurredAppBackgroundBlur * 100f).roundToInt()}%",
+                value = settings.blurredAppBackgroundBlur,
+                defaultValue = settings.defaultValue(settings::blurredAppBackgroundBlur),
+                range = 0f..1f,
+                steps = 19,
+                enabled = settings.blurredAppBackground,
+            ) { settings.blurredAppBackgroundBlur = it.coerceIn(0f, 1f) }
             choice(
                 id = "paletteStyle",
                 title = stringResource(Res.string.theme_palette_style),
@@ -426,6 +465,21 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                     settings.defaultOpenTab =
                         normalizeDefaultOpenTab(settings.defaultOpenTab, settings.showBottomNavHome, settings.showBottomNavSearch, it)
                 }
+                if (SettingsPageId.AI_ASSISTANT in host.availablePages) {
+                    switch(
+                        id = "showAiTab",
+                        title = stringResource(Res.string.ai_assistant_title),
+                        description = stringResource(Res.string.ai_assistant_show_nav_tab_desc),
+                        checked = settings.aiAssistantEnabled && settings.aiAssistantShowNavTab,
+                    ) { enabled ->
+                        if (enabled) {
+                            settings.aiAssistantEnabled = true
+                            settings.aiAssistantShowNavTab = true
+                        } else {
+                            settings.aiAssistantShowNavTab = false
+                        }
+                    }
+                }
                 val tabChoices =
                     buildList {
                         if (settings.showBottomNavHome) add(SettingsChoice("HOME", stringResource(Res.string.home)))
@@ -659,8 +713,8 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                         enabled = settings.castEnabled,
                         description = stringResource(Res.string.settings_player_control_summary),
                     ) { settings.showPlayerCastButton = it }
-                    videoPlaybackSettings(host)
                 }
+                videoPlaybackSettings(host)
                 switch(
                     id = "showPlayerVideoButton",
                     title = stringResource(Res.string.show_player_video_button),
@@ -737,6 +791,49 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                     choices = playerBackgroundChoices,
                     selectedChoiceId = selectedBackground.name,
                 ) { settings.playerBackgroundStyle = PlayerBackgroundStyle.valueOf(it) }
+                val lyricsDeviceProfileLabel =
+                    stringResource(
+                        when (LocalAppDeviceType.current) {
+                            AppDeviceType.IPAD -> Res.string.lyrics_device_profile_ipad
+                            AppDeviceType.IPHONE -> Res.string.lyrics_device_profile_iphone
+                            AppDeviceType.ANDROID -> Res.string.lyrics_device_profile_android
+                            AppDeviceType.DESKTOP -> Res.string.lyrics_device_profile_desktop
+                        },
+                    )
+                switch(
+                    id = "lyricsFrostedArtworkBackground",
+                    title = stringResource(Res.string.lyrics_frosted_artwork_background),
+                    description = stringResource(Res.string.lyrics_frosted_artwork_background_desc, lyricsDeviceProfileLabel),
+                    checked = settings.lyricsFrostedArtworkBackground,
+                ) { settings.lyricsFrostedArtworkBackground = it }
+                inlineSlider(
+                    id = "lyricsFrostedArtworkTransparency",
+                    title = stringResource(Res.string.lyrics_frosted_artwork_transparency),
+                    description = stringResource(Res.string.lyrics_frosted_artwork_transparency_desc),
+                    valueLabel = "${(settings.lyricsFrostedArtworkTransparency * 100f).roundToInt()}%",
+                    value = settings.lyricsFrostedArtworkTransparency,
+                    defaultValue = settings.defaultValue(settings::lyricsFrostedArtworkTransparency),
+                    range = 0f..1f,
+                    steps = 19,
+                    enabled = settings.lyricsFrostedArtworkBackground,
+                ) { settings.lyricsFrostedArtworkTransparency = it.coerceIn(0f, 1f) }
+                inlineSlider(
+                    id = "lyricsFrostedArtworkBlur",
+                    title = stringResource(Res.string.lyrics_frosted_artwork_blur),
+                    description = stringResource(Res.string.lyrics_frosted_artwork_blur_desc),
+                    valueLabel = "${(settings.lyricsFrostedArtworkBlur * 100f).roundToInt()}%",
+                    value = settings.lyricsFrostedArtworkBlur,
+                    defaultValue = settings.defaultValue(settings::lyricsFrostedArtworkBlur),
+                    range = 0f..1f,
+                    steps = 19,
+                    enabled = settings.lyricsFrostedArtworkBackground,
+                ) { settings.lyricsFrostedArtworkBlur = it.coerceIn(0f, 1f) }
+                switch(
+                    id = "artworkAutoCenter",
+                    title = stringResource(Res.string.artwork_auto_center),
+                    description = stringResource(Res.string.artwork_auto_center_desc),
+                    checked = settings.artworkAutoCenter,
+                ) { settings.artworkAutoCenter = it }
             }
             group("progress", stringResource(Res.string.progress_bar)) {
                 choice(

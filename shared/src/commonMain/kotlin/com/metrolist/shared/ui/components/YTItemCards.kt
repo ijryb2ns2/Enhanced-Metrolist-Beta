@@ -350,6 +350,7 @@ fun SongListItem(
                         contentDescription = null,
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop,
+                        alignment = Alignment.TopCenter,
                     )
                 }
             }
@@ -567,6 +568,7 @@ fun YTGridItem(
                         contentDescription = null,
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop,
+                        alignment = Alignment.TopCenter,
                     )
                 } else {
                     Icon(
@@ -844,6 +846,7 @@ fun YTListItem(
                         contentDescription = null,
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop,
+                        alignment = Alignment.TopCenter,
                     )
                 }
                 if (item is AlbumItem && onAlbumPlay != null) {
@@ -1229,7 +1232,12 @@ fun Artwork(
                 } else if (isPlaylistArtwork) {
                     PlaylistCoverImage(thumbnail, Modifier.fillMaxSize())
                 } else if (thumbnail != null) {
-                    AsyncImage(thumbnail, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    AsyncImage(
+                        thumbnail,
+                        Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop,
+                        alignment = Alignment.TopCenter,
+                    )
                 } else if (icon != null) {
                     Icon(
                         icon,

@@ -7,6 +7,7 @@ package com.metrolist.desktop.ui.screens.settings
 
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -95,7 +96,9 @@ import com.metrolist.shared.spotifyimport.SpotifyImportManager
 import com.metrolist.shared.state.GlobalYouTube
 import com.metrolist.shared.state.applyContentRegion
 import com.metrolist.shared.state.contentCountryCodes
+import com.metrolist.shared.ui.components.AppArtworkBackdrop
 import com.metrolist.shared.ui.components.Dialog
+import com.metrolist.shared.ui.components.LocalAppArtworkBackdropActive
 import com.metrolist.shared.ui.navigation.Screen
 import com.metrolist.shared.ui.settings.LyricsSettingsPreview
 import com.metrolist.shared.ui.settings.SettingsChangeEffect
@@ -390,7 +393,14 @@ fun SettingsOverlay(colorScheme: ColorScheme) {
             colors = CardDefaults.cardColors(containerColor = colorScheme.surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
         ) {
-            SharedSettingsScreen(
+            Box(Modifier.fillMaxSize()) {
+                if (LocalAppArtworkBackdropActive.current) {
+                    AppArtworkBackdrop(
+                        thumbnailUrl = PlayerState.currentTrack?.thumbnail,
+                        modifier = Modifier.matchParentSize(),
+                    )
+                }
+                SharedSettingsScreen(
                 host =
                     SharedSettingsHost(
                         platform = SettingsPlatform.DESKTOP,
@@ -583,6 +593,7 @@ fun SettingsOverlay(colorScheme: ColorScheme) {
                     ),
                 modifier = Modifier.fillMaxSize(),
             )
+            }
         }
     }
 }

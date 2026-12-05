@@ -31,6 +31,7 @@ enum class SettingsPlatform {
 enum class SettingsPageId {
     APPEARANCE,
     APPEARANCE_NAVIGATION,
+    AI_ASSISTANT,
     PLAYER,
     PLAYER_QUEUE,
     CONTENT,

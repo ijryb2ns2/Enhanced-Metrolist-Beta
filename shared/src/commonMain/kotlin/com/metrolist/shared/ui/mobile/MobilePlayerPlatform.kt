@@ -22,7 +22,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.metrolist.shared.api.artwork.YouTubeCanvasClip
 import com.metrolist.shared.api.lyrics.LyricsUtils
+import com.metrolist.shared.cast.CastState
 import com.metrolist.shared.db.MusicDatabase
+import com.metrolist.shared.deviceconnect.DeviceConnectManager
 import com.metrolist.shared.db.entities.KIND_DOWNLOAD
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.listen_together
@@ -39,6 +41,7 @@ import com.metrolist.shared.settings.BlockedContent
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.state.SongLikeState
 import com.metrolist.shared.ui.components.AlertDialog
+import com.metrolist.shared.ui.components.ConnectedDevicesContent
 import com.metrolist.shared.ui.components.ModalBottomSheet
 import com.metrolist.shared.ui.components.ModalSheetState
 import com.metrolist.shared.ui.components.PlayerMenuAction
@@ -76,6 +79,9 @@ internal class MobilePlayerPlatform(
     private val listenTogether: ListenTogetherManager,
     private val touchExplorationEnabled: Boolean,
     private val shareLyrics: @Composable (PlayerViewModel) -> ((String) -> Unit)?,
+    private val deviceConnectManager: DeviceConnectManager? = null,
+    private val deviceConnectContext: Any? = null,
+    private val onRequestDeviceConnectPermission: () -> Unit = {},
 ) : PlayerPlatform {
     @Composable
     override fun lyricsShareAction(viewModel: PlayerViewModel): ((String) -> Unit)? = shareLyrics(viewModel)
@@ -92,7 +98,11 @@ internal class MobilePlayerPlatform(
     }
 
     @Composable
-    override fun isDeviceConnectActive() = false
+    override fun isDeviceConnectActive(): Boolean {
+        val manager = deviceConnectManager ?: return false
+        val state by manager.remote.state.collectAsState()
+        return state.sessionId != null
+    }
 
     @Composable
     override fun isTouchExplorationEnabled() = touchExplorationEnabled
@@ -197,7 +207,12 @@ internal class MobilePlayerPlatform(
                                 speed = playbackState.playbackSpeed,
                                 pitch = playbackState.playbackPitch,
                                 onSpeedChange = controller::setPlaybackSpeed,
-                                onPitchChange = if (playbackState.isPitchProcessingAvailable) controller::setPlaybackPitch else null,
+                                onPitchChange =
+                                    if (playbackState.isPitchProcessingAvailable || Settings.shared.varispeed) {
+                                        controller::setPlaybackPitch
+                                    } else {
+                                        null
+                                    },
                                 speedEnabled = !inRoom,
                                 varispeed = Settings.shared.varispeed,
                                 onDone = onBack,
@@ -225,7 +240,12 @@ internal class MobilePlayerPlatform(
                             speed = playbackState.playbackSpeed,
                             pitch = playbackState.playbackPitch,
                             onSpeedChange = controller::setPlaybackSpeed,
-                            onPitchChange = if (playbackState.isPitchProcessingAvailable) controller::setPlaybackPitch else null,
+                            onPitchChange =
+                                if (playbackState.isPitchProcessingAvailable || Settings.shared.varispeed) {
+                                    controller::setPlaybackPitch
+                                } else {
+                                    null
+                                },
                             speedEnabled = !inRoom,
                             varispeed = Settings.shared.varispeed,
                             onDone = {
@@ -255,7 +275,7 @@ internal class MobilePlayerPlatform(
             }
         }
         MenuSheet(onDismiss, sheetState = menuSheetState) {
-            MediaMenuSheetContent(
+            val baseModel =
                 songMediaMenuModel(
                     song = song,
                     deleteUploadAction = deleteUploadAction,
@@ -281,34 +301,39 @@ internal class MobilePlayerPlatform(
                     isPlayerMenu = true,
                     onShowDetails = onShowSongDetails,
                     additionalActions =
-                        extraActions +
-                            listOfNotNull(
-                                equalizerMenuAction(
-                                    onOpen = {
-                                        scope.launch {
-                                            if (menuSheetState.hide()) showEqualizer = true
-                                        }
-                                    },
-                                    showDescription = false,
-                                ),
-                                tempoPitchMenuAction(varispeed = Settings.shared.varispeed) { showTempoPitch = true },
-                                playerSession?.takeUnless { isGuest }?.let {
-                                    PlayerMenuAction(
-                                        icon = MetrolistIcons.Outlined.Bedtime,
-                                        title = stringResource(Res.string.sleep_timer),
-                                        onClick = { showSleepTimer = true },
-                                    )
+                        listOfNotNull(
+                            equalizerMenuAction(
+                                onOpen = {
+                                    scope.launch {
+                                        if (menuSheetState.hide()) showEqualizer = true
+                                    }
                                 },
-                                PlayerMenuAction(
-                                    icon = MetrolistIcons.Outlined.Group,
-                                    title = stringResource(Res.string.listen_together),
-                                    onClick = {
-                                        onDismiss()
-                                        onNavigateToListenTogether()
-                                    },
-                                ).takeIf { Settings.shared.listenTogetherEnabled },
+                                showDescription = false,
                             ),
-                ),
+                            tempoPitchMenuAction(varispeed = Settings.shared.varispeed) { showTempoPitch = true },
+                            playerSession?.takeUnless { isGuest }?.let {
+                                PlayerMenuAction(
+                                    icon = MetrolistIcons.Outlined.Bedtime,
+                                    title = stringResource(Res.string.sleep_timer),
+                                    onClick = { showSleepTimer = true },
+                                )
+                            },
+                            PlayerMenuAction(
+                                icon = MetrolistIcons.Outlined.Group,
+                                title = stringResource(Res.string.listen_together),
+                                onClick = {
+                                    onDismiss()
+                                    onNavigateToListenTogether()
+                                },
+                            ).takeIf { Settings.shared.listenTogetherEnabled },
+                        ),
+                )
+            MediaMenuSheetContent(
+                if (extraActions.isNotEmpty()) {
+                    baseModel.copy(actionGroups = listOf(extraActions) + baseModel.actionGroups)
+                } else {
+                    baseModel
+                },
             )
         }
     }
@@ -395,7 +420,46 @@ internal class MobilePlayerPlatform(
         onDismiss: () -> Unit,
         onNavigateToIntegrations: () -> Unit,
     ) {
-        LaunchedEffect(Unit) { onDismiss() }
+        val manager = deviceConnectManager
+        if (manager == null) {
+            LaunchedEffect(Unit) { onDismiss() }
+            return
+        }
+        val deviceState by manager.state.collectAsState()
+        val playbackState by manager.remote.state.collectAsState()
+        val scope = rememberCoroutineScope()
+        LaunchedEffect(manager) {
+            manager.refreshPairingState()
+            if (Settings.shared.deviceConnectEnabled && !manager.state.value.enabled) {
+                manager.restoreIfEnabled(deviceConnectContext ?: Unit)
+            }
+        }
+        ModalBottomSheet(
+            onDismissRequest = onDismiss,
+            sheetState = rememberModalSheetState(),
+            modifier = Modifier.fillMaxHeight(),
+        ) {
+            ConnectedDevicesContent(
+                devices = emptyList(),
+                castState = CastState(),
+                onDeviceClick = {},
+                onDisconnectCast = {},
+                onClose = onDismiss,
+                modifier = Modifier.fillMaxHeight(),
+                deviceState = deviceState,
+                syncState = playbackState,
+                onEnableDeviceConnect = {
+                    if (deviceState.requiresPermission) {
+                        onRequestDeviceConnectPermission()
+                    } else {
+                        scope.launch { manager.enable(deviceConnectContext ?: Unit) }
+                    }
+                },
+                onTransferTo = manager.remote::transferTo,
+                permissionRequired = deviceState.requiresPermission,
+                onOpenIntegrations = onNavigateToIntegrations,
+            )
+        }
     }
 
     @Composable

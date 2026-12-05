@@ -125,10 +125,11 @@ class DeviceConnectRemote(
     }
 
     fun attach(playback: DeviceConnectPlaybackPort) {
+        if (port === playback) return
+        port = playback
         enqueue {
-            if (port === playback) return@enqueue
+            if (port !== playback) return@enqueue
             cancelApply()
-            port = playback
             playback.setExternalReportingEnabled(enabled = !isFollowing, session = canonical?.playback?.scrobbleSession)
             _state.value = _state.value.copy(playbackAvailable = true)
             canonical?.let { applyCanonical(it) }
@@ -218,6 +219,7 @@ class DeviceConnectRemote(
 
     fun transferTo(deviceId: String) {
         enqueue {
+            // Local return pulls the live controller snapshot; peer-to-peer handoffs stay push-only.
             if (deviceId == localDeviceId()) pullBack() else startTransfer(deviceId)
         }
     }
@@ -703,8 +705,9 @@ class DeviceConnectRemote(
         sender: String,
         command: DcPlaybackCommand,
         expectedQueue: Long,
+        allowQueueExtension: Boolean = true,
     ) {
-        val current = canonical ?: return
+        var current = canonical ?: return
         if ((command.isQueueIndexed() && expectedQueue != current.queueRevision) ||
             (command.action == DcPlaybackAction.REPLACE_CURRENT && command.expectedTrackRevision != current.trackRevision) ||
             (
@@ -715,6 +718,31 @@ class DeviceConnectRemote(
             commandError(sender, DcSyncError.STALE_QUEUE)
             if (sender != localDeviceId()) sendSnapshot(sender)
             return
+        }
+        if (allowQueueExtension && command.action == DcPlaybackAction.NEXT &&
+            !current.playback.finite && current.playback.repeatMode == DcRepeatMode.OFF &&
+            current.playback.queue.currentIndex == current.playback.queue.displayedItems.lastIndex
+        ) {
+            val playbackPort = port
+            if (playbackPort != null) {
+                extendJob?.takeIf { it.isActive }?.join()
+                observeLocal(forceTrackChanged = false)
+                current = canonical ?: return
+                if (!current.playback.finite && current.playback.repeatMode == DcRepeatMode.OFF &&
+                    current.playback.queue.currentIndex == current.playback.queue.displayedItems.lastIndex
+                ) {
+                    val sessionId = current.sessionId
+                    val revision = current.revision
+                    val extended =
+                        playbackPort.extendQueue {
+                            port === playbackPort &&
+                                canonical?.sessionId == sessionId &&
+                                canonical?.revision == revision
+                        }
+                    if (extended != null) observeLocal(forceTrackChanged = false)
+                    current = canonical ?: return
+                }
+            }
         }
         val base = current.playback.copy(positionMs = targetPosition(current))
         val change =
@@ -885,7 +913,7 @@ class DeviceConnectRemote(
             } else {
                 DcPlaybackCommand(DcPlaybackAction.NEXT)
             }
-        handleCommand(localDeviceId(), command, current.queueRevision)
+        handleCommand(localDeviceId(), command, current.queueRevision, allowQueueExtension = false)
     }
 
     private fun startTicker() {

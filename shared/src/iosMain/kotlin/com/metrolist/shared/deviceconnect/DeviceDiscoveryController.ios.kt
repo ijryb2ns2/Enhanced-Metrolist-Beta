@@ -5,13 +5,16 @@ package com.metrolist.shared.deviceconnect
 import com.metrolist.shared.utils.Logger
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.ObjCSignatureOverride
+import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.toKString
+import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import platform.Foundation.NSData
 import platform.Foundation.NSNetService
+import platform.Foundation.create
 import platform.Foundation.NSNetServiceDelegateProtocol
 import platform.Foundation.NSRunLoop
 import platform.Foundation.NSRunLoopCommonModes
@@ -55,22 +58,54 @@ actual class DeviceDiscoveryController actual constructor(
     private val onError: (message: String, throwable: Throwable?) -> Unit,
     private val onClosed: () -> Unit,
     private val onFailure: () -> Unit,
+    private val onPermissionRequired: () -> Unit,
 ) {
     private var browser: nw_browser_t = null
     private var onFound: (DiscoveredDevice) -> Unit = {}
     private var onLost: (DiscoveredDevice) -> Unit = {}
     private val devices = mutableMapOf<String, DiscoveredDevice>()
     private val resolvers = mutableMapOf<String, Resolver>()
+    private var registeredService: BonjourRegistration? = null
 
-    // Registration stays off until iOS Device Connect crypto exists; onError here would mark discovery failed.
     actual fun registerService(
         deviceId: String,
         deviceName: String,
         port: Int,
         deviceType: DeviceConnectDeviceType,
-    ) {}
+    ) {
+        dispatch_async(dispatch_get_main_queue()) {
+            registeredService?.stop()
+            registeredService = null
+            val txtRecord = deviceConnectDiscoveryTxtRecords(deviceId, deviceName, deviceType).toDnsSdTxtRecord()
+            val data = txtRecord.usePinned { NSData.create(it.addressOf(0), txtRecord.size.toULong()) }
+            val name = "metrolist-${deviceId.take(48)}"
+            val service = NSNetService("local.", DeviceConnectManager.SERVICE_TYPE, name, port)
+            val registration = BonjourRegistration(
+                onPublished = { Logger.i("DeviceDiscoveryController", "iOS Bonjour service registered: $name") },
+                onError = { message ->
+                    onError(message, null)
+                    onFailure()
+                },
+            )
+            registration.attach(service)
+            if (!service.setTXTRecordData(data)) {
+                registration.stop()
+                onError("Could not encode iOS Bonjour TXT records.", null)
+                onFailure()
+                return@dispatch_async
+            }
+            registeredService = registration
+            service.scheduleInRunLoop(NSRunLoop.mainRunLoop, NSRunLoopCommonModes)
+            service.publish()
+        }
+    }
 
-    actual suspend fun unregisterService() {}
+    actual suspend fun unregisterService() {
+        withContext(Dispatchers.Main) {
+            registeredService?.stop()
+            registeredService = null
+        }
+    }
 
     actual fun startDiscovery(
         onFound: (DiscoveredDevice) -> Unit,
@@ -93,6 +128,7 @@ actual class DeviceDiscoveryController actual constructor(
                 // Other waiting errors clear on their own once a network path returns.
                 val denied =
                     state == nw_browser_state_waiting && error != null && nw_error_get_error_code(error) == DNS_SERVICE_ERR_POLICY_DENIED
+                if (browser === created && denied) onPermissionRequired()
                 if (browser === created && (state == nw_browser_state_failed || denied)) {
                     fail("iOS Bonjour discovery unavailable (error ${error?.let(::nw_error_get_error_code)}).")
                 }
@@ -143,9 +179,56 @@ actual class DeviceDiscoveryController actual constructor(
     }
 
     actual suspend fun close() {
+        unregisterService()
         stopDiscovery()
         onClosed()
     }
+}
+
+private class BonjourRegistration(
+    private val onPublished: () -> Unit,
+    private val onError: (String) -> Unit,
+) : NSObject(), NSNetServiceDelegateProtocol {
+    private var service: NSNetService? = null
+    private var active = true
+
+    fun attach(service: NSNetService) {
+        this.service = service
+        service.delegate = this
+    }
+
+    fun stop() {
+        active = false
+        service?.let {
+            it.delegate = null
+            it.stop()
+        }
+        service = null
+    }
+
+    override fun netServiceDidPublish(sender: NSNetService) {
+        if (active && sender === service) onPublished()
+    }
+
+    @ObjCSignatureOverride
+    override fun netService(
+        sender: NSNetService,
+        didNotPublish: Map<Any?, *>,
+    ) {
+        if (!active || sender !== service) return
+        onError("iOS Bonjour service registration failed.")
+        stop()
+    }
+}
+
+private fun Map<String, String>.toDnsSdTxtRecord(): ByteArray {
+    var record = byteArrayOf()
+    forEach { (key, value) ->
+        val entry = "$key=$value".encodeToByteArray()
+        require(entry.size <= 255) { "Bonjour TXT record entry is too large" }
+        record += byteArrayOf(entry.size.toByte()) + entry
+    }
+    return record
 }
 
 private class Resolver(

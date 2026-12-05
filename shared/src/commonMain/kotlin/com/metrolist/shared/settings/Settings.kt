@@ -16,6 +16,9 @@ import com.metrolist.shared.auth.hasSupportedYouTubeAuthCookie
 import com.metrolist.shared.backup.AutoBackupFrequency
 import com.metrolist.shared.constants.ActiveLyricsAboveArtworkKey
 import com.metrolist.shared.constants.ActiveLyricsTextPositionKey
+import com.metrolist.shared.constants.AiAssistantEnabledKey
+import com.metrolist.shared.constants.AiAssistantShowNavTabKey
+import com.metrolist.shared.constants.AiAssistantUseAppleModelKey
 import com.metrolist.shared.constants.AiSlopBlocklistCacheKey
 import com.metrolist.shared.constants.AiSlopBlocklistUpdatedAtKey
 import com.metrolist.shared.constants.AlbumFilter
@@ -42,16 +45,27 @@ import com.metrolist.shared.constants.AppleMusicArtistVideoResolutionKey
 import com.metrolist.shared.constants.AppleMusicArtistVideosKey
 import com.metrolist.shared.constants.ArtistNameAliasesJsonKey
 import com.metrolist.shared.constants.AudioBoostDbKey
+import com.metrolist.shared.constants.AudioQueueExcludeVideosKey
 import com.metrolist.shared.constants.AudioTrackPlaybackParamsKey
 import com.metrolist.shared.constants.AutoBackupEnabledKey
 import com.metrolist.shared.constants.AutoBackupFrequencyKey
 import com.metrolist.shared.constants.AutoBackupLastSuccessEpochKey
 import com.metrolist.shared.constants.AutoInstallUpdatesKey
+import com.metrolist.shared.constants.AutoMixBarsKey
+import com.metrolist.shared.constants.AutoMixEffectKey
+import com.metrolist.shared.constants.AutoMixEnabledKey
+import com.metrolist.shared.constants.AutoMixEqModeKey
+import com.metrolist.shared.constants.AutoMixOverridesJsonKey
+import com.metrolist.shared.constants.AutoMixPresetKey
+import com.metrolist.shared.constants.AutoMixVolumeCurveKey
 import com.metrolist.shared.constants.AutoPureBlackKey
 import com.metrolist.shared.constants.BlockAiSlopArtistsKey
 import com.metrolist.shared.constants.BlockedArtistsUndoHintShownKey
 import com.metrolist.shared.constants.BlockedSongsUndoHintShownKey
 import com.metrolist.shared.constants.BlockedUsersUndoHintShownKey
+import com.metrolist.shared.constants.BlurredAppBackgroundBlurKey
+import com.metrolist.shared.constants.BlurredAppBackgroundKey
+import com.metrolist.shared.constants.BlurredAppBackgroundTransparencyKey
 import com.metrolist.shared.constants.CacheWholeSongWhilePlayingKey
 import com.metrolist.shared.constants.CachedCollectionSortDirectionKey
 import com.metrolist.shared.constants.CachedCollectionSortKey
@@ -148,6 +162,9 @@ import com.metrolist.shared.constants.ListenTogetherServerMetadataKey
 import com.metrolist.shared.constants.LoudnessLevelKey
 import com.metrolist.shared.constants.LyricsActiveByRealTimingKey
 import com.metrolist.shared.constants.LyricsAlwaysShowBackgroundLinesKey
+import com.metrolist.shared.constants.LyricsFrostedArtworkBackgroundKey
+import com.metrolist.shared.constants.LyricsFrostedArtworkBlurKey
+import com.metrolist.shared.constants.LyricsFrostedArtworkTransparencyKey
 import com.metrolist.shared.constants.LyricsNeutralColorKey
 import com.metrolist.shared.constants.LyricsOpenRouterOAuthKey
 import com.metrolist.shared.constants.LyricsOpenRouterOAuthSessionKey
@@ -380,6 +397,13 @@ class Settings(
     var materialYouEnabled by preference(true)
     var uiEnhancements by preference(true)
     var dynamicTheme by preference(true)
+    var blurredAppBackground by preference(BlurredAppBackgroundKey, false)
+    var blurredAppBackgroundTransparency by preference(BlurredAppBackgroundTransparencyKey, 0.80f)
+    var blurredAppBackgroundBlur by preference(BlurredAppBackgroundBlurKey, 0.20f)
+    var lyricsFrostedArtworkBackground by preference(LyricsFrostedArtworkBackgroundKey, true)
+    var lyricsFrostedArtworkTransparency by preference(LyricsFrostedArtworkTransparencyKey, 0.62f)
+    var lyricsFrostedArtworkBlur by preference(LyricsFrostedArtworkBlurKey, 0.30f)
+    var artworkAutoCenter by preference(true)
     var themeMode by preference(ThemeMode.AUTO)
     var autoPureBlack by preference(AutoPureBlackKey, false)
     var selectedThemeColor by preference(0L)
@@ -521,6 +545,15 @@ class Settings(
     var crossfadeEnabled by preference(false)
     var crossfadeDuration by preference(10f)
     var crossfadeGapless by preference(true)
+    var vocalControlEnabled by preference(true)
+    var vocalControlDefaultLevel by preference(0.0f)
+    var autoMixEnabled by preference(AutoMixEnabledKey, false)
+    var autoMixPreset by preference(AutoMixPresetKey, "AUTO")
+    var autoMixBars by preference(AutoMixBarsKey, 4)
+    var autoMixVolumeCurve by preference(AutoMixVolumeCurveKey, "SMOOTH_CROSSFADE")
+    var autoMixEqMode by preference(AutoMixEqModeKey, "CENTER_BASS_SWAP")
+    var autoMixEffect by preference(AutoMixEffectKey, "NONE")
+    var autoMixOverridesJson by preference(AutoMixOverridesJsonKey, "")
     var sponsorBlockEnabled by preference(SponsorBlockEnabledKey, false)
     var skipSilence by preference(false)
     var skipSilenceInstant by preference(false)
@@ -650,6 +683,10 @@ class Settings(
     var showBottomNavHome by preference(ShowBottomNavHomeKey, true)
     var showBottomNavSearch by preference(ShowBottomNavSearchKey, true)
     var showBottomNavLibrary by preference(ShowBottomNavLibraryKey, true)
+    var aiAssistantEnabled by preference(AiAssistantEnabledKey, false)
+    var aiAssistantShowNavTab by preference(AiAssistantShowNavTabKey, true)
+    var aiAssistantUseAppleModel by preference(AiAssistantUseAppleModelKey, true)
+    var audioQueueExcludeVideos by preference(AudioQueueExcludeVideosKey, true)
     var speedDialArtworkRefreshTimes by blobPreference(SpeedDialArtworkRefreshTimesKey)
     var speedDialSurprisePinned by preference(SpeedDialSurprisePinnedKey, false)
 

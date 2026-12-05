@@ -1,0 +1,387 @@
+name: Build iOS IPA (GitHub macOS)
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Primary macOS runner pool to try first
+        required: false
+        default: macos-26
+        type: choice
+        options:
+          - macos-26
+          - macos-15
+          - macos-latest
+
+concurrency:
+  group: ios-ipa-fast-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  attempt-1:
+    name: Build iOS IPA (Apple Silicon - macos-26 / Xcode 26+)
+    runs-on: ${{ inputs.runner || 'macos-26' }}
+    timeout-minutes: 60
+    outputs:
+      failure_kind: ${{ steps.classify.outputs.failure_kind }}
+    env:
+      CONFIGURATION: Release
+      ORG_GRADLE_PROJECT_metrolist.verifyPackaging: "false"
+      ORG_GRADLE_PROJECT_org.gradle.workers.max: "2"
+    steps:
+      - name: Select Xcode 26+ (iOS 26 SDK)
+        id: select_xcode
+        run: |
+          set -euo pipefail
+          ls -d /Applications/Xcode*.app || true
+          BEST_XCODE=""
+          BEST_SDK=0
+          for app in /Applications/Xcode*.app; do
+            [ -d "$app/Contents/Developer" ] || continue
+            sdk_ver="$(DEVELOPER_DIR="$app/Contents/Developer" xcrun --sdk iphoneos --show-sdk-version 2>/dev/null || echo "0")"
+            sdk_major="${sdk_ver%%.*}"
+            echo "Found $app -> iOS SDK $sdk_ver"
+            if [[ "$sdk_major" =~ ^[0-9]+$ ]] && [ "$sdk_major" -gt "$BEST_SDK" ]; then
+              BEST_SDK="$sdk_major"
+              BEST_XCODE="$app"
+            fi
+          done
+          if [ -z "$BEST_XCODE" ] || [ "$BEST_SDK" -lt 26 ]; then
+            echo "ERROR: No Xcode with iOS 26+ SDK found (best was iOS $BEST_SDK); falling back to next runner." >&2
+            exit 1
+          fi
+          sudo xcode-select -s "$BEST_XCODE/Contents/Developer"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Prepare CI Gradle (JDK 25.0.5.1+ & cache)
+        uses: ./.github/actions/prepare-ci-gradle
+        with:
+          cache-scope: ios-package-arm64-26-1
+          persist-configuration-cache: 'false'
+
+      - name: Configure fast Gradle & Kotlin/Native memory
+        run: |
+          java -version
+          TOTAL_MEM_GB="$(( $(sysctl -n hw.memsize) / 1024 / 1024 / 1024 ))"
+          if [ "$TOTAL_MEM_GB" -ge 14 ]; then
+            HEAP_GB=10
+            GC_FLAG="-XX:+UseParallelGC"
+          elif [ "$TOTAL_MEM_GB" -ge 12 ]; then
+            HEAP_GB=9
+            GC_FLAG="-XX:+UseParallelGC"
+          else
+            HEAP_GB=6
+            GC_FLAG="-XX:+UseG1GC"
+          fi
+          echo "Detected ${TOTAL_MEM_GB}GB RAM ($(uname -m)); setting Gradle + kotlin.native.jvmargs heap = ${HEAP_GB}g (${GC_FLAG})"
+          echo "GRADLE_HEAP_GB=$HEAP_GB" >> "$GITHUB_ENV"
+          echo "GRADLE_GC_FLAG=$GC_FLAG" >> "$GITHUB_ENV"
+
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}"
+          cat > "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties" <<EOF
+          org.gradle.jvmargs=-Xmx${HEAP_GB}g -XX:MaxMetaspaceSize=1536m ${GC_FLAG} -Dfile.encoding=UTF-8
+          org.gradle.workers.max=2
+          org.gradle.parallel=true
+          org.gradle.configuration-cache=false
+          kotlin.native.jvmargs=-Xmx${HEAP_GB}g ${GC_FLAG}
+          kotlin.daemon.jvmargs=-Xmx${HEAP_GB}g ${GC_FLAG}
+          kotlin.native.binary.enableReleaseBinaryCache=true
+          kotlin.internal.native.enableReleaseBinaryCache=true
+          EOF
+          cat "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
+
+      - name: Cache Kotlin Native
+        uses: actions/cache@v4
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ runner.arch }}-xcode26-${{ hashFiles('**/*.gradle.kts', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'shared/src/iosMain/cinterop/**') }}
+          restore-keys: |
+            konan-${{ runner.os }}-${{ runner.arch }}-xcode26-
+            konan-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Validate resources and iOS build scripts
+        id: validate
+        run: |
+          python3 scripts/check_compose_resource_escapes.py
+          bash -n scripts/build_ios.sh
+          python3 scripts/test_build_ios.py
+
+      - name: Compile iOS Release Framework
+        id: compile_framework
+        run: |
+          chmod +x gradlew scripts/build_ios.sh scripts/ios_version.sh
+          ./gradlew :shared:linkReleaseFrameworkIosArm64 \
+            "-Dorg.gradle.jvmargs=-Xmx${GRADLE_HEAP_GB}g -XX:MaxMetaspaceSize=1536m ${GRADLE_GC_FLAG} -Dfile.encoding=UTF-8" \
+            "-Pkotlin.native.jvmargs=-Xmx${GRADLE_HEAP_GB}g ${GRADLE_GC_FLAG}" \
+            "-Dkotlin.daemon.jvm.options=-Xmx${GRADLE_HEAP_GB}g" \
+            -Pkotlin.native.binary.enableReleaseBinaryCache=true \
+            -Pkotlin.internal.native.enableReleaseBinaryCache=true \
+            --no-configuration-cache
+
+      - name: Build Unsigned iOS IPA
+        id: build_ipa
+        run: |
+          ./scripts/build_ios.sh --ipa
+          ls -lh dist/Metrolist.ipa
+
+      - name: Classify failure type
+        id: classify
+        if: failure()
+        run: |
+          if [ "${{ steps.validate.outcome }}" = "failure" ] || [ "${{ steps.compile_framework.outcome }}" = "failure" ] || [ "${{ steps.build_ipa.outcome }}" = "failure" ]; then
+            echo "failure_kind=code" >> "$GITHUB_OUTPUT"
+          else
+            echo "failure_kind=infra" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload Metrolist.ipa Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Metrolist-iOS-IPA
+          path: dist/Metrolist.ipa
+          if-no-files-found: error
+          retention-days: 14
+
+  attempt-2-fallback:
+    name: Auto-Retry IPA (Apple Silicon - macos-15 / Xcode 26+)
+    needs: attempt-1
+    if: ${{ always() && needs.attempt-1.result != 'success' && needs.attempt-1.outputs.failure_kind != 'code' }}
+    runs-on: macos-15
+    timeout-minutes: 60
+    outputs:
+      failure_kind: ${{ steps.classify.outputs.failure_kind }}
+    env:
+      CONFIGURATION: Release
+      ORG_GRADLE_PROJECT_metrolist.verifyPackaging: "false"
+      ORG_GRADLE_PROJECT_org.gradle.workers.max: "2"
+    steps:
+      - name: Select Xcode 26+ (iOS 26 SDK)
+        id: select_xcode
+        run: |
+          set -euo pipefail
+          ls -d /Applications/Xcode*.app || true
+          BEST_XCODE=""
+          BEST_SDK=0
+          for app in /Applications/Xcode*.app; do
+            [ -d "$app/Contents/Developer" ] || continue
+            sdk_ver="$(DEVELOPER_DIR="$app/Contents/Developer" xcrun --sdk iphoneos --show-sdk-version 2>/dev/null || echo "0")"
+            sdk_major="${sdk_ver%%.*}"
+            echo "Found $app -> iOS SDK $sdk_ver"
+            if [[ "$sdk_major" =~ ^[0-9]+$ ]] && [ "$sdk_major" -gt "$BEST_SDK" ]; then
+              BEST_SDK="$sdk_major"
+              BEST_XCODE="$app"
+            fi
+          done
+          if [ -z "$BEST_XCODE" ] || [ "$BEST_SDK" -lt 26 ]; then
+            echo "ERROR: No Xcode with iOS 26+ SDK found (best was iOS $BEST_SDK); falling back to next runner." >&2
+            exit 1
+          fi
+          sudo xcode-select -s "$BEST_XCODE/Contents/Developer"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Prepare CI Gradle (JDK 25.0.5.1+ & cache)
+        uses: ./.github/actions/prepare-ci-gradle
+        with:
+          cache-scope: ios-package-arm64-15-2
+          persist-configuration-cache: 'false'
+
+      - name: Configure fast Gradle & Kotlin/Native memory
+        run: |
+          java -version
+          TOTAL_MEM_GB="$(( $(sysctl -n hw.memsize) / 1024 / 1024 / 1024 ))"
+          if [ "$TOTAL_MEM_GB" -ge 14 ]; then
+            HEAP_GB=10
+            GC_FLAG="-XX:+UseParallelGC"
+          elif [ "$TOTAL_MEM_GB" -ge 12 ]; then
+            HEAP_GB=9
+            GC_FLAG="-XX:+UseParallelGC"
+          else
+            HEAP_GB=6
+            GC_FLAG="-XX:+UseG1GC"
+          fi
+          echo "Detected ${TOTAL_MEM_GB}GB RAM ($(uname -m)); setting Gradle + kotlin.native.jvmargs heap = ${HEAP_GB}g (${GC_FLAG})"
+          echo "GRADLE_HEAP_GB=$HEAP_GB" >> "$GITHUB_ENV"
+          echo "GRADLE_GC_FLAG=$GC_FLAG" >> "$GITHUB_ENV"
+
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}"
+          cat > "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties" <<EOF
+          org.gradle.jvmargs=-Xmx${HEAP_GB}g -XX:MaxMetaspaceSize=1536m ${GC_FLAG} -Dfile.encoding=UTF-8
+          org.gradle.workers.max=2
+          org.gradle.parallel=true
+          org.gradle.configuration-cache=false
+          kotlin.native.jvmargs=-Xmx${HEAP_GB}g ${GC_FLAG}
+          kotlin.daemon.jvmargs=-Xmx${HEAP_GB}g ${GC_FLAG}
+          kotlin.native.binary.enableReleaseBinaryCache=true
+          kotlin.internal.native.enableReleaseBinaryCache=true
+          EOF
+          cat "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
+
+      - name: Cache Kotlin Native
+        uses: actions/cache@v4
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ runner.arch }}-xcode26-${{ hashFiles('**/*.gradle.kts', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'shared/src/iosMain/cinterop/**') }}
+          restore-keys: |
+            konan-${{ runner.os }}-${{ runner.arch }}-xcode26-
+            konan-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Validate resources and iOS build scripts
+        id: validate
+        run: |
+          python3 scripts/check_compose_resource_escapes.py
+          bash -n scripts/build_ios.sh
+          python3 scripts/test_build_ios.py
+
+      - name: Compile iOS Release Framework
+        id: compile_framework
+        run: |
+          chmod +x gradlew scripts/build_ios.sh scripts/ios_version.sh
+          ./gradlew :shared:linkReleaseFrameworkIosArm64 \
+            "-Dorg.gradle.jvmargs=-Xmx${GRADLE_HEAP_GB}g -XX:MaxMetaspaceSize=1536m ${GRADLE_GC_FLAG} -Dfile.encoding=UTF-8" \
+            "-Pkotlin.native.jvmargs=-Xmx${GRADLE_HEAP_GB}g ${GRADLE_GC_FLAG}" \
+            "-Dkotlin.daemon.jvm.options=-Xmx${GRADLE_HEAP_GB}g" \
+            -Pkotlin.native.binary.enableReleaseBinaryCache=true \
+            -Pkotlin.internal.native.enableReleaseBinaryCache=true \
+            --no-configuration-cache
+
+      - name: Build Unsigned iOS IPA
+        id: build_ipa
+        run: |
+          ./scripts/build_ios.sh --ipa
+          ls -lh dist/Metrolist.ipa
+
+      - name: Classify failure type
+        id: classify
+        if: failure()
+        run: |
+          if [ "${{ steps.validate.outcome }}" = "failure" ] || [ "${{ steps.compile_framework.outcome }}" = "failure" ] || [ "${{ steps.build_ipa.outcome }}" = "failure" ]; then
+            echo "failure_kind=code" >> "$GITHUB_OUTPUT"
+          else
+            echo "failure_kind=infra" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload Metrolist.ipa Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Metrolist-iOS-IPA
+          path: dist/Metrolist.ipa
+          if-no-files-found: error
+          retention-days: 14
+
+  attempt-3-fallback:
+    name: Auto-Retry IPA (Fallback - macos-latest / Xcode 26+)
+    needs: [attempt-1, attempt-2-fallback]
+    if: ${{ always() && needs.attempt-1.result != 'success' && needs.attempt-2-fallback.result != 'success' && needs.attempt-1.outputs.failure_kind != 'code' && needs.attempt-2-fallback.outputs.failure_kind != 'code' }}
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      CONFIGURATION: Release
+      ORG_GRADLE_PROJECT_metrolist.verifyPackaging: "false"
+      ORG_GRADLE_PROJECT_org.gradle.workers.max: "2"
+    steps:
+      - name: Select Xcode 26+ (iOS 26 SDK)
+        run: |
+          set -euo pipefail
+          ls -d /Applications/Xcode*.app || true
+          BEST_XCODE=""
+          BEST_SDK=0
+          for app in /Applications/Xcode*.app; do
+            [ -d "$app/Contents/Developer" ] || continue
+            sdk_ver="$(DEVELOPER_DIR="$app/Contents/Developer" xcrun --sdk iphoneos --show-sdk-version 2>/dev/null || echo "0")"
+            sdk_major="${sdk_ver%%.*}"
+            echo "Found $app -> iOS SDK $sdk_ver"
+            if [[ "$sdk_major" =~ ^[0-9]+$ ]] && [ "$sdk_major" -gt "$BEST_SDK" ]; then
+              BEST_SDK="$sdk_major"
+              BEST_XCODE="$app"
+            fi
+          done
+          if [ -z "$BEST_XCODE" ] || [ "$BEST_SDK" -lt 26 ]; then
+            echo "ERROR: No Xcode with iOS 26+ SDK found (best was iOS $BEST_SDK)." >&2
+            exit 1
+          fi
+          sudo xcode-select -s "$BEST_XCODE/Contents/Developer"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Prepare CI Gradle (JDK 25.0.5.1+ & cache)
+        uses: ./.github/actions/prepare-ci-gradle
+        with:
+          cache-scope: ios-package-fallback-3
+          persist-configuration-cache: 'false'
+
+      - name: Configure fast Gradle & Kotlin/Native memory
+        run: |
+          java -version
+          TOTAL_MEM_GB="$(( $(sysctl -n hw.memsize) / 1024 / 1024 / 1024 ))"
+          if [ "$TOTAL_MEM_GB" -ge 14 ]; then
+            HEAP_GB=10
+            GC_FLAG="-XX:+UseParallelGC"
+          elif [ "$TOTAL_MEM_GB" -ge 12 ]; then
+            HEAP_GB=9
+            GC_FLAG="-XX:+UseParallelGC"
+          else
+            HEAP_GB=6
+            GC_FLAG="-XX:+UseG1GC"
+          fi
+          echo "Detected ${TOTAL_MEM_GB}GB RAM ($(uname -m)); setting Gradle + kotlin.native.jvmargs heap = ${HEAP_GB}g (${GC_FLAG})"
+          echo "GRADLE_HEAP_GB=$HEAP_GB" >> "$GITHUB_ENV"
+          echo "GRADLE_GC_FLAG=$GC_FLAG" >> "$GITHUB_ENV"
+
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}"
+          cat > "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties" <<EOF
+          org.gradle.jvmargs=-Xmx${HEAP_GB}g -XX:MaxMetaspaceSize=1536m ${GC_FLAG} -Dfile.encoding=UTF-8
+          org.gradle.workers.max=2
+          org.gradle.parallel=true
+          org.gradle.configuration-cache=false
+          kotlin.native.jvmargs=-Xmx${HEAP_GB}g ${GC_FLAG}
+          kotlin.daemon.jvmargs=-Xmx${HEAP_GB}g ${GC_FLAG}
+          kotlin.native.binary.enableReleaseBinaryCache=true
+          kotlin.internal.native.enableReleaseBinaryCache=true
+          EOF
+
+      - name: Validate resources and iOS build scripts
+        run: |
+          python3 scripts/check_compose_resource_escapes.py
+          bash -n scripts/build_ios.sh
+          python3 scripts/test_build_ios.py
+
+      - name: Compile iOS Release Framework
+        run: |
+          chmod +x gradlew scripts/build_ios.sh scripts/ios_version.sh
+          ./gradlew :shared:linkReleaseFrameworkIosArm64 \
+            "-Dorg.gradle.jvmargs=-Xmx${GRADLE_HEAP_GB}g -XX:MaxMetaspaceSize=1536m ${GRADLE_GC_FLAG} -Dfile.encoding=UTF-8" \
+            "-Pkotlin.native.jvmargs=-Xmx${GRADLE_HEAP_GB}g ${GRADLE_GC_FLAG}" \
+            "-Dkotlin.daemon.jvm.options=-Xmx${GRADLE_HEAP_GB}g" \
+            -Pkotlin.native.binary.enableReleaseBinaryCache=true \
+            -Pkotlin.internal.native.enableReleaseBinaryCache=true \
+            --no-configuration-cache
+
+      - name: Build Unsigned iOS IPA
+        run: |
+          ./scripts/build_ios.sh --ipa
+          ls -lh dist/Metrolist.ipa
+
+      - name: Upload Metrolist.ipa Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Metrolist-iOS-IPA
+          path: dist/Metrolist.ipa
+          if-no-files-found: error
+          retention-days: 14

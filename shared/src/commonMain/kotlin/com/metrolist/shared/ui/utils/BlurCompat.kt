@@ -10,6 +10,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 internal expect val renderEffectBlurSupported: Boolean
+internal expect val animatedCoverUsesNativePlatformView: Boolean
 
 fun supportsNativeBlur(): Boolean = renderEffectBlurSupported
 

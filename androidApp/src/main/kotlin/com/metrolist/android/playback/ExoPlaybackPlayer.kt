@@ -135,6 +135,7 @@ private const val RELEASE_STATS_TIMEOUT_MS = 2_000L
 private const val MUSIC_VIDEO_TAG = "MusicVideo"
 private const val RESTART_CURRENT_ITEM_THRESHOLD_MS = 5_000L
 private const val SWITCH_READY_BUFFER_MS = 500L
+private const val AUTOMIX_READY_BUFFER_MS = 2_500L
 private const val SWITCH_RETARGET_THRESHOLD_MS = 100L
 private const val MAX_SWITCH_RETARGETS = 3
 private const val STATE_UPDATE_INTERVAL_MS = 100L
@@ -652,6 +653,8 @@ class ExoPlaybackPlayer(
     private var sleepTimerGain = 1f
     private var transitionGain = 1f
     private var nextTransitionGain = 0f
+    @Volatile
+    private var scheduledCrossfadeStartPositionMs: Long? = null
 
     private val _currentSong = MutableStateFlow<SongItem?>(null)
     private val _isPlaying = MutableStateFlow(false)
@@ -969,7 +972,7 @@ class ExoPlaybackPlayer(
             snapshotFlow {
                 Triple(
                     EqualizerProfiles.configuration,
-                    Settings.shared.skipSilence to Settings.shared.crossfadeEnabled,
+                    Settings.shared.skipSilence to (Settings.shared.crossfadeEnabled || Settings.shared.autoMixEnabled),
                     Settings.shared.audioNormalization to Settings.shared.loudnessLevel,
                 )
             }.combine(AudioSpectrumMeter.hasConsumers) { _, _ -> Unit }
@@ -1002,7 +1005,12 @@ class ExoPlaybackPlayer(
                     _playbackSpeed,
                 ) { playing, wantsPlayback, state, visible, speed ->
                     Triple(shouldSamplePlaybackProgress(playing, wantsPlayback, state), visible, speed)
-                }.combine(snapshotFlow { Settings.shared.crossfadeEnabled to Settings.shared.crossfadeDuration }) { playback, crossfade ->
+                }.combine(
+                    snapshotFlow {
+                        (Settings.shared.crossfadeEnabled || Settings.shared.autoMixEnabled) to
+                            Settings.shared.crossfadeDuration
+                    },
+                ) { playback, crossfade ->
                     playback to crossfade
                 }.collectLatest { (playback, crossfade) ->
                     val (sampleProgress, visible, speed) = playback
@@ -1017,6 +1025,7 @@ class ExoPlaybackPlayer(
                                 playbackSpeed = speed,
                                 crossfadeEnabled = crossfade.first,
                                 crossfadeDurationMs = (crossfade.second * 1_000f).toLong().coerceAtLeast(1_000L),
+                                scheduledStartPositionMs = scheduledCrossfadeStartPositionMs,
                             )
                         delay(pollIntervalMs.milliseconds)
                         updateProgressState(reportSample = true)
@@ -1707,6 +1716,7 @@ class ExoPlaybackPlayer(
         positionMs: Long,
         playbackSong: SongItem?,
         sourceSong: SongItem?,
+        scheduledStartPositionMs: Long?,
         onFailure: (Throwable) -> Unit,
     ): AndroidPlaybackPlayer.PlaybackPreloadToken? =
         withContext(Dispatchers.Main.immediate) {
@@ -1732,10 +1742,11 @@ class ExoPlaybackPlayer(
             if (currentInstance != expectedCurrentPlaybackInstanceId || currentResource?.videoId != expectedCurrentVideoId) {
                 return@withContext null
             }
+            scheduledCrossfadeStartPositionMs = scheduledStartPositionMs?.coerceAtLeast(0L)
             if (startPaused && positionMs == 0L && !resource.hasVideo && !resource.isLive &&
                 currentResource?.hasVideo == false && currentResource?.isLive == false &&
                 (
-                    !Settings.shared.crossfadeEnabled ||
+                    (!Settings.shared.crossfadeEnabled && !Settings.shared.autoMixEnabled) ||
                         (Settings.shared.crossfadeGapless && songsShareAlbum(queue.currentSong(), queue.peekNext()))
                 )
             ) {
@@ -1777,6 +1788,14 @@ class ExoPlaybackPlayer(
                     null
                 }
             }
+            val automixGapless =
+                Settings.shared.crossfadeGapless && songsShareAlbum(queue.currentSong(), queue.peekNext())
+            val switchReadyBufferMs =
+                if (Settings.shared.autoMixEnabled && !automixGapless) {
+                    AUTOMIX_READY_BUFFER_MS
+                } else {
+                    SWITCH_READY_BUFFER_MS
+                }
             val separateAudioSession = Build.MANUFACTURER.equals("Xiaomi", ignoreCase = true)
             // A PCM preload can move system effects off an offloaded track sharing its session.
             if (!separateAudioSession && (offloadRequested() || audioTrackConfigurations[exo]?.offload == true)) {
@@ -1784,7 +1803,7 @@ class ExoPlaybackPlayer(
             }
             val candidate =
                 createPlayer(
-                    bufferForPlaybackMs = SWITCH_READY_BUFFER_MS.toInt(),
+                    bufferForPlaybackMs = switchReadyBufferMs.toInt(),
                     role = AndroidPlaybackPlayerRole.SECONDARY,
                     // Xiaomi can stall a shared session after a muted preload idles in the background.
                     audioSessionId =
@@ -1880,7 +1899,12 @@ class ExoPlaybackPlayer(
                             MediaPreparationResult.Ready -> {
                                 while (
                                     candidate.playbackState == Player.STATE_READY && !loadFailure.isCompleted &&
-                                    !hasSwitchBuffer(candidate.bufferedPosition, candidate.currentPosition, candidate.duration)
+                                    !hasSwitchBuffer(
+                                        candidate.bufferedPosition,
+                                        candidate.currentPosition,
+                                        candidate.duration,
+                                        switchReadyBufferMs,
+                                    )
                                 ) {
                                     delay(50L.milliseconds)
                                 }
@@ -2023,6 +2047,10 @@ class ExoPlaybackPlayer(
         applyPlaybackGains()
     }
 
+    override fun setScheduledCrossfadeStartPosition(positionMs: Long?) {
+        scheduledCrossfadeStartPositionMs = positionMs?.coerceAtLeast(0L)
+    }
+
     private fun setPlaybackParameters(
         player: ExoPlayer,
         parameters: PlaybackParameters,
@@ -2059,7 +2087,7 @@ class ExoPlaybackPlayer(
                     skipSilence = Settings.shared.skipSilence,
                     speed = parameters.speed,
                     pitch = parameters.pitch,
-                    crossfade = Settings.shared.crossfadeEnabled,
+                    crossfade = Settings.shared.crossfadeEnabled || Settings.shared.autoMixEnabled,
                     meterActive = AudioSpectrumMeter.hasConsumers.value,
                     audioResourceAvailable = resource != null,
                     outputFailed = offloadFailed,
@@ -2218,6 +2246,7 @@ class ExoPlaybackPlayer(
     }
 
     private fun cancelNextInternal(preserveTransitionGain: Boolean = false) {
+        scheduledCrossfadeStartPositionMs = null
         nextGeneration++
         val playlistIndex = nextPlaylistIndex
         val isPlayingPreload = playlistIndex in 0 until exo.mediaItemCount && playlistIndex == exo.currentMediaItemIndex
@@ -4080,8 +4109,9 @@ private fun hasSwitchBuffer(
     bufferedPositionMs: Long,
     targetPositionMs: Long,
     durationMs: Long,
+    minimumBufferMs: Long = SWITCH_READY_BUFFER_MS,
 ): Boolean =
-    bufferedPositionMs - targetPositionMs >= SWITCH_READY_BUFFER_MS ||
+    bufferedPositionMs - targetPositionMs >= minimumBufferMs ||
         (durationMs >= 0L && bufferedPositionMs >= durationMs)
 
 private fun setVideoTrackEnabled(

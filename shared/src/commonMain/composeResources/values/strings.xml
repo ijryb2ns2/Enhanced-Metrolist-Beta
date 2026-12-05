@@ -1012,6 +1012,30 @@
     <string name="song_artwork_colors">Colors from song artwork</string>
     <!-- Translators: Supporting text beneath the song artwork colors option in the settings. -->
     <string name="song_artwork_colors_description">Override app colors with the current song artwork when available</string>
+    <!-- Translators: Switch title in Appearance settings for displaying a frosted, blurred backdrop of the playing song's album art across app screens. -->
+    <string name="blurred_app_background">Blurred album background</string>
+    <!-- Translators: Supporting text beneath the blurred album background switch in Appearance settings. %1$s is the detected device type (e.g. iPad, iPhone, Android, Desktop). -->
+    <string name="blurred_app_background_description">Show a frosted, blurred backdrop of the currently playing song\u0027s artwork on Home, Settings, and other screens (Device: %1$s)</string>
+    <!-- Translators: Detected device type label for iPad. -->
+    <string name="device_type_ipad">iPad</string>
+    <!-- Translators: Detected device type label for iPhone. -->
+    <string name="device_type_iphone">iPhone</string>
+    <!-- Translators: Detected device type label for Android. -->
+    <string name="device_type_android">Android</string>
+    <!-- Translators: Detected device type label for Desktop. -->
+    <string name="device_type_desktop">Desktop</string>
+    <!-- Translators: Switch title enabling a translucent frosted-glass album artwork background while lyrics are open. -->
+    <string name="lyrics_frosted_artwork_background">Frosted artwork lyrics background</string>
+    <!-- Translators: Supporting description beneath the frosted artwork lyrics background switch. %1$s is the detected device and orientation profile. -->
+    <string name="lyrics_frosted_artwork_background_desc">Replace solid lyrics backgrounds with translucent frosted-glass album artwork, tuned automatically for your device (%1$s)</string>
+    <!-- Translators: Device profile label shown for iPad landscape mode in lyrics background settings. -->
+    <string name="lyrics_device_profile_ipad">iPad landscape</string>
+    <!-- Translators: Device profile label shown for iPhone portrait mode in lyrics background settings. -->
+    <string name="lyrics_device_profile_iphone">iPhone portrait</string>
+    <!-- Translators: Device profile label shown for Android devices in lyrics background settings. -->
+    <string name="lyrics_device_profile_android">Android</string>
+    <!-- Translators: Device profile label shown for Desktop devices in lyrics background settings. -->
+    <string name="lyrics_device_profile_desktop">Desktop</string>
     <!-- Translators: Switch label in the desktop Appearance settings. Matugen is the name of a program and should not be translated. -->
     <string name="matugen_colors">Matugen colors</string>
     <!-- Translators: Supporting text beneath the Matugen colors switch. Keep the file path unchanged. -->
@@ -3138,6 +3162,74 @@
     <string name="crossfade_gapless">Disable for gapless albums</string>
     <!-- Translators: Supporting text beneath the crossfade gapless option in the settings. -->
     <string name="crossfade_gapless_desc">Don\u0027t crossfade if the album is gapless</string>
+    <!-- Translators: Switch label for DJ-style automatic song mixing in Playback > Sound settings. -->
+    <string name="automix">AutoMix</string>
+    <!-- Translators: Supporting text beneath the AutoMix switch in Playback > Sound settings. -->
+    <string name="automix_desc">Beat-aware DJ transitions with automatic mix zone detection, volume curves, bass swap EQ, and filter effects</string>
+    <!-- Translators: Label for the default AutoMix preset style option. -->
+    <string name="automix_preset">Mix style</string>
+    <!-- Translators: Label for the default AutoMix transition bar length option. -->
+    <string name="automix_bars">Mix length</string>
+    <!-- Translators: Label for the AutoMix volume curve selector. -->
+    <string name="automix_volume">Volume</string>
+    <!-- Translators: Label for the AutoMix EQ bass swap selector. -->
+    <string name="automix_eq">EQ</string>
+    <!-- Translators: Label for the AutoMix filter effects selector. -->
+    <string name="automix_effects">Effects</string>
+    <!-- Translators: Action and modal title to edit the AutoMix transition between two songs. -->
+    <string name="automix_edit_transition">Edit transition</string>
+    <!-- Translators: Short badge shown beneath the Edit transition title. -->
+    <string name="automix_badge">AutoMix</string>
+    <!-- Translators: Preset name for automatic transition selection. -->
+    <string name="automix_preset_auto">Auto</string>
+    <!-- Translators: Preset name for smooth fade transition. -->
+    <string name="automix_preset_fade">Fade</string>
+    <!-- Translators: Preset name for rising filter transition. -->
+    <string name="automix_preset_rise">Rise</string>
+    <!-- Translators: Preset name for extended DJ blend transition. -->
+    <string name="automix_preset_blend">Blend</string>
+    <!-- Translators: Preset name for bar-aligned quick cut transition. -->
+    <string name="automix_preset_cut">Cut</string>
+    <!-- Translators: Volume curve option keeping both songs overlapped before fading out. -->
+    <string name="automix_volume_overlap">Overlap</string>
+    <!-- Translators: Volume curve option for smooth equal-power crossfade. -->
+    <string name="automix_volume_smooth">Smooth crossfade</string>
+    <!-- Translators: Volume curve option with gradual DJ S-curve incoming rise. -->
+    <string name="automix_volume_scurve">S-curve</string>
+    <!-- Translators: Volume curve option for crisp bar-aligned cut. -->
+    <string name="automix_volume_cut">Quick cut</string>
+    <!-- Translators: EQ mode option with no bass swap. -->
+    <string name="automix_eq_none">None</string>
+    <!-- Translators: EQ mode option swapping bass near the start of the mix. -->
+    <string name="automix_eq_start_bass_swap">Start bass swap</string>
+    <!-- Translators: EQ mode option swapping bass at the center of the mix. -->
+    <string name="automix_eq_center_bass_swap">Center bass swap</string>
+    <!-- Translators: EQ mode option swapping bass near the end of the mix. -->
+    <string name="automix_eq_end_bass_swap">End bass swap</string>
+    <!-- Translators: Filter effect option with no filter applied. -->
+    <string name="automix_effect_none">None</string>
+    <!-- Translators: Filter effect option applying a low-pass filter transition. -->
+    <string name="automix_effect_low_pass">Low pass filter</string>
+    <!-- Translators: Filter effect option applying a high-pass filter transition. -->
+    <string name="automix_effect_high_pass">High pass filter</string>
+    <!-- Translators: Filter effect option applying a DJ crossover filter sweep. -->
+    <string name="automix_effect_filter_sweep">Filter sweep</string>
+    <!-- Translators: Bar count label in the AutoMix transition editor. %1$d is the number of musical bars. -->
+    <string name="automix_n_bars">%1$d bars</string>
+    <!-- Translators: Tempo label in the AutoMix transition editor. %1$d is beats per minute. -->
+    <string name="automix_bpm">%1$d bpm</string>
+    <!-- Translators: Helper hint beneath the AutoMix waveform instructing the user they can drag to adjust the mix zone. -->
+    <string name="automix_drag_hint">Drag waveforms to adjust mix zone or tap Auto to align</string>
+    <!-- Translators: Label shown when there is no next song in the queue while opening the transition editor. -->
+    <string name="automix_next_track_placeholder">Next track in queue</string>
+    <!-- Translators: Short status badge in the AutoMix editor when both tracks are beat-matched. -->
+    <string name="automix_status_beat_matched">Beat-matched</string>
+    <!-- Translators: Short status badge in the AutoMix editor when transition aligns to a 4-bar phrase boundary. -->
+    <string name="automix_status_phrase_aligned">Phrase-aligned</string>
+    <!-- Translators: Short status badge in the AutoMix editor when both tracks are harmonically compatible on the Camelot wheel. -->
+    <string name="automix_status_harmonic">Harmonic</string>
+    <!-- Translators: Short status badge in the AutoMix editor when keys clash and transition is tightened automatically. -->
+    <string name="automix_status_key_clash">Key clash</string>
 
     <!-- Romanization Settings -->
     <!-- Translators: Option to show translations included with lyrics. -->
@@ -5850,4 +5942,62 @@
     <string name="diagnostics_unavailable" translatable="false">unavailable</string>
     <string name="diagnostics_android" translatable="false">Android</string>
     <string name="linux_audio_legacy_fallback">Metrolist uses PipeWire for audio on Linux. PipeWire is unavailable, so playback is using the legacy audio output. PulseAudio users can keep listening or switch to PipeWire.</string>
+    <string name="blurred_app_background_transparency">App glass transparency</string>
+    <string name="blurred_app_background_transparency_desc">Adjust how clearly the blurred album artwork shows through home and settings</string>
+    <string name="blurred_app_background_blur">App frosted glass blur</string>
+    <string name="blurred_app_background_blur_desc">Adjust the frosted glass blur intensity for app backgrounds</string>
+    <string name="lyrics_frosted_artwork_transparency">Lyrics glass transparency</string>
+    <string name="lyrics_frosted_artwork_transparency_desc">Adjust how bright and clear the album artwork appears behind lyrics</string>
+    <string name="lyrics_frosted_artwork_blur">Lyrics frosted glass blur</string>
+    <string name="lyrics_frosted_artwork_blur_desc">Adjust the frosted glass blur intensity behind lyrics</string>
+    <string name="automix_preview_loading">Preparing mix preview…</string>
+    <string name="automix_preview_no_next">Queue a next song to preview the transition</string>
+    <string name="mv_theater_loading">Loading music video…</string>
+    <string name="mv_theater_unavailable">Music video is unavailable for this track</string>
+    <string name="mv_theater_return_audio">Return to Audio</string>
+    <string name="mv_theater_retry">Retry</string>
+    <string name="vocal_control">Vocal control</string>
+    <string name="vocal_control_desc">Show a floating vocal volume slider on the lyrics screen to lower vocals for karaoke</string>
+    <string name="vocal_control_default_level">Default karaoke vocal level</string>
+    <string name="vocal_control_default_level_desc">Initial vocal volume when toggling karaoke mode on</string>
+    <string name="vocal_control_karaoke">Karaoke</string>
+    <string name="vocal_control_original">Original</string>
+    <string name="vocal_control_percent">Vocals %1$d%</string>
+    <string name="artwork_auto_center">Auto-center background subject</string>
+    <string name="artwork_auto_center_desc">Automatically detect faces or main subjects on album artwork and align them to the center</string>
+    <string name="ai_assistant_title">AI Music Assistant</string>
+    <string name="ai_assistant_tab">AI</string>
+    <string name="ai_assistant_settings_desc">Zero-quota on-device playlist DJ, taste analysis, and song finder</string>
+    <string name="ai_assistant_enable">Enable AI Music Assistant</string>
+    <string name="ai_assistant_enable_desc">Curate playlists, analyze listening taste, reorder queues, and find songs with no API key or quota</string>
+    <string name="ai_assistant_show_nav_tab">Show in main navigation bar</string>
+    <string name="ai_assistant_show_nav_tab_desc">Place AI alongside Home, Search, and Library on both iPhone bottom bar and iPad sidebar. When off, a sparkle shortcut appears in the top bar.</string>
+    <string name="ai_assistant_use_apple_model">Prefer Apple on-device AI</string>
+    <string name="ai_assistant_use_apple_model_desc">Use iOS 26 Apple Intelligence locally when available, with automatic 3.5s fallback to the ultra-fast built-in music engine if unavailable or unstable</string>
+    <string name="ai_assistant_engine_apple">Apple Intelligence · On-device · Zero quota</string>
+    <string name="ai_assistant_engine_builtin">Built-in Smart Engine · Zero quota</string>
+    <string name="ai_assistant_hero_title">Your Zero-Quota Music DJ</string>
+    <string name="ai_assistant_hero_subtitle">Describe a mood, analyze your listening DNA, reorder your queue, or find a song from a clue—no API key required.</string>
+    <string name="ai_assistant_input_placeholder">Ask for a mix, taste report, or song…</string>
+    <string name="ai_assistant_thinking">Curating playable tracks…</string>
+    <string name="ai_assistant_action_taste">Taste DNA</string>
+    <string name="ai_assistant_action_taste_desc">Analyze top artists &amp; picks</string>
+    <string name="ai_assistant_action_similar">Similar to Now</string>
+    <string name="ai_assistant_action_similar_desc">Extend current track vibe</string>
+    <string name="ai_assistant_action_latenight">Late Night Mix</string>
+    <string name="ai_assistant_action_latenight_desc">Dreamy R&amp;B &amp; synth vibes</string>
+    <string name="ai_assistant_action_reorder">DJ Queue Flow</string>
+    <string name="ai_assistant_action_reorder_desc">Smooth out current queue</string>
+    <string name="ai_assistant_play_all">Play All</string>
+    <string name="ai_assistant_add_queue">Queue</string>
+    <string name="ai_assistant_save_playlist">Save</string>
+    <string name="ai_assistant_apply_queue">Apply DJ Order</string>
+    <string name="ai_assistant_clear">Clear</string>
+    <string name="ai_assistant_saved_playlist">Saved playlist “%1$s” (%2$d tracks)</string>
+    <string name="ai_assistant_added_queue">Added %1$d tracks to queue</string>
+    <string name="ai_assistant_applied_queue">Applied DJ flow order to queue</string>
+    <string name="ai_assistant_tracks_count">%1$d tracks</string>
+    <string name="ai_assistant_plays_count">%1$d plays</string>
+    <string name="audio_queue_exclude_videos">Keep audio-only auto-play queue</string>
+    <string name="audio_queue_exclude_videos_desc">When you start playback from an audio-only song, exclude music videos and video versions from auto-loaded radio queues</string>
 </resources>

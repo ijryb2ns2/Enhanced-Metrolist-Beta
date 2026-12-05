@@ -112,6 +112,8 @@ import com.metrolist.shared.generated.resources.subscribers
 import com.metrolist.shared.generated.resources.total_views
 import com.metrolist.shared.model.ArtistItem
 import com.metrolist.shared.ui.components.ExpandableText
+import com.metrolist.shared.ui.components.appBackdropSurfaceColor
+import com.metrolist.shared.ui.components.appBackdropTopBarContainerColor
 import com.metrolist.shared.ui.components.images.AsyncImage
 import com.metrolist.shared.ui.components.loadingShimmer
 import com.metrolist.shared.ui.icons.MetrolistIcons
@@ -526,6 +528,7 @@ fun AboutArtistContent(
         }
         Box(Modifier.fillMaxSize()) {
             Scaffold(
+                containerColor = appBackdropSurfaceColor(),
                 topBar = {
                     TopAppBar(
                         title = { Text(artistName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -534,7 +537,10 @@ fun AboutArtistContent(
                                 Icon(MetrolistIcons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(Res.string.back))
                             }
                         },
-                        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
+                        colors =
+                            TopAppBarDefaults.topAppBarColors(
+                                containerColor = appBackdropTopBarContainerColor(MaterialTheme.colorScheme.surface),
+                            ),
                     )
                 },
             ) { padding ->

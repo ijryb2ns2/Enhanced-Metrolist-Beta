@@ -29,6 +29,7 @@ actual class DeviceDiscoveryController actual constructor(
     onError: (message: String, throwable: Throwable?) -> Unit,
     onClosed: () -> Unit,
     onFailure: () -> Unit,
+    onPermissionRequired: () -> Unit,
 ) {
     private val ctx = context as Context
     private val nsd = ctx.getSystemService(Context.NSD_SERVICE) as NsdManager

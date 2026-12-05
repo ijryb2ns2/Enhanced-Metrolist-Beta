@@ -316,14 +316,19 @@ import com.metrolist.shared.ui.LocalIsTv
 import com.metrolist.shared.ui.TokenLoginScreen
 import com.metrolist.shared.ui.YouTubeSyncSnackbar
 import com.metrolist.shared.ui.components.AlertDialog
+import com.metrolist.shared.ui.components.AppArtworkBackdrop
 import com.metrolist.shared.ui.components.BottomSheet
 import com.metrolist.shared.ui.components.DISMISSED_ANCHOR
 import com.metrolist.shared.ui.components.DynamicNotificationPill
 import com.metrolist.shared.ui.components.EXPANDED_ANCHOR
+import com.metrolist.shared.ui.components.LocalAppArtworkBackdropActive
 import com.metrolist.shared.ui.components.LocalDownloadedSongIds
 import com.metrolist.shared.ui.components.PopupContent
 import com.metrolist.shared.ui.components.PopupVisibility
 import com.metrolist.shared.ui.components.UnavailableSongSnackbar
+import com.metrolist.shared.ui.components.appBackdropScrolledTopBarContainerColor
+import com.metrolist.shared.ui.components.appBackdropSurfaceColor
+import com.metrolist.shared.ui.components.appBackdropTopBarContainerColor
 import com.metrolist.shared.ui.components.images.AsyncImage
 import com.metrolist.shared.ui.components.lyrics.LyricsTranslationSnackbar
 import com.metrolist.shared.ui.components.rememberBottomSheetState
@@ -1433,12 +1438,22 @@ fun MetrolistApp(
                                     }
                                 }
                             }
+                        val appBackdropThumbnail =
+                            currentSong?.thumbnail?.takeIf { Settings.shared.blurredAppBackground && it.isNotBlank() }
+                        val appBackdropActive = appBackdropThumbnail != null
+                        if (appBackdropActive) {
+                            AppArtworkBackdrop(
+                                thumbnailUrl = appBackdropThumbnail,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
                         CompositionLocalProvider(
                             LocalContentObscured provides (isInPipMode || contentObscured),
                             LocalFloatingNavBar provides useFloatingNavBar,
                             LocalPlayerExpanded provides isPlayerExpanded,
                             LocalPlayerExpandedOrExpanding provides isPlayerExpandedOrExpanding,
                             LocalImmersiveContent provides immersiveContent,
+                            LocalAppArtworkBackdropActive provides appBackdropActive,
                         ) {
                             MetrolistNavigationScaffold(
                                 navigator = navigator,
@@ -1446,7 +1461,10 @@ fun MetrolistApp(
                                 adaptiveLayout = adaptiveLayout,
                                 navigationSuiteType = navigationSuiteType,
                                 navigationVisible = shouldShowNavigationBar,
-                                containerColor = if (pureBlack) Color.Black else MaterialTheme.colorScheme.surface,
+                                containerColor =
+                                    appBackdropSurfaceColor(
+                                        if (pureBlack) Color.Black else MaterialTheme.colorScheme.surface,
+                                    ),
                                 onSearchLongClick = { navigator.navigate(Screen.Recognition) },
                                 floatingNavigation = useFloatingNavBar,
                                 onFloatingNavigationOccupiedHeightChanged = {
@@ -1652,17 +1670,21 @@ fun MetrolistApp(
                                                         colors =
                                                             TopAppBarDefaults.topAppBarColors(
                                                                 containerColor =
-                                                                    if (pureBlack) {
-                                                                        Color.Black
-                                                                    } else {
-                                                                        MaterialTheme.colorScheme.surfaceContainer
-                                                                    },
+                                                                    appBackdropTopBarContainerColor(
+                                                                        if (pureBlack) {
+                                                                            Color.Black
+                                                                        } else {
+                                                                            MaterialTheme.colorScheme.surfaceContainer
+                                                                        },
+                                                                    ),
                                                                 scrolledContainerColor =
-                                                                    if (pureBlack) {
-                                                                        Color.Black
-                                                                    } else {
-                                                                        MaterialTheme.colorScheme.surfaceContainer
-                                                                    },
+                                                                    appBackdropScrolledTopBarContainerColor(
+                                                                        if (pureBlack) {
+                                                                            Color.Black
+                                                                        } else {
+                                                                            MaterialTheme.colorScheme.surfaceContainer
+                                                                        },
+                                                                    ),
                                                                 titleContentColor = MaterialTheme.colorScheme.onSurface,
                                                                 actionIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                                                 navigationIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,

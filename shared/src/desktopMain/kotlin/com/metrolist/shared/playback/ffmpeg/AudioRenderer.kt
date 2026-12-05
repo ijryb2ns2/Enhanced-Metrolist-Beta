@@ -7,6 +7,8 @@ import com.metrolist.shared.equalizer.EqualizerProfiles
 import com.metrolist.shared.equalizer.MAX_AUDIO_BOOST_DB
 import com.metrolist.shared.equalizer.MIN_AUDIO_PREAMP_DB
 import com.metrolist.shared.equalizer.ParametricEqualizer
+import com.metrolist.shared.playback.VocalControlStore
+import com.metrolist.shared.playback.VocalRemovalDsp
 import com.metrolist.shared.playback.normalizationBoostPcm16
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.youtube.playback.PlaybackEventKind
@@ -105,6 +107,7 @@ class AudioRenderer internal constructor(
     private var closed = false
     private var tempoProcessor: AudioTempoProcessor? = null
     private val equalizer = ParametricEqualizer(sampleRate, channelCount)
+    private val vocalRemovalDsp = VocalRemovalDsp(sampleRate.toDouble(), channelCount)
     private val positionClock = AudioPositionClock(audioFormat.sampleRate)
     private val silenceSkipper = PcmSilenceSkipper(sampleRate, channelCount)
 
@@ -469,7 +472,8 @@ class AudioRenderer internal constructor(
         outputBoostDb: Double,
     ): ByteArray {
         val count = data.size / 2
-        if (equalizer.canBypassPcm16(outputBoostDb)) {
+        val targetVocal = VocalControlStore.vocalLevel.value
+        if (equalizer.canBypassPcm16(outputBoostDb) && vocalRemovalDsp.canBypass(targetVocal)) {
             AudioSpectrumMeter.accept(data, count, channelCount, sampleRate)
             return data
         }
@@ -479,6 +483,7 @@ class AudioRenderer internal constructor(
             equalizerSamples[i] = ((data[2 * i].toInt() and 0xff) or (data[2 * i + 1].toInt() shl 8)).toShort()
         }
         equalizer.processPcm16(equalizerSamples, count, outputBoostDb)
+        vocalRemovalDsp.processPcm16(equalizerSamples, count, targetVocal)
         AudioSpectrumMeter.accept(equalizerSamples, count, channelCount, sampleRate, equalizer.gainReductionDb.toFloat())
         // The loop below rewrites every whole sample; only a trailing odd byte needs copying.
         if (data.size % 2 != 0) equalizerOutput[data.size - 1] = data[data.size - 1]

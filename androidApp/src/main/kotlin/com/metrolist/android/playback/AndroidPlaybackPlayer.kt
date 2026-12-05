@@ -93,6 +93,8 @@ interface AndroidPlaybackPlayer {
 
     fun setNextVolume(level: Float)
 
+    fun setScheduledCrossfadeStartPosition(positionMs: Long?)
+
     fun setCrossfadeVolumes(
         outgoingLevel: Float,
         incomingLevel: Float,
@@ -266,6 +268,7 @@ interface AndroidPlaybackPlayer {
         positionMs: Long = 0L,
         playbackSong: SongItem? = null,
         sourceSong: SongItem? = null,
+        scheduledStartPositionMs: Long? = null,
         onFailure: (Throwable) -> Unit = {},
     ): PlaybackPreloadToken?
 

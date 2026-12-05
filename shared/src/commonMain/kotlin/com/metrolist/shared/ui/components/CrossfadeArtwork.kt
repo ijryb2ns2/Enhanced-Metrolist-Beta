@@ -5,6 +5,7 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
@@ -47,21 +48,46 @@ fun CrossfadeArtwork(
     animate: Boolean = true,
 ) {
     val crossfadeProgress = { if (nextUrl == null) 0f else progress().coerceIn(0f, 1f) }
-    Box(modifier, contentAlignment = Alignment.Center) {
+    val analyzeForCrop = contentScale == ContentScale.Crop
+    val fallbackAlignment = if (analyzeForCrop) Alignment.TopCenter else Alignment.Center
+    val currentMetrics = rememberArtworkSmartMetrics(currentUrl, loadIfMissing = analyzeForCrop)
+    val nextMetrics =
+        if (nextUrl != null) {
+            rememberArtworkSmartMetrics(nextUrl, loadIfMissing = analyzeForCrop)
+        } else {
+            null
+        }
+    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+        val cropWidth = maxWidth.value
+        val cropHeight = maxHeight.value
+        val currentAlignment =
+            if (contentScale == ContentScale.Crop && currentMetrics.isAnalyzed) {
+                computeArtworkSmartCropAlignment(currentMetrics, cropWidth, cropHeight)
+            } else {
+                fallbackAlignment
+            }
         LoadingArtwork(
             url = currentUrl,
             shareMiniPlayerArtwork = true,
             animate = animate,
             contentDescription = contentDescription,
             contentScale = contentScale,
+            alignment = currentAlignment,
             modifier = Modifier.matchParentSize().graphicsLayer { alpha = 1f - crossfadeProgress() },
         )
         if (nextUrl != null) {
+            val nextAlignment =
+                if (contentScale == ContentScale.Crop && nextMetrics?.isAnalyzed == true) {
+                    computeArtworkSmartCropAlignment(nextMetrics, cropWidth, cropHeight)
+                } else {
+                    fallbackAlignment
+                }
             LoadingArtwork(
                 url = nextUrl,
                 animate = animate,
                 contentDescription = null,
                 contentScale = contentScale,
+                alignment = nextAlignment,
                 modifier = Modifier.matchParentSize().graphicsLayer { alpha = crossfadeProgress() },
             )
         }
@@ -73,6 +99,7 @@ private fun LoadingArtwork(
     url: String?,
     contentDescription: String?,
     contentScale: ContentScale,
+    alignment: Alignment,
     modifier: Modifier,
     animate: Boolean = true,
     shareMiniPlayerArtwork: Boolean = false,
@@ -86,6 +113,7 @@ private fun LoadingArtwork(
                     painter = remember(bitmap) { BitmapPainter(bitmap) },
                     contentDescription = contentDescription,
                     contentScale = contentScale,
+                    alignment = alignment,
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
@@ -147,6 +175,7 @@ private fun LoadingArtwork(
             painter = previewPainter ?: painter,
             contentDescription = contentDescription,
             contentScale = contentScale,
+            alignment = alignment,
             modifier = Modifier.fillMaxSize().graphicsLayer { alpha = imageAlpha },
         )
         if (state is AsyncImagePainter.State.Error) {

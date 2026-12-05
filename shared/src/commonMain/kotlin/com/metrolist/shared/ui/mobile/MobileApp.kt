@@ -116,11 +116,15 @@ import com.metrolist.shared.constants.ModernMiniPlayerBottomSpacing
 import com.metrolist.shared.constants.modernMiniPlayerHeight
 import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.db.isHistoryPlaylistId
+import com.metrolist.shared.deviceconnect.DeviceConnectManager
+import com.metrolist.shared.deviceconnect.DeviceConnectPairingHost
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.account
 import com.metrolist.shared.generated.resources.action_login
 import com.metrolist.shared.generated.resources.action_not_now
 import com.metrolist.shared.generated.resources.added_songs_to_playlist
+import com.metrolist.shared.generated.resources.ai_assistant_tab
+import com.metrolist.shared.generated.resources.ai_assistant_title
 import com.metrolist.shared.generated.resources.app_font_import_custom
 import com.metrolist.shared.generated.resources.app_font_picker_desc
 import com.metrolist.shared.generated.resources.app_font_reset
@@ -204,12 +208,14 @@ import com.metrolist.shared.ui.TokenLoginScreen
 import com.metrolist.shared.ui.YouTubeSyncSnackbar
 import com.metrolist.shared.ui.components.AccountPopupDialog
 import com.metrolist.shared.ui.components.AlertDialog
+import com.metrolist.shared.ui.components.AppArtworkBackdrop
 import com.metrolist.shared.ui.components.BottomSheet
 import com.metrolist.shared.ui.components.COLLAPSED_ANCHOR
 import com.metrolist.shared.ui.components.ChipShelf
 import com.metrolist.shared.ui.components.DynamicNotificationPill
 import com.metrolist.shared.ui.components.EXPANDED_ANCHOR
 import com.metrolist.shared.ui.components.HomeLoadingPlaceholder
+import com.metrolist.shared.ui.components.LocalAppArtworkBackdropActive
 import com.metrolist.shared.ui.components.MiniPlayer
 import com.metrolist.shared.ui.components.PopupContent
 import com.metrolist.shared.ui.components.PopupVisibility
@@ -217,6 +223,8 @@ import com.metrolist.shared.ui.components.RefreshIndicator
 import com.metrolist.shared.ui.components.SongSwipeActions
 import com.metrolist.shared.ui.components.SwipeBackLayout
 import com.metrolist.shared.ui.components.UnavailableSongSnackbar
+import com.metrolist.shared.ui.components.appBackdropSurfaceColor
+import com.metrolist.shared.ui.components.appBackdropTopBarContainerColor
 import com.metrolist.shared.ui.components.images.AsyncImage
 import com.metrolist.shared.ui.components.isLikedAsState
 import com.metrolist.shared.ui.components.lyrics.LyricsTranslationSnackbar
@@ -257,6 +265,7 @@ import com.metrolist.shared.ui.screens.homeContentText
 import com.metrolist.shared.ui.screens.pageKey
 import com.metrolist.shared.ui.screens.searchScreenText
 import com.metrolist.shared.ui.screens.toHomeSection
+import com.metrolist.shared.ui.settings.DeviceConnectSettingsHost
 import com.metrolist.shared.ui.settings.DevtoolsEnabledSwitch
 import com.metrolist.shared.ui.settings.IntegrationPlaybackState
 import com.metrolist.shared.ui.settings.IosPlayerVisibilityEffect
@@ -320,6 +329,9 @@ fun MobileApp(
     database: MusicDatabase,
     playbackController: PlaybackController,
     listenTogetherManager: ListenTogetherManager,
+    deviceConnectManager: DeviceConnectManager? = null,
+    deviceConnectContext: Any? = null,
+    onRequestDeviceConnectPermission: () -> Unit = {},
     playerServices: PlayerPlatformServices,
     lyricsShareAction: @Composable (PlayerViewModel) -> ((String) -> Unit)?,
     onExportStatistics: suspend (ImageBitmap) -> Boolean,
@@ -423,6 +435,7 @@ fun MobileApp(
             if (Settings.shared.showBottomNavHome) add(MobileRoute.Home)
             if (Settings.shared.showBottomNavSearch) add(MobileRoute.Search)
             if (Settings.shared.showBottomNavLibrary) add(MobileRoute.Library)
+            if (Settings.shared.aiAssistantEnabled && Settings.shared.aiAssistantShowNavTab) add(MobileRoute.AiAssistant)
             if (isEmpty()) add(MobileRoute.EasterEgg)
         }
     val defaultTab =
@@ -786,6 +799,12 @@ fun MobileApp(
                 MetrolistIcons.Filled.LibraryMusic,
             ),
             AdaptiveNavigationItem<MobileRoute>(
+                MobileRoute.AiAssistant,
+                stringResource(Res.string.ai_assistant_tab),
+                MetrolistIcons.Outlined.AutoAwesome,
+                MetrolistIcons.Outlined.AutoAwesome,
+            ),
+            AdaptiveNavigationItem<MobileRoute>(
                 MobileRoute.EasterEgg,
                 stringResource(Res.string.mysterious_fourth_tab),
                 MetrolistIcons.Filled.QuestionMark,
@@ -823,19 +842,40 @@ fun MobileApp(
         pureBlack = pureBlack,
         seedFromArtwork = artworkSeedColor != null,
     ) {
+        if (deviceConnectManager != null) {
+            val deviceConnectState by deviceConnectManager.state.collectAsState()
+            DeviceConnectPairingHost(
+                state = deviceConnectState,
+                onApprovePairing = deviceConnectManager::approvePairing,
+                onRejectPairing = deviceConnectManager::rejectPairing,
+            )
+        }
+        val appBackdropThumbnail =
+            playbackState.currentSong
+                ?.thumbnail
+                ?.takeIf { Settings.shared.blurredAppBackground && it.isNotBlank() }
+        val appBackdropActive = appBackdropThumbnail != null
         NavigationContentProvider(
             LocalNavigationContainerState provides containers,
             LocalPlaybackController provides playbackController,
             LocalContentObscured provides
                 (playerState.currentSong != null && playerSheetSettled),
+            LocalAppArtworkBackdropActive provides appBackdropActive,
         ) {
             val isTopLevelRoute =
                 routeStack.isEmpty() &&
                     (
                         selectedTab == MobileRoute.Home ||
                             selectedTab == MobileRoute.Library ||
+                            selectedTab == MobileRoute.AiAssistant ||
                             selectedTab == MobileRoute.EasterEgg
                     )
+            if (appBackdropActive) {
+                AppArtworkBackdrop(
+                    thumbnailUrl = appBackdropThumbnail,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
             AdaptiveNavigationScaffold(
                 layout = adaptiveLayout,
                 items = navigationItems,
@@ -847,7 +887,7 @@ fun MobileApp(
                 onFloatingNavigationHeightChanged = { floatingNavBarHeight = it },
                 navigationSuiteType = adaptiveLayout.navigationSuiteType,
                 navigationItemVerticalArrangement = Arrangement.Center,
-                containerColor = MaterialTheme.colorScheme.surface,
+                containerColor = appBackdropSurfaceColor(),
             ) {
                 Scaffold(
                     snackbarHost = {
@@ -865,7 +905,7 @@ fun MobileApp(
                     },
                     // The floating bar already reserves the bottom system inset.
                     modifier = Modifier.consumeWindowInsets(PaddingValues(bottom = floatingContentInset)),
-                    containerColor = MaterialTheme.colorScheme.surface,
+                    containerColor = appBackdropSurfaceColor(),
                     topBar = {
                         if (isTopLevelRoute) {
                             TopAppBar(
@@ -879,6 +919,10 @@ fun MobileApp(
 
                                                 MobileRoute.Library -> {
                                                     stringResource(Res.string.filter_library)
+                                                }
+
+                                                MobileRoute.AiAssistant -> {
+                                                    stringResource(Res.string.ai_assistant_title)
                                                 }
 
                                                 MobileRoute.EasterEgg -> {
@@ -906,6 +950,18 @@ fun MobileApp(
                                             Icon(
                                                 MetrolistIcons.Outlined.Settings,
                                                 contentDescription = stringResource(Res.string.devtools_title),
+                                                modifier = Modifier.size(24.dp),
+                                            )
+                                        }
+                                    }
+                                    if (Settings.shared.aiAssistantEnabled &&
+                                        !Settings.shared.aiAssistantShowNavTab &&
+                                        selectedTab != MobileRoute.AiAssistant
+                                    ) {
+                                        IconButton(onClick = { open(MobileRoute.AiAssistant) }, shapes = IconButtonDefaults.shapes()) {
+                                            Icon(
+                                                MetrolistIcons.Outlined.AutoAwesome,
+                                                contentDescription = stringResource(Res.string.ai_assistant_title),
                                                 modifier = Modifier.size(24.dp),
                                             )
                                         }
@@ -972,11 +1028,13 @@ fun MobileApp(
                                 colors =
                                     TopAppBarDefaults.topAppBarColors(
                                         containerColor =
-                                            if (pureBlack) {
-                                                Color.Black
-                                            } else {
-                                                MaterialTheme.colorScheme.surfaceContainer
-                                            },
+                                            appBackdropTopBarContainerColor(
+                                                if (pureBlack) {
+                                                    Color.Black
+                                                } else {
+                                                    MaterialTheme.colorScheme.surfaceContainer
+                                                },
+                                            ),
                                         titleContentColor = MaterialTheme.colorScheme.onSurface,
                                         actionIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                     ),
@@ -1305,6 +1363,21 @@ fun MobileApp(
                                 )
                             }
 
+                            MobileRoute.AiAssistant -> {
+                                MobileAiAssistantScreen(
+                                    database = database,
+                                    playbackController = playbackController,
+                                    currentSong = playerState.currentSong,
+                                    queue = playerState.queue,
+                                    bottomContentPadding = playerContentPadding,
+                                    onFeedback = { message -> scope.launch { snackbarHostState.showSnackbar(message) } },
+                                    onOpenPlayer = { setPlayerVisible(true) },
+                                    onPlaylistSaved = { libraryViewModel.refresh(force = true) },
+                                    onBack = if (routeStack.isNotEmpty()) ::back else null,
+                                    modifier = Modifier.fillMaxSize().padding(routePadding),
+                                )
+                            }
+
                             MobileRoute.EasterEgg -> {
                                 Box(
                                     modifier = Modifier.fillMaxSize().padding(padding),
@@ -1375,6 +1448,32 @@ fun MobileApp(
 
                             MobileRoute.Integrations -> {
                                 val integrationPlayback by playbackController.state.collectAsState()
+                                val deviceConnectSettingsHost =
+                                    deviceConnectManager?.let { manager ->
+                                        val deviceState by manager.state.collectAsState()
+                                        LaunchedEffect(manager) { manager.refreshPairingState() }
+                                        DeviceConnectSettingsHost(
+                                            state = manager.state,
+                                            playbackState = manager.remote.state,
+                                            permissionRequired = deviceState.requiresPermission,
+                                            onEnabledChange = { enabled ->
+                                                if (!enabled) {
+                                                    manager.disable()
+                                                } else if (deviceState.requiresPermission) {
+                                                    onRequestDeviceConnectPermission()
+                                                } else {
+                                                    scope.launch { manager.enable(deviceConnectContext) }
+                                                }
+                                            },
+                                            onRequestPermission = onRequestDeviceConnectPermission,
+                                            onUpdateName = manager::updateDeviceName,
+                                            onRescan = manager::rescan,
+                                            onConnectDirect = manager::connectDirect,
+                                            onPair = manager::pair,
+                                            onCancelPairing = manager::rejectPairing,
+                                            onForget = { id -> scope.launch { manager.forget(id) } },
+                                        )
+                                    }
                                 SharedIntegrationsScreen(
                                     host =
                                         SharedIntegrationsHost(
@@ -1392,6 +1491,7 @@ fun MobileApp(
                                                     )
                                                 },
                                             onMessage = onSwipeFeedback,
+                                            deviceConnect = deviceConnectSettingsHost,
                                             listenTogetherManager = listenTogetherManager,
                                             onCopyText = { _, text -> scope.launch { clipboard.setText(text) } },
                                             onShareText = playerServices::shareText,
@@ -1439,6 +1539,7 @@ fun MobileApp(
                                                 addAll(
                                                     listOf(
                                                         SettingsPageId.APPEARANCE,
+                                                        SettingsPageId.AI_ASSISTANT,
                                                         SettingsPageId.FONTS,
                                                         SettingsPageId.PLAYER,
                                                         SettingsPageId.CONTENT,
@@ -1737,7 +1838,8 @@ fun MobileApp(
 
                             is MobileRoute.Album -> {
                                 MobileAlbumScreen(
-                                    bottomContentPadding = playerContentPadding,
+                                    topContentPadding = routePadding.calculateTopPadding(),
+                                    bottomContentPadding = playerContentPadding + routePadding.calculateBottomPadding(),
                                     loader = remember(detailStates, entry) { detailStates.entry(checkNotNull(entry)).album(route.id) },
                                     onSwipeFeedback = onSwipeFeedback,
                                     onDownload = downloadSongs,
@@ -1750,7 +1852,13 @@ fun MobileApp(
                                     onAlbumClick = { open(MobileRoute.Album(it, "")) },
                                     onMoreOptions = { menuItem = it to null },
                                     onSongMenu = { menuItem = it to null },
-                                    modifier = Modifier.fillMaxSize().padding(routePadding),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxSize()
+                                            .padding(
+                                                start = routePadding.calculateStartPadding(layoutDirection),
+                                                end = routePadding.calculateEndPadding(layoutDirection),
+                                            ),
                                     downloadedSongIds = downloadedSongIds,
                                 )
                             }
@@ -1856,7 +1964,7 @@ fun MobileApp(
                     SwipeBackLayout(
                         enabled = routeStack.isNotEmpty(),
                         onBack = ::back,
-                        previousContent = { Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) },
+                        previousContent = { Box(Modifier.fillMaxSize().background(appBackdropSurfaceColor())) },
                     ) {
                         val navigationMotion = rememberNavigationMotion()
                         NavSharedTransitionLayout {
@@ -2085,6 +2193,9 @@ fun MobileApp(
                             listenTogetherManager,
                             touchExplorationEnabled,
                             lyricsShareAction,
+                            deviceConnectManager,
+                            deviceConnectContext,
+                            onRequestDeviceConnectPermission,
                         ) {
                             MobilePlayerPlatform(
                                 database,
@@ -2094,6 +2205,9 @@ fun MobileApp(
                                 listenTogetherManager,
                                 touchExplorationEnabled,
                                 lyricsShareAction,
+                                deviceConnectManager = deviceConnectManager,
+                                deviceConnectContext = deviceConnectContext,
+                                onRequestDeviceConnectPermission = onRequestDeviceConnectPermission,
                             )
                         }
                     val playerUiState by playerViewModel.uiState.collectAsState()

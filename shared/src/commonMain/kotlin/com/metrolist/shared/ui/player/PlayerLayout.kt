@@ -58,6 +58,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalToggleButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
@@ -151,6 +152,8 @@ import com.metrolist.shared.settings.PlayerType
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.LocalIsTv
 import com.metrolist.shared.ui.components.CrossfadeArtwork
+import com.metrolist.shared.ui.components.FloatingVocalControlPill
+import com.metrolist.shared.ui.components.LocalAppDeviceType
 import com.metrolist.shared.ui.components.PlayerConnectedButtonGroup
 import com.metrolist.shared.ui.components.PlayerLikeShareButtons
 import com.metrolist.shared.ui.components.PlayerPrimaryControls
@@ -182,6 +185,7 @@ import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.navigation.navigationPopupSource
 import com.metrolist.shared.ui.theme.ComponentShapes
 import com.metrolist.shared.ui.tv.tvFocusHighlight
+import com.metrolist.shared.ui.utils.isAppleMobile
 import com.metrolist.shared.ui.utils.verticalScrollWithDrag
 import com.metrolist.shared.utils.Logger
 import com.metrolist.shared.viewmodels.PlayerViewModel
@@ -233,6 +237,8 @@ internal fun TabletPlayerContent(
     playPauseFocusRequester: FocusRequester? = null,
     showVideoSurface: Boolean = false,
     onOpenCast: () -> Unit,
+    onOpenDeviceConnect: (() -> Unit)? = null,
+    isDeviceConnectActive: Boolean = false,
     onClose: () -> Unit,
     castState: CastState,
     showVideoButton: Boolean,
@@ -240,10 +246,13 @@ internal fun TabletPlayerContent(
     isVideoModeResolving: Boolean,
     usesFullscreenThumbnail: Boolean = false,
     usesCanvasThumbnail: Boolean = false,
+    displaySong: PlayerViewModel.SongUiModel? = currentSong,
+    transitionPositionMs: Long? = null,
 ) {
     val repeatMode = uiState.repeatMode
     val isShuffleOn = uiState.isShuffleOn
     val isTv = LocalIsTv.current
+    val isAppleMobile = LocalAppDeviceType.current.isAppleMobile
     val hapticManager = rememberMetrolistHaptics()
     val platform = LocalPlayerPlatform.current
     val playerConnection = LocalPlayerSession.current
@@ -338,7 +347,7 @@ internal fun TabletPlayerContent(
                                 // Beside the queue the row spans the player, so close stays at the start and cast
                                 // at the end like the portrait player instead of pairing up in the middle.
                                 if (compactWidth) Spacer(Modifier.weight(1f))
-                                if (showVideoButton) {
+                                if (showVideoButton && !isAppleMobile) {
                                     if (playerType == PlayerType.CLASSIC) {
                                         VintageAudioVideoModeSwitcher(
                                             songDescription = stringResource(Res.string.song),
@@ -389,20 +398,32 @@ internal fun TabletPlayerContent(
                             }
 
                             if (compactWidth && uiState.isLyricsVisible) {
-                                LyricsViewWithPosition(
-                                    viewModel = viewModel,
-                                    lyrics = uiState.lyrics,
-                                    songwriters = uiState.lyricsSongwriters,
-                                    agents = uiState.lyricsAgents,
-                                    provider = uiState.lyricsProvider,
-                                    timingOffsetMs = uiState.lyricsOffsetMs,
-                                    onSeek = viewModel::seekToPosition,
-                                    isLoading = uiState.isLyricsLoading,
-                                    textColor = textBackgroundColor,
-                                    isCasting = castState.isConnected,
-                                    isBuffering = castState.isBuffering,
-                                    modifier = Modifier.fillMaxWidth().height(artworkSize),
-                                )
+                                Box(modifier = Modifier.fillMaxWidth().height(artworkSize)) {
+                                    LyricsViewWithPosition(
+                                        viewModel = viewModel,
+                                        lyrics = uiState.lyrics,
+                                        songwriters = uiState.lyricsSongwriters,
+                                        agents = uiState.lyricsAgents,
+                                        provider = uiState.lyricsProvider,
+                                        timingOffsetMs = uiState.lyricsOffsetMs,
+                                        onSeek = viewModel::seekToPosition,
+                                        isLoading = uiState.isLyricsLoading,
+                                        textColor = textBackgroundColor,
+                                        isCasting = castState.isConnected,
+                                        isBuffering = castState.isBuffering,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                    FloatingVocalControlPill(
+                                        textColor = textBackgroundColor,
+                                        visible = true,
+                                        keepVisibleWhenActive = false,
+                                        modifier =
+                                            Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .padding(end = 8.dp, bottom = 10.dp)
+                                                .zIndex(2f),
+                                    )
+                                }
                                 if (showLyricsOffsetEditor) {
                                     LyricsOffsetEditor(
                                         offsetMs = uiState.lyricsOffsetMs,
@@ -451,6 +472,7 @@ internal fun TabletPlayerContent(
                                             url = url,
                                             contentDescription = null,
                                             contentScale = ContentScale.Crop,
+                                            alignment = Alignment.TopCenter,
                                             modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(PlayerArtworkCornerRadius)),
                                         )
                                     },
@@ -488,7 +510,7 @@ internal fun TabletPlayerContent(
                             Spacer(modifier = Modifier.height(24.dp))
 
                             Text(
-                                text = currentSong?.title ?: stringResource(Res.string.unknown),
+                                text = displaySong?.title ?: stringResource(Res.string.unknown),
                                 style = MaterialTheme.typography.headlineMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = textBackgroundColor,
@@ -500,10 +522,10 @@ internal fun TabletPlayerContent(
                                     Modifier
                                         .fillMaxWidth()
                                         .clipToBounds()
-                                        .clickable(enabled = currentSong?.albumId != null) {
-                                            currentSong?.albumId?.let(onNavigateToAlbum)
+                                        .clickable(enabled = displaySong?.albumId != null) {
+                                            displaySong?.albumId?.let(onNavigateToAlbum)
                                         }.then(
-                                            currentSong?.let { song ->
+                                            displaySong?.let { song ->
                                                 rememberTrackMarquee(
                                                     trackId = song.id,
                                                     enabled = LocalPlayerContentActive.current,
@@ -516,7 +538,7 @@ internal fun TabletPlayerContent(
                             Spacer(modifier = Modifier.height(6.dp))
 
                             PlayerArtistLine(
-                                artists = currentSong?.artists,
+                                artists = displaySong?.artists,
                                 onNavigateToArtist = onNavigateToArtist,
                                 iterations = if (LocalPlayerContentActive.current) 1 else 0,
                                 style = MaterialTheme.typography.titleMedium,
@@ -550,9 +572,10 @@ internal fun TabletPlayerContent(
                                 PlayerProgressSlider(
                                     viewModel = viewModel,
                                     duration = duration,
+                                    positionMs = transitionPositionMs,
                                     isPlaying = isPlaying,
                                     textBackgroundColor = textBackgroundColor,
-                                    canSeek = !isListenTogetherGuest,
+                                    canSeek = !isListenTogetherGuest && transitionPositionMs == null,
                                     isCasting = castState.isConnected,
                                     songId = currentSong?.id,
                                     progressColor = textBackgroundColor.takeIf { playerType == PlayerType.CLASSIC },
@@ -647,10 +670,15 @@ internal fun TabletPlayerContent(
                         isLyricsVisible = uiState.isLyricsVisible,
                         onIsLyricsVisibleChange = onIsLyricsVisibleChange,
                         isVideoAvailable = uiState.isVideoAvailable,
+                        onDeviceConnectClick = onOpenDeviceConnect.takeUnless { isListenTogetherGuest },
+                        isDeviceConnectActive = isDeviceConnectActive,
                         modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth(),
                         isListenTogetherGuest = isListenTogetherGuest,
                         controlHeight = if (compactHeight) 48.dp else 56.dp,
                         touchTarget = if (compactWidth) 40.dp else 48.dp,
+                        showSleepTimerButton = !isAppleMobile,
+                        includeDeviceConnectInPrimaryActions = isAppleMobile && !compactWidth,
+                        centerPrimaryActions = isAppleMobile && !compactWidth,
                     )
                 }
             }
@@ -697,6 +725,16 @@ internal fun TabletPlayerContent(
                         )
                     }
                 }
+                FloatingVocalControlPill(
+                    textColor = textBackgroundColor,
+                    visible = !compactWidth && uiState.isLyricsVisible,
+                    keepVisibleWhenActive = false,
+                    modifier =
+                        Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 24.dp, bottom = 28.dp)
+                            .zIndex(2f),
+                )
             }
         }
     }
@@ -908,10 +946,13 @@ internal fun LandscapePlayerContent(
     isVideoModeResolving: Boolean = false,
     usesFullscreenThumbnail: Boolean = false,
     usesCanvasThumbnail: Boolean = false,
+    displaySong: PlayerViewModel.SongUiModel? = currentSong,
+    transitionPositionMs: Long? = null,
 ) {
     val repeatMode = uiState.repeatMode
     val isShuffleOn = uiState.isShuffleOn
     val isTv = LocalIsTv.current
+    val isAppleMobile = LocalAppDeviceType.current.isAppleMobile
     val artworkBehindControls =
         Settings.shared.playerBackgroundStyle != PlayerBackgroundStyle.SOLID && currentSong?.displayThumbnail != null
     val controlsColor =
@@ -952,9 +993,9 @@ internal fun LandscapePlayerContent(
         val horizontalPadding = if (compactHeight) 16.dp else LandscapePlayerHorizontalPadding
         val verticalPadding = if (compactHeight) 8.dp else LandscapePlayerVerticalPadding
         val topButtonSize = if (compactHeight) 36.dp else 40.dp
-        // Phones keep cast and the audio/video switch in the player menu; only TV has room for the switch on top.
-        val showTopVideoSwitch = showVideoButton && isTv
-        // Only the TV audio/video switcher and the classic header sit above the controls.
+        // iPhone and iPad mode switching stays in the overflow menu; other layouts keep the top switcher.
+        val showTopVideoSwitch = showVideoButton && !isAppleMobile && (isTv || !compactHeight)
+        // Only the top audio/video switcher and the classic header sit above the controls.
         val controlsTopPadding =
             if (showTopVideoSwitch || playerType == PlayerType.CLASSIC) {
                 topButtonSize + if (compactHeight) 4.dp else 16.dp
@@ -966,17 +1007,12 @@ internal fun LandscapePlayerContent(
         val isVintage = playerType == PlayerType.VINTAGE
 
         val overflowButton: @Composable () -> Unit = {
-            FilledIconButton(
+            IconButton(
                 onClick = {
                     hapticManager.perform(HapticEvent.PRESS)
                     onShowPlayerMenu()
                 },
                 shapes = IconButtonDefaults.shapes(shape = CircleShape),
-                colors =
-                    IconButtonDefaults.filledIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    ),
                 modifier =
                     Modifier
                         .size(if (compactHeight) 36.dp else 40.dp)
@@ -988,6 +1024,7 @@ internal fun LandscapePlayerContent(
                     MetrolistIcons.Default.MoreVert,
                     contentDescription = stringResource(Res.string.more_options),
                     modifier = Modifier.size(20.dp),
+                    tint = controlsColor,
                 )
             }
         }
@@ -1009,7 +1046,7 @@ internal fun LandscapePlayerContent(
                         isSleepTimerEnabled = sleepTimerState.isActive,
                         sleepTimerDescription = sleepTimerContentDescription(sleepTimerState),
                         onSleepTimerClick =
-                            if (!isListenTogetherGuest) {
+                            if (!isListenTogetherGuest && !isAppleMobile) {
                                 {
                                     hapticManager.perform(HapticEvent.PRESS)
                                     onShowSleepTimer()
@@ -1074,7 +1111,7 @@ internal fun LandscapePlayerContent(
                                     else -> RepeatMode.OFF
                                 },
                             onSleepTimerClick =
-                                if (!isListenTogetherGuest) {
+                                if (!isListenTogetherGuest && !isAppleMobile) {
                                     {
                                         hapticManager.perform(HapticEvent.PRESS)
                                         onShowSleepTimer()
@@ -1089,6 +1126,7 @@ internal fun LandscapePlayerContent(
                                     ?.let(::formatSleepTimerRemaining),
                             sleepTimerContentDescription = sleepTimerContentDescription(sleepTimerState),
                             touchTarget = if (compactHeight) 36.dp else 40.dp,
+                            iconTint = controlsColor,
                         )
 
                         overflowButton()
@@ -1304,6 +1342,7 @@ internal fun LandscapePlayerContent(
                                             url = url,
                                             contentDescription = null,
                                             contentScale = ContentScale.Crop,
+                                            alignment = Alignment.TopCenter,
                                             modifier =
                                                 if (usesFullscreenThumbnail || usesCanvasThumbnail) {
                                                     Modifier.fillMaxSize()
@@ -1410,7 +1449,7 @@ internal fun LandscapePlayerContent(
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = currentSong?.title ?: stringResource(Res.string.unknown),
+                                        text = displaySong?.title ?: stringResource(Res.string.unknown),
                                         style =
                                             if (compactHeight) {
                                                 MaterialTheme.typography.titleLarge
@@ -1425,10 +1464,10 @@ internal fun LandscapePlayerContent(
                                             Modifier
                                                 .fillMaxWidth()
                                                 .clipToBounds()
-                                                .clickable(enabled = currentSong?.albumId != null) {
-                                                    currentSong?.albumId?.let(onNavigateToAlbum)
+                                                .clickable(enabled = displaySong?.albumId != null) {
+                                                    displaySong?.albumId?.let(onNavigateToAlbum)
                                                 }.then(
-                                                    currentSong?.let { song ->
+                                                    displaySong?.let { song ->
                                                         rememberTrackMarquee(
                                                             trackId = song.id,
                                                             enabled = LocalPlayerContentActive.current,
@@ -1438,7 +1477,7 @@ internal fun LandscapePlayerContent(
                                                 ),
                                     )
                                     PlayerArtistLine(
-                                        artists = currentSong?.artists,
+                                        artists = displaySong?.artists,
                                         onNavigateToArtist = onNavigateToArtist,
                                         iterations = if (LocalPlayerContentActive.current) 1 else 0,
                                         style =
@@ -1503,9 +1542,10 @@ internal fun LandscapePlayerContent(
                             PlayerProgressSlider(
                                 viewModel = viewModel,
                                 duration = duration,
+                                positionMs = transitionPositionMs,
                                 isPlaying = isPlaying,
                                 textBackgroundColor = controlsColor,
-                                canSeek = !isListenTogetherGuest,
+                                canSeek = !isListenTogetherGuest && transitionPositionMs == null,
                                 isCasting = castState.isConnected,
                                 songId = currentSong?.id,
                                 progressColor = controlsColor.takeIf { isClassic },
@@ -1650,6 +1690,19 @@ internal fun LandscapePlayerContent(
                         } else {
                             progressAndControls()
                         }
+                    }
+
+                    if (!isTv) {
+                        FloatingVocalControlPill(
+                            textColor = textBackgroundColor,
+                            visible = uiState.isLyricsVisible,
+                            collapsedSize = if (compactHeight) 40.dp else 44.dp,
+                            modifier =
+                                Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(bottom = if (compactHeight) 4.dp else 8.dp)
+                                    .zIndex(2f),
+                        )
                     }
                 }
 

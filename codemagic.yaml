@@ -1,0 +1,126 @@
+workflows:
+  ios-unsigned-ipa:
+    name: Metrolist iOS Unsigned IPA
+    max_build_duration: 90
+    instance_type: mac_mini_m2
+    environment:
+      xcode: latest
+      vars:
+        ORG_GRADLE_PROJECT_org.gradle.workers.max: "2"
+        ORG_GRADLE_PROJECT_metrolist.verifyPackaging: "false"
+        CONFIGURATION: "Release"
+        SENTRY_IGNORE_ERRORS: "true"
+    cache:
+      cache_paths:
+        - ~/.gradle/caches
+        - ~/.gradle/wrapper
+        - ~/.konan
+    scripts:
+      - name: Initialize git submodules
+        script: |
+          set -euo pipefail
+          git submodule sync --recursive
+          git submodule update --init --recursive
+
+      - name: Set up JDK 25.0.5.1+ and Gradle memory
+        script: |
+          set -euo pipefail
+
+          check_jdk_min() {
+            local java_bin="$1/bin/java"
+            [ -x "$java_bin" ] || return 1
+            python3 - "$java_bin" <<'PY'
+          import re, subprocess, sys
+          out = subprocess.check_output([sys.argv[1], "-version"], stderr=subprocess.STDOUT, text=True)
+          m = re.search(r'"(\d+(?:\.\d+)*)', out)
+          if not m:
+              sys.exit(1)
+          parts = [int(x) for x in m.group(1).split(".")]
+          while len(parts) < 4:
+              parts.append(0)
+          sys.exit(0 if (parts[0] == 25 and tuple(parts[:4]) >= (25, 0, 5, 1)) else 1)
+          PY
+          }
+
+          JDK25_HOME="$(/usr/libexec/java_home -v 25 2>/dev/null || true)"
+          if [ -z "$JDK25_HOME" ] || ! check_jdk_min "$JDK25_HOME"; then
+            echo "Installing latest Temurin JDK 25 (>= 25.0.5.1)..."
+            ARCH="$(uname -m)"
+            ADOPTIUM_ARCH="aarch64"
+            if [ "$ARCH" = "x86_64" ]; then
+              ADOPTIUM_ARCH="x64"
+            fi
+            JDK_DIR="$HOME/.jdks/temurin-25"
+            rm -rf "$JDK_DIR"
+            mkdir -p "$JDK_DIR"
+            curl -fsSL "https://api.adoptium.net/v3/binary/latest/25/ga/mac/${ADOPTIUM_ARCH}/jdk/hotspot/normal/eclipse" -o /tmp/temurin25.tar.gz
+            tar -xzf /tmp/temurin25.tar.gz -C "$JDK_DIR" --strip-components=1
+            rm -f /tmp/temurin25.tar.gz
+            JDK25_HOME="$JDK_DIR/Contents/Home"
+          fi
+          echo "Using JAVA_HOME=$JDK25_HOME"
+          "$JDK25_HOME/bin/java" -version
+          echo "JAVA_HOME=$JDK25_HOME" >> "$CM_ENV"
+          echo "PATH=$JDK25_HOME/bin:$PATH" >> "$CM_ENV"
+
+          # Tune Gradle + Kotlin/Native heap for M2 8GB without SSD swap thrashing:
+          # 5500m stays above the 4g OOM cliff while leaving ~2.5GB for macOS + LLVM.
+          TOTAL_MEM_GB="$(( $(sysctl -n hw.memsize) / 1024 / 1024 / 1024 ))"
+          if [ "$TOTAL_MEM_GB" -le 10 ]; then
+            HEAP_SPEC="5500m"
+            METASPACE_SPEC="768m"
+            GC_FLAGS="-XX:+UseG1GC -XX:G1PeriodicGCInterval=5000 -XX:+G1PeriodicGCInvokesConcurrent"
+          else
+            HEAP_GB="$(( TOTAL_MEM_GB * 3 / 4 ))"
+            if [ "$HEAP_GB" -gt 12 ]; then HEAP_GB=12; fi
+            HEAP_SPEC="${HEAP_GB}g"
+            METASPACE_SPEC="1536m"
+            GC_FLAGS="-XX:+UseParallelGC"
+          fi
+          echo "Detected ${TOTAL_MEM_GB}GB RAM ($(uname -m)); configuring heap = ${HEAP_SPEC} (${GC_FLAGS})"
+          echo "GRADLE_HEAP_SPEC=$HEAP_SPEC" >> "$CM_ENV"
+          echo "GRADLE_METASPACE_SPEC=$METASPACE_SPEC" >> "$CM_ENV"
+          echo "GRADLE_GC_FLAGS=$GC_FLAGS" >> "$CM_ENV"
+
+          GRADLE_HOME_DIR="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          mkdir -p "$GRADLE_HOME_DIR"
+          cat > "$GRADLE_HOME_DIR/gradle.properties" <<EOF
+          org.gradle.jvmargs=-Xmx${HEAP_SPEC} -XX:MaxMetaspaceSize=${METASPACE_SPEC} ${GC_FLAGS} -Dfile.encoding=UTF-8
+          org.gradle.workers.max=2
+          org.gradle.parallel=true
+          org.gradle.configuration-cache=false
+          kotlin.native.jvmargs=-Xmx${HEAP_SPEC} ${GC_FLAGS}
+          kotlin.daemon.jvmargs=-Xmx${HEAP_SPEC} ${GC_FLAGS}
+          kotlin.native.binary.enableReleaseBinaryCache=true
+          kotlin.internal.native.enableReleaseBinaryCache=true
+          EOF
+          echo "Wrote $GRADLE_HOME_DIR/gradle.properties:"
+          cat "$GRADLE_HOME_DIR/gradle.properties"
+
+      - name: Validate resources and iOS build scripts
+        script: |
+          set -euo pipefail
+          python3 scripts/check_compose_resource_escapes.py
+          bash -n scripts/build_ios.sh
+          python3 scripts/test_build_ios.py
+
+      - name: Compile iOS Release Framework
+        script: |
+          set -euo pipefail
+          chmod +x gradlew scripts/build_ios.sh scripts/ios_version.sh
+          ./gradlew :shared:linkReleaseFrameworkIosArm64 \
+            "-Dorg.gradle.jvmargs=-Xmx${GRADLE_HEAP_SPEC} -XX:MaxMetaspaceSize=${GRADLE_METASPACE_SPEC} ${GRADLE_GC_FLAGS} -Dfile.encoding=UTF-8" \
+            "-Pkotlin.native.jvmargs=-Xmx${GRADLE_HEAP_SPEC} ${GRADLE_GC_FLAGS}" \
+            "-Dkotlin.daemon.jvm.options=-Xmx${GRADLE_HEAP_SPEC}" \
+            -Pkotlin.native.binary.enableReleaseBinaryCache=true \
+            -Pkotlin.internal.native.enableReleaseBinaryCache=true \
+            --no-configuration-cache
+
+      - name: Build Unsigned iOS IPA
+        script: |
+          set -euo pipefail
+          ./scripts/build_ios.sh --ipa
+          ls -lh dist/Metrolist.ipa
+
+    artifacts:
+      - dist/Metrolist.ipa

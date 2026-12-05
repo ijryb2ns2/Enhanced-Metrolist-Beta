@@ -110,6 +110,11 @@ import com.metrolist.shared.ui.LocalIsTv
 import com.metrolist.shared.ui.components.ExpressiveSwitch
 import com.metrolist.shared.ui.components.RefreshIndicator
 import com.metrolist.shared.ui.components.SwipeBackLayout
+import com.metrolist.shared.ui.components.appBackdropCardContainerColor
+import com.metrolist.shared.ui.components.appBackdropDetailPaneContainerColor
+import com.metrolist.shared.ui.components.appBackdropScrolledTopBarContainerColor
+import com.metrolist.shared.ui.components.appBackdropSurfaceColor
+import com.metrolist.shared.ui.components.appBackdropTopBarContainerColor
 import com.metrolist.shared.ui.components.focusOutline
 import com.metrolist.shared.ui.components.singleLineMarquee
 import com.metrolist.shared.ui.equalizer.MetroEqScreen
@@ -242,7 +247,7 @@ internal fun SharedSettingsRegistryScreen(
                 modifier =
                     Modifier
                         .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.surface)
+                        .background(appBackdropSurfaceColor())
                         .windowInsetsPadding(WindowInsets.safeDrawing),
                 spacing = 0.dp,
                 firstPane = {
@@ -294,7 +299,7 @@ internal fun SharedSettingsRegistryScreen(
                         Surface(
                             modifier = Modifier.fillMaxWidth().weight(1f),
                             shape = RoundedCornerShape(28.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            color = appBackdropDetailPaneContainerColor(MaterialTheme.colorScheme.surfaceContainerLow),
                         ) {
                             PredictiveNavigationContent(
                                 targetState = detailPageId,
@@ -392,7 +397,7 @@ private fun CompactSettingsHome(
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = appBackdropSurfaceColor(),
         topBar = {
             LargeFlexibleTopAppBar(
                 title = {
@@ -435,8 +440,8 @@ private fun CompactSettingsHome(
                 },
                 colors =
                     TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        containerColor = appBackdropTopBarContainerColor(MaterialTheme.colorScheme.surface),
+                        scrolledContainerColor = appBackdropScrolledTopBarContainerColor(MaterialTheme.colorScheme.surfaceContainer),
                     ),
                 scrollBehavior = scrollBehavior,
             )
@@ -496,7 +501,7 @@ private fun CompactSettingsDetail(
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = appBackdropSurfaceColor(),
         topBar = {
             LargeFlexibleTopAppBar(
                 title = { Text(page.title, fontWeight = MaterialTheme.typography.titleLargeEmphasized.fontWeight) },
@@ -519,8 +524,8 @@ private fun CompactSettingsDetail(
                 },
                 colors =
                     TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        containerColor = appBackdropTopBarContainerColor(MaterialTheme.colorScheme.surface),
+                        scrolledContainerColor = appBackdropScrolledTopBarContainerColor(MaterialTheme.colorScheme.surfaceContainer),
                     ),
                 scrollBehavior = scrollBehavior,
             )
@@ -1036,7 +1041,9 @@ internal fun SettingsNavigationRow(
     val pressed by interactionSource.collectIsPressedAsState()
     val shape = segmentedGroupShape(first, last, pressed)
     val containerColor by animateColorAsState(
-        if (pressed) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainer,
+        appBackdropCardContainerColor(
+            if (pressed) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainer,
+        ),
         label = "settingsRootRow",
     )
     Row(
@@ -1168,7 +1175,7 @@ private fun SettingsItemRow(
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = connectedShape(first, last, outer = 20.dp, inner = 5.dp),
-            color = MaterialTheme.colorScheme.settingsRowContainerColor(),
+            color = appBackdropCardContainerColor(MaterialTheme.colorScheme.settingsRowContainerColor()),
         ) {
             Box(Modifier.alpha(if (item.enabled) 1f else 0.38f)) {
                 item.customContent?.invoke(onSettingValueChanged)
@@ -1181,7 +1188,11 @@ private fun SettingsItemRow(
     val shape = segmentedGroupShape(first, last, pressed)
     val background by animateColorAsState(
         targetValue =
-            if (highlighted) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.settingsRowContainerColor(pressed),
+            if (highlighted) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                appBackdropCardContainerColor(MaterialTheme.colorScheme.settingsRowContainerColor(pressed))
+            },
         label = "settingsItemRow",
     )
     val titleColor by animateColorAsState(
@@ -1362,7 +1373,9 @@ private fun NavigationPaneItem(
     onClick: () -> Unit,
 ) {
     val background by animateColorAsState(
-        if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+        appBackdropCardContainerColor(
+            if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+        ),
         label = "settingsNavigationItem",
     )
     Row(

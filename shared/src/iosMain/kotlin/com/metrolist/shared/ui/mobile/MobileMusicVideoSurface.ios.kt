@@ -14,6 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,6 +44,7 @@ import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationDidBecomeActiveNotification
 import platform.UIKit.UIApplicationState
 import platform.UIKit.UIApplicationWillResignActiveNotification
+import platform.UIKit.UIColor
 import platform.UIKit.UIView
 
 @OptIn(ExperimentalForeignApi::class)
@@ -96,6 +98,7 @@ internal actual fun MobileMusicVideoSurface(
         }
     }
     LaunchedEffect(video, fillContainer) { video.setFillContainer(fillContainer) }
+    val latestState by rememberUpdatedState(state)
     LaunchedEffect(
         video,
         state.positionMs,
@@ -107,9 +110,11 @@ internal actual fun MobileMusicVideoSurface(
         foreground,
         surfaceVisible,
     ) {
+        val livePos = iosController?.currentLivePositionMs() ?: state.positionMs
+        val usesOwnVideoAudio = state.retimeLyricsOnVideoMode
         val positionMap = state.videoPositionMap
-        val targetPosition = positionMap?.mapPosition(state.positionMs) ?: state.positionMs
-        val positionMapped = positionMap?.containsSourcePosition(state.positionMs) ?: true
+        val targetPosition = if (usesOwnVideoAudio) livePos else (positionMap?.mapPosition(livePos) ?: livePos)
+        val positionMapped = if (usesOwnVideoAudio) true else (positionMap?.containsSourcePosition(livePos) ?: true)
         video.synchronize(
             targetPosition,
             state.isPlaying && !state.isLoading && state.isVideoModeActive && foreground && positionMapped,
@@ -127,13 +132,26 @@ internal actual fun MobileMusicVideoSurface(
                 controller.reportVideoPlaybackFailure()
                 break
             }
-            if (foreground && surfaceVisible) video.applyPendingSeek()
-            if (foreground && surfaceVisible && video.ready && video.positionSynchronized) {
+            if (foreground && surfaceVisible) {
+                val st = latestState
+                val livePos = iosController?.currentLivePositionMs() ?: st.positionMs
+                val usesOwnVideoAudio = st.retimeLyricsOnVideoMode
+                val positionMap = st.videoPositionMap
+                val targetPosition = if (usesOwnVideoAudio) livePos else (positionMap?.mapPosition(livePos) ?: livePos)
+                val positionMapped = if (usesOwnVideoAudio) true else (positionMap?.containsSourcePosition(livePos) ?: true)
+                video.synchronize(
+                    targetPosition,
+                    st.isPlaying && !st.isLoading && st.isVideoModeActive && foreground && positionMapped,
+                    st.playbackSpeed,
+                    surfaceVisible,
+                )
+            }
+            if (foreground && surfaceVisible && video.ready) {
                 firstFrameRendered = true
             } else {
                 firstFrameRendered = false
             }
-            delay(250)
+            delay(80)
         }
     }
 
@@ -143,7 +161,9 @@ internal actual fun MobileMusicVideoSurface(
                 factory = {
                     object : UIView(frame = CGRectMake(0.0, 0.0, 0.0, 0.0)) {
                         init {
+                            backgroundColor = UIColor.blackColor
                             clipsToBounds = true
+                            video.layer.removeFromSuperlayer()
                             layer.addSublayer(video.layer)
                         }
 
@@ -155,6 +175,16 @@ internal actual fun MobileMusicVideoSurface(
                             CATransaction.commit()
                         }
                     }
+                },
+                update = { view ->
+                    if (video.layer.superlayer != view.layer) {
+                        video.layer.removeFromSuperlayer()
+                        view.layer.addSublayer(video.layer)
+                    }
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    video.layer.frame = view.bounds
+                    CATransaction.commit()
                 },
                 modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(cornerRadius)),
                 properties = UIKitInteropProperties(interactionMode = null, isNativeAccessibilityEnabled = false),

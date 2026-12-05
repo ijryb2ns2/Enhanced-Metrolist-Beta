@@ -94,6 +94,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.metrolist.shared.api.lyrics.LyricsUtils
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.album_art
@@ -112,6 +113,7 @@ import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.LocalIsInPipMode
 import com.metrolist.shared.ui.LocalIsTv
 import com.metrolist.shared.ui.components.BlurredArtworkBackground
+import com.metrolist.shared.ui.components.FloatingVocalControlPill
 import com.metrolist.shared.ui.components.PlayerConnectedButtonGroup
 import com.metrolist.shared.ui.components.PlayerLikeShareButtons
 import com.metrolist.shared.ui.components.PlayerPrimaryControls
@@ -158,8 +160,11 @@ fun FullscreenPlayerContent(
     onOpenCast: () -> Unit,
     isCasting: Boolean,
     isBuffering: Boolean = false,
+    showSleepTimerButton: Boolean = true,
     canControlPlayback: Boolean,
     backHandlerEnabled: Boolean = true,
+    displaySong: PlayerViewModel.SongUiModel? = currentSong,
+    transitionPositionMs: Long? = null,
 ) {
     var controlsVisible by remember { mutableStateOf(true) }
     var subtitleOffset by remember { mutableStateOf(IntOffset.Zero) }
@@ -201,6 +206,7 @@ fun FullscreenPlayerContent(
                             .alpha(0.35f)
                             .nativeBlurCompat(120f, enabled = true),
                     contentScale = ContentScale.Crop,
+                    alignment = Alignment.TopCenter,
                 )
             }
         }
@@ -252,6 +258,7 @@ fun FullscreenPlayerContent(
                                 .clip(RoundedCornerShape(uiEnhanced(16.dp, 28.dp)))
                                 .shadow(24.dp, RoundedCornerShape(uiEnhanced(16.dp, 28.dp))),
                         contentScale = ContentScale.Crop,
+                        alignment = Alignment.TopCenter,
                     )
                 }
                 val isInPipMode = LocalIsInPipMode.current
@@ -280,6 +287,7 @@ fun FullscreenPlayerContent(
                         onToggleSubtitle = { viewModel.setSubtitleActive(!uiState.isSubtitleActive) },
                         onOpenCast = onOpenCast,
                         isCasting = isCasting,
+                        showSleepTimerButton = showSleepTimerButton,
                         canControlPlayback = canControlPlayback,
                         visible = controlsVisible,
                         onVisibilityChange = { controlsVisible = it },
@@ -315,7 +323,7 @@ fun FullscreenPlayerContent(
                 ) {
                     Box(Modifier.fillMaxSize().graphicsLayer { applySheetBackContentTransform(backProgress.value) }) {
                         if (uiState.isLyricsVisible) {
-                            Box(modifier = Modifier.padding(24.dp)) {
+                            Box(modifier = Modifier.fillMaxSize().padding(24.dp)) {
                                 LyricsViewWithPosition(
                                     viewModel = viewModel,
                                     lyrics = uiState.lyrics,
@@ -328,6 +336,16 @@ fun FullscreenPlayerContent(
                                     textColor = Color.White,
                                     isCasting = isCasting,
                                     isBuffering = isBuffering,
+                                )
+                                FloatingVocalControlPill(
+                                    textColor = Color.White,
+                                    visible = true,
+                                    keepVisibleWhenActive = false,
+                                    modifier =
+                                        Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(end = 4.dp, bottom = 8.dp)
+                                            .zIndex(2f),
                                 )
                             }
                         } else if (uiState.isQueueVisible || queueClosing) {
@@ -375,6 +393,7 @@ private fun FullscreenControlsOverlay(
     onOpenCast: () -> Unit,
     isCasting: Boolean,
     isBuffering: Boolean = false,
+    showSleepTimerButton: Boolean = true,
     canControlPlayback: Boolean,
     visible: Boolean,
     onVisibilityChange: (Boolean) -> Unit,
@@ -487,14 +506,14 @@ private fun FullscreenControlsOverlay(
 
                     Column {
                         Text(
-                            text = currentSong?.title ?: stringResource(Res.string.unknown),
+                            text = displaySong?.title ?: stringResource(Res.string.unknown),
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
                             maxLines = 1,
                         )
                         PlayerArtistLine(
-                            artists = currentSong?.artists,
+                            artists = displaySong?.artists,
                             onNavigateToArtist = onNavigateToArtist,
                             style = MaterialTheme.typography.titleMedium,
                             color = Color.White.copy(alpha = 0.7f),
@@ -579,9 +598,10 @@ private fun FullscreenControlsOverlay(
                     PlayerProgressSlider(
                         viewModel = viewModel,
                         duration = duration,
+                        positionMs = transitionPositionMs,
                         isPlaying = isPlaying,
                         textBackgroundColor = Color.White,
-                        canSeek = canControlPlayback,
+                        canSeek = canControlPlayback && transitionPositionMs == null,
                         isCasting = isCasting,
                         songId = currentSong?.id,
                         showTimers = false,
@@ -623,7 +643,7 @@ private fun FullscreenControlsOverlay(
                                         2 -> RepeatMode.ALL
                                         else -> RepeatMode.OFF
                                     },
-                                onSleepTimerClick = onShowSleepTimer.takeIf { canControlPlayback },
+                                onSleepTimerClick = onShowSleepTimer.takeIf { canControlPlayback && showSleepTimerButton },
                                 isSleepTimerActive = sleepTimerState.isActive,
                                 sleepTimerDisplay =
                                     sleepTimerState.remainingMs
@@ -635,6 +655,7 @@ private fun FullscreenControlsOverlay(
                                 onCastClick = onOpenCast.takeIf { canControlPlayback },
                                 isCasting = isCasting,
                                 touchTarget = 40.dp,
+                                iconTint = Color.White,
                             )
                         }
 
@@ -658,7 +679,7 @@ private fun FullscreenControlsOverlay(
 }
 
 @Composable
-private fun SubtitleOverlay(
+internal fun SubtitleOverlay(
     uiState: PlayerViewModel.PlayerUiState,
     currentPositionFlow: StateFlow<Long>,
     isPlaying: Boolean,

@@ -6,9 +6,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -27,10 +25,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import coil3.PlatformContext
-import coil3.compose.AsyncImagePainter
+import coil3.SingletonImageLoader
 import coil3.compose.LocalPlatformContext
-import coil3.compose.rememberAsyncImagePainter
 import coil3.request.ImageRequest
+import coil3.request.SuccessResult
 import com.metrolist.shared.ui.player.LocalPlayerTrackArtwork
 import com.metrolist.shared.ui.utils.configurePreparedArtwork
 import com.metrolist.shared.ui.utils.nativeBlurCompat
@@ -242,16 +240,27 @@ fun BlurredArtworkBackground(
     crossfade: Boolean = false,
 ) {
     val prepared = LocalPlayerTrackArtwork.current?.takeIf { it.url == url }
-    val bitmap =
+    val context = LocalPlatformContext.current
+    var loadedBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(url, prepared, context) {
         if (prepared != null) {
-            prepared.bitmap
-        } else {
-            val context = LocalPlatformContext.current
-            val request = remember(url, context) { artworkBackdropRequest(context, url) }
-            val painter = key(url) { rememberAsyncImagePainter(request) }
-            val state by painter.state.collectAsState()
-            remember(state) { (state as? AsyncImagePainter.State.Success)?.result?.image?.toImageBitmap() }
+            loadedBitmap = prepared.bitmap
+            return@LaunchedEffect
         }
+        if (url.isNullOrBlank()) {
+            loadedBitmap = null
+            return@LaunchedEffect
+        }
+        val result =
+            runCatching {
+                SingletonImageLoader.get(context).execute(artworkBackdropRequest(context, url))
+            }.getOrNull()
+        val decoded = (result as? SuccessResult)?.image?.toImageBitmap()
+        if (decoded != null) {
+            loadedBitmap = decoded
+        }
+    }
+    val bitmap = prepared?.bitmap ?: loadedBitmap
     val content: @Composable (ImageBitmap?, Modifier) -> Unit = { image, imageModifier ->
         image?.let {
             BlurredArtworkBackground(

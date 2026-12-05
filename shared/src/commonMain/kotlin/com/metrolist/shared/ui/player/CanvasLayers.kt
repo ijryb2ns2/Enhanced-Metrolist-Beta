@@ -19,6 +19,7 @@ import com.metrolist.shared.api.artwork.animatedArtworkSource
 import com.metrolist.shared.api.artwork.animatedCoverCacheQuality
 import com.metrolist.shared.api.artwork.selectAnimatedCoverUrl
 import com.metrolist.shared.settings.Settings
+import com.metrolist.shared.ui.utils.animatedCoverUsesNativePlatformView
 import com.metrolist.shared.viewmodels.PlayerViewModel.MusicVideoCanvas
 import com.metrolist.shared.viewmodels.PlayerViewModel.SongUiModel
 import kotlinx.coroutines.delay
@@ -130,17 +131,25 @@ internal class CanvasLayers {
             outgoing = null
         }
         Box(modifier) {
-            listOfNotNull(
-                current,
-                retained,
-                fading,
-            ).distinctBy { it.key }.forEach { layer ->
+            val activeLayers =
+                if (animatedCoverUsesNativePlatformView) {
+                    listOfNotNull(current ?: retained)
+                } else {
+                    listOfNotNull(current, retained, fading).distinctBy { it.key }
+                }
+            activeLayers.forEach { layer ->
                 key(layer.key) {
                     DisposableEffect(Unit) { onDispose { ready = ready - layer.key } }
                     val fade by animateFloatAsState(
                         if (layer.key in ready && (layer.key == current?.key || layer.key == retained?.key)) 1f else 0f,
                         tween(CANVAS_CROSSFADE_DURATION_MS),
                     )
+                    val layerModifier =
+                        if (animatedCoverUsesNativePlatformView) {
+                            Modifier.fillMaxSize()
+                        } else {
+                            Modifier.fillMaxSize().graphicsLayer { alpha = fade }
+                        }
                     AnimatedCoverVideo(
                         url = layer.url,
                         cacheKey = layer.cacheKey,
@@ -163,7 +172,7 @@ internal class CanvasLayers {
                             if (layer.key == current?.key) onFrame?.invoke(null)
                             onError(layer)
                         },
-                        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = fade },
+                        modifier = layerModifier,
                     )
                 }
             }

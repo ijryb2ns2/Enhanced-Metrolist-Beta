@@ -27,6 +27,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -55,12 +56,14 @@ import com.metrolist.shared.model.filterForPlaylistSearch
 import com.metrolist.shared.model.indexOfPlaylistOccurrence
 import com.metrolist.shared.model.sortedForPlaylist
 import com.metrolist.shared.state.SongMetadataState
+import com.metrolist.shared.ui.components.AlbumArtworkBackdrop
 import com.metrolist.shared.ui.components.AlbumHeader
 import com.metrolist.shared.ui.components.CollectionHeaderHorizontalPadding
 import com.metrolist.shared.ui.components.CollectionHeaderNavigation
 import com.metrolist.shared.ui.components.GroupedListItem
 import com.metrolist.shared.ui.components.InlineSearchRow
 import com.metrolist.shared.ui.components.LazyListScrollbar
+import com.metrolist.shared.ui.components.LocalAppArtworkBackdropActive
 import com.metrolist.shared.ui.components.OtherVersionItem
 import com.metrolist.shared.ui.components.PlaylistHeaderActions
 import com.metrolist.shared.ui.components.PlaylistOrderControls
@@ -117,6 +120,7 @@ fun AlbumContent(
     onBackClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
+    topBarPadding: Dp = 0.dp,
     contentPadding: PaddingValues = PaddingValues(0.dp),
     selectionBottomPadding: Dp = contentPadding.calculateBottomPadding(),
     currentSongId: String? = null,
@@ -195,11 +199,22 @@ fun AlbumContent(
         derivedStateOf { activeListState.firstVisibleItemIndex > headerIndex || titleBottom <= listTop }
     }
 
+    val hasAlbumBackdrop = !album.thumbnail.isNullOrBlank()
     Box(modifier.fillMaxSize()) {
-        // The header row shows its own title, so the top bar hides the collapsed one beside it.
-        var twoPane by remember { mutableStateOf(false) }
-        val hingeSplit = rememberHingeSplitState()
-        CollectionHeaderNavigation(
+        if (hasAlbumBackdrop) {
+            AlbumArtworkBackdrop(
+                thumbnailUrl = album.thumbnail,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        CompositionLocalProvider(
+            LocalAppArtworkBackdropActive provides (LocalAppArtworkBackdropActive.current || hasAlbumBackdrop),
+        ) {
+            Box(Modifier.fillMaxSize().padding(top = topBarPadding)) {
+                // The header row shows its own title, so the top bar hides the collapsed one beside it.
+                var twoPane by remember { mutableStateOf(false) }
+                val hingeSplit = rememberHingeSplitState()
+                CollectionHeaderNavigation(
             if (isSearchOpen) toggleSearch else onBackClick,
             onMoreOptions,
             title = {
@@ -614,6 +629,8 @@ fun AlbumContent(
                         )
                     }
                 }
+            }
+        }
             }
         }
     }

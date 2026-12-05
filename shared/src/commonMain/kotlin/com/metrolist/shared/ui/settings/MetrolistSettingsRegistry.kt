@@ -27,6 +27,7 @@ fun rememberMetrolistSettingsRegistry(
 ): SettingsUiRegistry {
     val builder = SettingsUiRegistryBuilder()
     builder.registerAppearanceSettings(host)
+    builder.registerAiAssistantSettings(host)
     builder.registerPlaybackSettings(host)
     builder.registerContentSettings(host)
     builder.registerLyricsSettings(host)
@@ -252,8 +253,12 @@ fun rememberMetrolistSettingsRegistry(
 
     builder.rootGroup(
         stringResource(Res.string.settings_interface),
-        SettingsPageId.APPEARANCE,
-        SettingsPageId.CONTENT,
+        *listOf(
+            SettingsPageId.APPEARANCE,
+            SettingsPageId.CONTENT,
+            SettingsPageId.AI_ASSISTANT,
+        ).filter { it == SettingsPageId.APPEARANCE || it == SettingsPageId.CONTENT || it in host.availablePages }
+            .toTypedArray(),
     )
     builder.rootGroup(
         stringResource(Res.string.settings_playback),

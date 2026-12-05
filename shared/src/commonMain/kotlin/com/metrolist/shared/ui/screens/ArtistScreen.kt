@@ -177,6 +177,9 @@ import com.metrolist.shared.ui.components.SubscribeConfetti
 import com.metrolist.shared.ui.components.VideoShelf
 import com.metrolist.shared.ui.components.YTGridItem
 import com.metrolist.shared.ui.components.YTListItem
+import com.metrolist.shared.ui.components.LocalAppDeviceType
+import com.metrolist.shared.ui.components.appBackdropSurfaceColor
+import com.metrolist.shared.ui.utils.AppDeviceType
 import com.metrolist.shared.ui.components.animateCurrentSongColors
 import com.metrolist.shared.ui.components.animatedCurrentSongArtworkShape
 import com.metrolist.shared.ui.components.carouselArtworkShape
@@ -456,19 +459,20 @@ private fun ArtistScreenContent(
     val contentFocusRequester = remember { FocusRequester() }
     val contentFocus = if (isTv) Modifier.focusRequester(contentFocusRequester).focusGroup() else Modifier
     BoxWithConstraints(
-        modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface),
+        modifier = modifier.fillMaxSize().background(appBackdropSurfaceColor()),
         contentAlignment = Alignment.TopCenter,
     ) {
         val widthBreakpoint = maxWidth.widthBreakpoint
         val isWide = widthBreakpoint >= AdaptiveWidthBreakpoint.EXPANDED
         val isMedium = widthBreakpoint == AdaptiveWidthBreakpoint.MEDIUM
-        // Phones show the whole square profile picture; wider layouts keep the banner strip.
+        val isIpad = LocalAppDeviceType.current == AppDeviceType.IPAD
+        // Phones show the whole square profile picture; tablets/wide layouts show a taller portrait-safe hero.
         val squareHeader = !isWide && !isMedium
         val headerImageHeight =
-            if (squareHeader) {
-                minOf(maxWidth, maxHeight * 0.6f)
-            } else {
-                minOf(maxHeight / 2, if (isWide) 260.dp else 360.dp)
+            when {
+                squareHeader -> minOf(maxWidth, maxHeight * 0.6f)
+                isIpad || isWide -> minOf(maxHeight * 0.48f, 380.dp).coerceAtLeast(300.dp)
+                else -> minOf(maxHeight * 0.48f, 360.dp)
             }
         val actionSize =
             when {
@@ -484,6 +488,7 @@ private fun ArtistScreenContent(
         ArtistHeaderImage(
             imageUrl = if (squareHeader) artist.thumbnail ?: artist.banner else artist.banner ?: artist.thumbnail,
             square = squareHeader,
+            imageHeight = headerImageHeight,
             headerVideoLayer = headerVideoLayer,
             modifier =
                 Modifier.padding(top = headerTop).fillMaxWidth().height(headerImageHeight).clipToBounds().then(
@@ -916,6 +921,7 @@ private fun ArtistHeader(
 private fun ArtistHeaderImage(
     imageUrl: String?,
     square: Boolean,
+    imageHeight: Dp,
     headerVideoLayer: (@Composable (Modifier) -> Unit)?,
     modifier: Modifier,
 ) {
@@ -930,20 +936,22 @@ private fun ArtistHeaderImage(
         }
     }
 
-    val imageAlignment = if (square) Alignment.Center else BiasAlignment(0f, -0.65f)
+    // Upper-center portrait bias (-0.22f) preserves full head, eyes, face, and shoulders on every artist cover.
+    val imageAlignment = if (square) Alignment.Center else BiasAlignment(0f, -0.22f)
+    val foregroundMaxWidth = if (square) ContentMaxWidth else minOf(ContentMaxWidth, imageHeight * 1.95f)
     val surface = MaterialTheme.colorScheme.surface
     Box(modifier) {
         BlurredArtworkBackground(
             url = currentUrl,
             modifier = Modifier.fillMaxSize(),
-            blurRadiusPx = with(LocalDensity.current) { 48.dp.toPx() },
-            verticalBias = -0.65f,
+            blurRadiusPx = with(LocalDensity.current) { 56.dp.toPx() },
+            verticalBias = -0.22f,
         )
         Box(
             modifier =
                 Modifier
                     .align(Alignment.Center)
-                    .widthIn(max = ContentMaxWidth)
+                    .widthIn(max = foregroundMaxWidth)
                     .fillMaxHeight()
                     .then(if (square) Modifier else Modifier.bannerEdgeMask()),
         ) {
@@ -962,10 +970,10 @@ private fun ArtistHeaderImage(
                     .fillMaxSize()
                     .background(
                         Brush.horizontalGradient(
-                            0f to Color.Black.copy(alpha = 0.6f),
-                            0.15f to Color.Transparent,
-                            0.85f to Color.Transparent,
-                            1f to Color.Black.copy(alpha = 0.6f),
+                            0f to Color.Black.copy(alpha = 0.28f),
+                            0.14f to Color.Transparent,
+                            0.86f to Color.Transparent,
+                            1f to Color.Black.copy(alpha = 0.28f),
                         ),
                     ),
             )
@@ -984,11 +992,12 @@ private fun ArtistHeaderImage(
                             1f to surface,
                         )
                     } else {
+                        // Keep the portrait face area 100% unobstructed and only fade softly along the bottom edge.
                         Brush.verticalGradient(
-                            0f to Color.Black.copy(alpha = 0.25f),
-                            0.3f to Color.Transparent,
-                            0.6f to surface.copy(alpha = 0.5f),
-                            0.85f to surface.copy(alpha = 0.88f),
+                            0f to Color.Black.copy(alpha = 0.22f),
+                            0.16f to Color.Transparent,
+                            0.76f to Color.Transparent,
+                            0.91f to surface.copy(alpha = 0.72f),
                             1f to surface,
                         )
                     },

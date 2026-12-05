@@ -6,6 +6,7 @@ import com.metrolist.shared.cast.CastState
 import com.metrolist.shared.model.RadioQueueChip
 import com.metrolist.shared.model.RepeatMode
 import com.metrolist.shared.model.SongItem
+import com.metrolist.shared.playback.AutoMixTransitionConfig
 import com.metrolist.shared.playback.MusicQueueEntry
 import com.metrolist.shared.playback.MusicQueueState
 import com.metrolist.shared.playback.PlaybackSeekSource
@@ -71,7 +72,7 @@ class PlaybackControllerPlayerSession(
     override val isPlaying = derive { it.isPlaying }
     override val isReconnecting = derive { it.isReconnecting }
     override val isPlaybackLoading = derive { it.isLoading }
-    override val volume: StateFlow<Float> = MutableStateFlow(1f).asStateFlow()
+    override val volume: StateFlow<Float> = controller.playbackVolume ?: MutableStateFlow(1f).asStateFlow()
     override val playbackSpeedFlow = derive { it.playbackSpeed }
     override val currentPosition = derive { it.positionMs }
     override val bufferedPosition = derive { it.bufferedPositionMs }
@@ -117,6 +118,8 @@ class PlaybackControllerPlayerSession(
     override val isVideoViewerVisible: StateFlow<Boolean> = MutableStateFlow(true).asStateFlow()
     override val currentPlaybackResource = derive { it.currentPlaybackResource }
     override val videoPlaybackResource = derive { it.videoPlaybackResource }
+    override val vocalLevel = derive { it.vocalLevel }
+    override val isVocalControlAvailable = derive { it.isVocalControlAvailable }
     override val sleepTimerState: StateFlow<SleepTimerState> = derive { it.sleepTimerState }
     override val castDevices: StateFlow<List<CastDevice>> = derive { it.castDevices }
     override val castState: StateFlow<CastState> = derive { it.castState }
@@ -149,9 +152,11 @@ class PlaybackControllerPlayerSession(
         source: PlaybackSeekSource,
     ) = controller.seekTo(position, source)
 
-    override fun setVolume(volume: Float) = Unit
+    override fun setVolume(volume: Float) = controller.setVolume(volume)
 
     override fun setPlaybackSpeed(speed: Float) = controller.setPlaybackSpeed(speed)
+
+    override fun setVocalLevel(level: Float) = controller.setVocalLevel(level)
 
     override fun skipToNext() = controller.skipToNext()
 
@@ -296,6 +301,14 @@ class PlaybackControllerPlayerSession(
     override fun stopCastDiscovery() = controller.stopCastDiscovery()
 
     override fun castTo(device: CastDevice) = controller.castTo(device)
+
+    override val autoMixPreviewProgress: StateFlow<Float?> get() = controller.autoMixPreviewProgress
+    override val autoMixPreviewLoading: StateFlow<Boolean> get() = controller.autoMixPreviewLoading
+    override val videoModeError: StateFlow<String?> get() = controller.videoModeError
+
+    override fun previewAutoMixTransition(config: AutoMixTransitionConfig) = controller.previewAutoMixTransition(config)
+
+    override fun stopAutoMixPreview() = controller.stopAutoMixPreview()
 
     override fun disconnectCast() = controller.disconnectCast()
 }

@@ -86,6 +86,37 @@ class DeviceConnectManagerIntegrationTest {
         }
 
     @Test
+    fun volumeChangesStaySynchronizedForControllerAndTarget() =
+        runBlocking {
+            val targetPort = MemoryPlaybackPort(playingState().copy(volume = 0.7f))
+            val controllerPort = MemoryPlaybackPort(DcLocalPlaybackState())
+            val target = manager(Settings(MapSettings()), ::anonymousIdentity, LEFT_INFO)
+            val controller = manager(Settings(MapSettings()), ::anonymousIdentity, RIGHT_INFO)
+            try {
+                target.remote.attach(targetPort)
+                controller.remote.attach(controllerPort)
+                pairAndAwaitPlaybackLink(target, controller)
+                controller.remote.discoverPlayback()
+                withTimeout(TEST_TIMEOUT_MS.milliseconds) {
+                    controllerPort.state.first { it.volume == 0.7f }
+                }
+
+                assertTrue(controller.remote.intercept(DcPlaybackCommand(DcPlaybackAction.VOLUME, volume = 0.35f)))
+                withTimeout(TEST_TIMEOUT_MS.milliseconds) {
+                    targetPort.state.first { it.volume == 0.35f }
+                    controllerPort.state.first { it.volume == 0.35f }
+                }
+                assertTrue(target.remote.intercept(DcPlaybackCommand(DcPlaybackAction.VOLUME, volume = 0.2f)))
+                withTimeout(TEST_TIMEOUT_MS.milliseconds) {
+                    targetPort.state.first { it.volume == 0.2f }
+                    controllerPort.state.first { it.volume == 0.2f }
+                }
+            } finally {
+                release(target, controller)
+            }
+        }
+
+    @Test
     fun manualConnectionUsesTheListenerWithoutDiscoveryAndReconnectsWithSavedProofs() =
         runBlocking {
             val host = getLocalIpV4Address()
@@ -428,6 +459,56 @@ class DeviceConnectManagerIntegrationTest {
                 } finally {
                     release(target, controller)
                 }
+            }
+        }
+
+    @Test
+    fun nextCommandExtendsAnInfiniteQueueBeforeAdvancing() =
+        runBlocking {
+            val first = SongItem("first", "First", null, emptyList(), null, duration = 300)
+            val second = SongItem("second", "Second", null, emptyList(), null, duration = 300)
+            val initial =
+                playingState().copy(
+                    queue = MusicQueueSnapshot(listOf(first), listOf(first), 0, originalIndices = listOf(0)),
+                    finite = false,
+                )
+            val extended =
+                initial.copy(
+                    queue =
+                        MusicQueueSnapshot(
+                            listOf(first, second),
+                            listOf(first, second),
+                            0,
+                            originalIndices = listOf(0, 1),
+                        ),
+                )
+            val targetPort = MemoryPlaybackPort(initial)
+            targetPort.queueExtension = { shouldCommit ->
+                if (shouldCommit()) extended.also { targetPort.state.value = it } else null
+            }
+            val controllerPort = MemoryPlaybackPort(DcLocalPlaybackState())
+            val target = manager(Settings(MapSettings()), ::anonymousIdentity, LEFT_INFO)
+            val controller = manager(Settings(MapSettings()), ::anonymousIdentity, RIGHT_INFO)
+            try {
+                target.remote.attach(targetPort)
+                controller.remote.attach(controllerPort)
+                pairAndAwaitPlaybackLink(target, controller)
+                controller.remote.discoverPlayback()
+                withTimeout(TEST_TIMEOUT_MS.milliseconds) {
+                    controllerPort.state.first { it.queue.displayedItems == listOf(first) }
+                }
+
+                assertTrue(controller.remote.intercept(DcPlaybackCommand(DcPlaybackAction.NEXT)))
+                withTimeout(TEST_TIMEOUT_MS.milliseconds) {
+                    targetPort.state.first {
+                        it.queue.displayedItems == listOf(first, second) && it.queue.currentIndex == 1
+                    }
+                    controllerPort.state.first {
+                        it.queue.displayedItems == listOf(first, second) && it.queue.currentIndex == 1
+                    }
+                }
+            } finally {
+                release(target, controller)
             }
         }
 
@@ -1938,6 +2019,7 @@ private class MemoryPlaybackPort(
     val state = MutableStateFlow(initial)
     val audioOutputEnabled = MutableStateFlow(true)
     var failApplies = 0
+    var queueExtension: ((() -> Boolean) -> DcLocalPlaybackState?)? = null
 
     override suspend fun snapshot(): DcLocalPlaybackState = state.value
 
@@ -1982,6 +2064,9 @@ private class MemoryPlaybackPort(
     override suspend fun setAudioOutputEnabled(enabled: Boolean) {
         audioOutputEnabled.value = enabled
     }
+
+    override suspend fun extendQueue(shouldCommit: () -> Boolean): DcLocalPlaybackState? =
+        queueExtension?.invoke(shouldCommit)
 }
 
 private class ProbeChannel : DeviceChannel {

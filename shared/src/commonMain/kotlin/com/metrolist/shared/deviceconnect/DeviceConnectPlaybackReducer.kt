@@ -143,13 +143,14 @@ internal fun reduceDcPlayback(
     fun select(
         index: Int,
         position: Long = 0L,
+        startPlaying: Boolean = command.startPlaying ?: true,
     ) {
         queue.skipTo(index)
         next =
             next.copy(
                 positionMs = position.coerceAtLeast(0L),
                 durationMs = (queue.currentItem()?.duration ?: 0L) * 1_000L,
-                playing = true,
+                playing = startPlaying,
                 ready = false,
             )
         trackChanged = true

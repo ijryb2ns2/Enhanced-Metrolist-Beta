@@ -1,7 +1,10 @@
 package com.metrolist.shared.deviceconnect
 
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 
 class DeviceCryptoIosTest {
     @Test
@@ -32,6 +35,54 @@ class DeviceCryptoIosTest {
                 ).toHex(),
         )
     }
+
+    @Test
+    fun p256KeysInteroperateAndDeriveTheSameSecret() {
+        val left = DeviceCrypto.generateEcKeyPair()
+        val right = DeviceCrypto.generateEcKeyPair()
+
+        assertTrue(left.publicKeyUncompressed.size > 65)
+        assertContentEquals(
+            DeviceCrypto.deriveSharedSecret(left.privateKeyPkcs8, right.publicKeyUncompressed),
+            DeviceCrypto.deriveSharedSecret(right.privateKeyPkcs8, left.publicKeyUncompressed),
+        )
+    }
+
+    @Test
+    fun aesGcmDecryptsNistKnownAnswerVector() {
+        val key = ByteArray(16)
+        val iv = ByteArray(12)
+        val ciphertext = "0388dace60b6a392f328c2b971b2fe78ab6e47d42cec13bdf53a67b21257bddf".hexToBytes()
+
+        assertContentEquals(
+            ByteArray(16),
+            DeviceCrypto.aesGcmDecrypt(key, iv + ciphertext, byteArrayOf()),
+        )
+    }
+
+    @Test
+    fun aesGcmRoundTripsWithAssociatedDataAndRejectsTampering() {
+        val key = ByteArray(32) { it.toByte() }
+        val plaintext = "Metrolist Device Connect on iOS".encodeToByteArray()
+        val associatedData = "metrolist-device-connect-v2:STATE:42".encodeToByteArray()
+        val encrypted = DeviceCrypto.aesGcmEncrypt(key, plaintext, associatedData)
+
+        assertEquals(12 + plaintext.size + 16, encrypted.size)
+        assertContentEquals(plaintext, DeviceCrypto.aesGcmDecrypt(key, encrypted, associatedData))
+        assertFailsWith<IllegalArgumentException> {
+            DeviceCrypto.aesGcmDecrypt(key, encrypted, "different aad".encodeToByteArray())
+        }
+
+        val tampered = encrypted.copyOf().also { it[it.lastIndex] = (it.last().toInt() xor 1).toByte() }
+        assertFailsWith<IllegalArgumentException> {
+            DeviceCrypto.aesGcmDecrypt(key, tampered, associatedData)
+        }
+    }
+}
+
+private fun String.hexToBytes(): ByteArray {
+    require(length % 2 == 0)
+    return chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 }
 
 private fun ByteArray.toHex(): String = joinToString("") { it.toUByte().toString(16).padStart(2, '0') }

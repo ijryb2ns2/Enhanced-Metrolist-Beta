@@ -38,13 +38,17 @@ import com.metrolist.shared.generated.resources.live
 import com.metrolist.shared.generated.resources.playback_position_time
 import com.metrolist.shared.playback.PendingSeekPosition
 import com.metrolist.shared.playback.interpolatePlaybackPosition
+import com.metrolist.shared.settings.Settings
+import com.metrolist.shared.settings.SliderStyle
 import com.metrolist.shared.ui.components.LiveBadge
+import com.metrolist.shared.ui.components.LocalAppDeviceType
 import com.metrolist.shared.ui.components.sliders.PlaybackProgressSlider
 import com.metrolist.shared.ui.components.sliders.collectPlaybackDisplayState
 import com.metrolist.shared.ui.components.sliders.progressAtPixel
 import com.metrolist.shared.ui.components.sliders.rememberPendingSeekPosition
 import com.metrolist.shared.ui.haptics.HapticEvent
 import com.metrolist.shared.ui.haptics.rememberMetrolistHaptics
+import com.metrolist.shared.ui.utils.isAppleMobile
 import com.metrolist.shared.utils.Logger
 import com.metrolist.shared.utils.formatDuration
 import com.metrolist.shared.viewmodels.PlayerViewModel
@@ -63,12 +67,17 @@ internal fun PlayerProgressSlider(
     progressColor: Color? = null,
     timerTextStyle: TextStyle = MaterialTheme.typography.labelMedium,
     isLive: Boolean = false,
+    positionMs: Long? = null,
 ) {
+    val useAppleMusicStyle = LocalAppDeviceType.current.isAppleMobile
+    // Keep seeking generous while rendering the iPhone and iPad track as a slim Apple Music-style line.
     val active = LocalPlayerContentActive.current
     val positionActive = LocalPlayerPositionActive.current
+    val canSeekCurrentTrack = canSeek && positionMs == null
     var trackWidthPx by remember { mutableIntStateOf(0) }
     val progressWidthPx = trackWidthPx
-    val currentPosition by key(songId) { viewModel.currentPosition.collectWhilePlayerActive(positionActive) }
+    val playerPosition by key(songId) { viewModel.currentPosition.collectWhilePlayerActive(positionActive) }
+    val currentPosition = positionMs ?: playerPosition
     val playbackSpeed by viewModel.playbackSpeed.collectWhilePlayerActive(positionActive)
     val interpolationSpeed = if (isCasting) 1f else playbackSpeed
     val isPlaybackLoading by viewModel.isPlaybackLoading.collectWhilePlayerActive(positionActive)
@@ -117,18 +126,25 @@ internal fun PlayerProgressSlider(
             0f
         }
     }
-    val currentSecond by key(songId) {
+    val playerSecond by key(songId) {
         viewModel.currentPosition.collectPlaybackDisplayState(positionActive) { it.coerceAtLeast(0L) / 1_000L }
     }
-    val bufferedProgress by viewModel.bufferedProgress.collectPlaybackDisplayState(positionActive) {
+    val currentSecond = positionMs?.coerceAtLeast(0L)?.div(1_000L) ?: playerSecond
+    val playerBufferedProgress by viewModel.bufferedProgress.collectPlaybackDisplayState(positionActive) {
         progressAtPixel(it, progressWidthPx)
     }
+    val bufferedProgress =
+        if (positionMs != null && duration > 0L) {
+            progressAtPixel(positionMs.toFloat() / duration, progressWidthPx)
+        } else {
+            playerBufferedProgress
+        }
     var sliderValue by remember(songId, duration, isLive) { mutableFloatStateOf(0f) }
     var isDraggingSlider by remember(songId, duration, isLive) { mutableStateOf(false) }
     var pendingSeek by rememberPendingSeekPosition(
         songId = songId,
         durationMs = duration,
-        enabled = canSeek && !isLive && duration > 0L,
+        enabled = canSeekCurrentTrack && !isLive && duration > 0L,
         position = { currentPosition },
         renderedPosition = { displayedPosition },
     )
@@ -171,14 +187,14 @@ internal fun PlayerProgressSlider(
                 }
             },
             onValueChange = { newValue ->
-                if (canSeek && !isLive && duration > 0L) {
+                if (canSeekCurrentTrack && !isLive && duration > 0L) {
                     pendingSeek = null
                     isDraggingSlider = true
                     sliderValue = newValue
                 }
             },
             onValueChangeFinished = {
-                if (isDraggingSlider && canSeek && !isLive && duration > 0L) {
+                if (isDraggingSlider && canSeekCurrentTrack && !isLive && duration > 0L) {
                     Logger.d("Haptics", "Trigger PlayerScreen slider release value=$sliderValue")
                     hapticManager.perform(HapticEvent.CONFIRM)
                     val seek =
@@ -190,11 +206,15 @@ internal fun PlayerProgressSlider(
                 }
                 isDraggingSlider = false
             },
-            enabled = canSeek && !isLive && duration > 0L,
+            enabled = canSeekCurrentTrack && !isLive && duration > 0L,
             showThumb = true,
+            style = if (useAppleMusicStyle) SliderStyle.LINEAR else Settings.shared.sliderStyle,
             isPlaying = isPlaying && !isPlaybackLoading,
             bufferedFraction = if (isLive) 1f else bufferedProgress,
             animate = active,
+            trackThicknessDp = if (useAppleMusicStyle) 1.5f else Settings.shared.sliderTrackThicknessDp,
+            minimumTrackThicknessDp = if (useAppleMusicStyle) 1f else 2f,
+            drawLinearThumb = useAppleMusicStyle,
             colors =
                 if (isLive) {
                     val activeColor = progressColor ?: MaterialTheme.colorScheme.primary

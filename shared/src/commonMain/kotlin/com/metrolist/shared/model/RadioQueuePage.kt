@@ -25,6 +25,10 @@ fun varyRadioRecommendations(
     random: Random = Random.Default,
 ): List<SongItem> = if (classic) songs else songs.shuffled(random)
 
+private fun SongItem.isAutoQueueVideoCandidate(): Boolean =
+    isVideoSong ||
+        (musicVideoType.isNullOrBlank() && thumbnail?.contains("i.ytimg.com/vi/", ignoreCase = true) == true)
+
 fun buildRadioQueueRecommendations(
     songs: List<SongItem>,
     queuedSongIds: Set<String>,
@@ -35,7 +39,7 @@ fun buildRadioQueueRecommendations(
     songs
         .asSequence()
         .filter { it.id.isNotBlank() }
-        .filterNot { songsOnly && (it.isVideoSong || it.isPodcast) }
+        .filterNot { songsOnly && (it.isAutoQueueVideoCandidate() || it.isPodcast) }
         .filterNot(isBlocked)
         .filterNot { it.id in queuedSongIds }
         .distinctBy(SongItem::id)

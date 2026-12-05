@@ -206,7 +206,7 @@ class PlayerViewModel(
     private val gradientColorsCache = linkedMapOf<String, PlayerArtworkColors>()
     private var lastProcessedSongId: String? = null
     private var lyricsFetchJob: Job? = null
-    private val animatedCoverFetch = CanvasFetchRequest(viewModelScope)
+    private val animatedCoverFetch = CanvasFetchRequest(viewModelScope, allowBackgroundPrefetch = true)
     private val musicVideoCanvasFetch = CanvasFetchRequest(viewModelScope)
     private val canvasVisible = MutableStateFlow(false)
     private var counterpartFetchJob: Job? = null
@@ -652,8 +652,13 @@ class PlayerViewModel(
                                 ),
                         )
                     val enrichedSong = song.copy(album = album)
-                    invalidateAnimatedCoverRequest(song.id)
-                    fetchAnimatedCover(enrichedSong)
+                    val current = _uiState.value.currentSong
+                    val needsAnimatedCoverRefresh =
+                        current?.appleMusicAnimatedCoverUrl == null && current?.spotifyAnimatedCoverUrl == null
+                    if (needsAnimatedCoverRefresh) {
+                        invalidateAnimatedCoverRequest(song.id)
+                        fetchAnimatedCover(enrichedSong)
+                    }
                 }
             }
     }
@@ -861,7 +866,7 @@ class PlayerViewModel(
         song: SongItem,
         keepAppleCover: Boolean = false,
     ) {
-        if (!canvasVisible.value || !Settings.shared.isAnimatedArtworkAllowedOnNetwork()) return
+        if (!Settings.shared.isAnimatedArtworkAllowedOnNetwork()) return
         val enabledSources = activeCanvasSources().let { if (keepAppleCover) it - CanvasContentSource.APPLE_MUSIC else it }
         if (CanvasContentSource.SPOTIFY_CANVAS !in enabledSources && CanvasContentSource.APPLE_MUSIC !in enabledSources) return
         val artist = song.artists.joinToString(", ") { it.name }
@@ -2191,7 +2196,19 @@ class PlayerViewModel(
         val isSuggested: Boolean = false,
         val thumbnailAspectRatio: Float = 1f,
         val musicVideoType: String? = null,
-    )
+    ) {
+        fun toSongItem(): SongItem =
+            SongItem(
+                id = id,
+                title = title,
+                thumbnail = thumbnail,
+                artists = if (artists.isNotBlank()) listOf(ArtistTiny(id = null, name = artists)) else emptyList(),
+                album = null,
+                duration = duration?.div(1000L),
+                isExplicit = isExplicit,
+                musicVideoType = musicVideoType,
+            )
+    }
 
     private suspend fun SongItem.toQueueItemUiModel(isSuggested: Boolean): QueueItemUiModel =
         with(SongMetadataState.apply(this)) {

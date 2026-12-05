@@ -77,6 +77,9 @@ import com.metrolist.shared.ui.LocalIsTv
 import com.metrolist.shared.ui.components.ContainedLoadingIndicator
 import com.metrolist.shared.ui.components.GenreCard
 import com.metrolist.shared.ui.components.SectionTitle
+import com.metrolist.shared.ui.components.appBackdropScrolledTopBarContainerColor
+import com.metrolist.shared.ui.components.appBackdropSurfaceColor
+import com.metrolist.shared.ui.components.appBackdropTopBarContainerColor
 import com.metrolist.shared.ui.components.YTGridItem
 import com.metrolist.shared.ui.components.YTListItem
 import com.metrolist.shared.ui.components.images.ImageLoadingPlaceholder
@@ -134,6 +137,7 @@ fun BrowseContent(
         page.sections.any { it.items.isNotEmpty() } && page.sections.all { section -> section.items.all { it is BrowseItem } }
     Scaffold(
         modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        containerColor = appBackdropSurfaceColor(),
         topBar = {
             TwoRowsTopAppBar(
                 expandedHeight = 128.dp,
@@ -170,6 +174,11 @@ fun BrowseContent(
                         }
                     }
                 },
+                colors =
+                    TopAppBarDefaults.topAppBarColors(
+                        containerColor = appBackdropTopBarContainerColor(MaterialTheme.colorScheme.surface),
+                        scrolledContainerColor = appBackdropScrolledTopBarContainerColor(MaterialTheme.colorScheme.surfaceContainer),
+                    ),
                 scrollBehavior = scrollBehavior,
             )
         },

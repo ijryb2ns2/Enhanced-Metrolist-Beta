@@ -57,6 +57,8 @@ import com.metrolist.shared.generated.resources.cancel
 import com.metrolist.shared.generated.resources.copy
 import com.metrolist.shared.generated.resources.details
 import com.metrolist.shared.generated.resources.display_gaps_between_sections
+import com.metrolist.shared.generated.resources.automix
+import com.metrolist.shared.generated.resources.automix_edit_transition
 import com.metrolist.shared.generated.resources.edit
 import com.metrolist.shared.generated.resources.edit_lyrics
 import com.metrolist.shared.generated.resources.edit_song_description
@@ -112,6 +114,7 @@ import com.metrolist.shared.ui.menu.albumNavigationMenuAction
 import com.metrolist.shared.ui.menu.artistLinksText
 import com.metrolist.shared.ui.menu.artistNavigationMenuAction
 import com.metrolist.shared.ui.menu.blockArtistMenuAction
+import com.metrolist.shared.ui.player.AutoMixTransitionSheet
 import com.metrolist.shared.ui.menu.dislikeMenuAction
 import com.metrolist.shared.ui.menu.equalizerMenuAction
 import com.metrolist.shared.ui.menu.rememberDeleteUploadAction
@@ -531,11 +534,23 @@ fun PlayerMenuPanel(
             (isInListenTogetherRoom && listenTogetherRole == ListenTogetherRoomRole.GUEST)
     var showTempoPitch by remember { mutableStateOf(false) }
     var showEqualizer by remember { mutableStateOf(false) }
+    var showAutoMixEditor by remember { mutableStateOf(false) }
     if (showEqualizer) {
         EqualizerDialog(
             onDismiss = { showEqualizer = false },
             rememberProfilePicker = { onPicked -> rememberMetroEqProfilePicker(onPicked) },
         )
+    }
+    if (showAutoMixEditor) {
+        currentTrack?.let { outgoing ->
+            val nextTrack =
+                PlayerState.queue.items.value.getOrNull(PlayerState.queue.currentIndex.value + 1)
+            AutoMixTransitionSheet(
+                outgoingSong = outgoing,
+                incomingSong = nextTrack,
+                onDismiss = { showAutoMixEditor = false },
+            )
+        }
     }
     val speed by PlayerState.player.playbackSpeed.collectAsState()
     val pitch by PlayerState.player.playbackPitch.collectAsState()
@@ -626,6 +641,17 @@ fun PlayerMenuPanel(
                     },
                 ),
                 listOfNotNull(
+                    currentTrack?.let {
+                        PlayerMenuAction(
+                            icon = MetrolistIcons.Outlined.AutoAwesome,
+                            title = stringResource(Res.string.automix_edit_transition),
+                            description = stringResource(Res.string.automix),
+                            selected = Settings.shared.autoMixEnabled,
+                        ) {
+                            showAutoMixEditor = true
+                            onDismiss()
+                        }
+                    },
                     equalizerMenuAction(onOpen = { showEqualizer = true }),
                     tempoPitchMenuAction(varispeed) { showTempoPitch = true },
                     onShowDetailsDialog?.let { action ->

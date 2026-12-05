@@ -59,6 +59,9 @@ internal fun List<SettingsGroupRegistration>.prioritized(page: SettingsPageId): 
                         "materialYou",
                         "themeColor",
                         "dynamicTheme",
+                        "blurredAppBackground",
+                        "blurredAppBackgroundTransparency",
+                        "blurredAppBackgroundBlur",
                         "paletteStyle",
                         "fonts",
                         "appIcon",
@@ -71,6 +74,7 @@ internal fun List<SettingsGroupRegistration>.prioritized(page: SettingsPageId): 
                         "showHomeTab",
                         "showSearchTab",
                         "showLibraryTab",
+                        "showAiTab",
                         "slimNavigation",
                         "forceBottomNavBar",
                         "voiceSearch",
@@ -96,6 +100,7 @@ internal fun List<SettingsGroupRegistration>.prioritized(page: SettingsPageId): 
                 SettingsPageId.PLAYER to "queue" -> {
                     listOf(
                         "autoLoadMore",
+                        "audioQueueExcludeVideos",
                         "classicRecommendations",
                         "autoDownloadOnLike",
                         "autoDownloadSavedCollections",
@@ -132,6 +137,10 @@ internal fun List<SettingsGroupRegistration>.prioritized(page: SettingsPageId): 
 
                 SettingsPageId.LYRICS to "display" -> {
                     listOf(
+                        "lyricsFrostedArtworkBackground",
+                        "lyricsFrostedArtworkTransparency",
+                        "lyricsFrostedArtworkBlur",
+                        "artworkAutoCenter",
                         "lyricsTextSize",
                         "lyricsColor",
                         "lyricsAnimation",
