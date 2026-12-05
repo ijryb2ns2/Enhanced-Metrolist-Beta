@@ -289,6 +289,7 @@ fun PlaylistContent(
         derivedStateOf { activeListState.firstVisibleItemIndex > headerIndex || titleBottom <= listTop }
     }
 
+    val unfold = rememberCollectionUnfold(playlist?.id)
     Box(modifier.fillMaxSize()) {
         // The header row shows its own title, so the top bar hides the collapsed one beside it.
         var twoPane by remember { mutableStateOf(false) }
@@ -431,6 +432,7 @@ fun PlaylistContent(
                                     } else {
                                         PlaylistHeader(
                                             artworkShadow = true,
+                                            onArtworkPlaced = unfold.onArtworkPlaced,
                                             modifier = Modifier.onSecondaryClick(onMoreOptions),
                                             playlist = headerPlaylist,
                                             onEdit = onEdit,
@@ -633,6 +635,7 @@ fun PlaylistContent(
                                     } else {
                                         PlaylistHeader(
                                             artworkShadow = true,
+                                            onArtworkPlaced = unfold.onArtworkPlaced,
                                             modifier = Modifier.onSecondaryClick(onMoreOptions),
                                             playlist = headerPlaylist,
                                             titleModifier =
@@ -1054,6 +1057,16 @@ private fun PlaylistSuggestionItemRow(
                             }
                         }
                     },
+            )
+        }
+
+        if (unfold.active) {
+            CollectionUnfoldOverlay(
+                thumbnail = playlist?.customThumbnail ?: playlist?.thumbnail ?: previewThumbnail,
+                artworkRect = unfold.artworkRectLocal,
+                progress = unfold.progress,
+                surfaceColor = MaterialTheme.colorScheme.surface,
+                modifier = unfold.overlayModifier,
             )
         }
     }

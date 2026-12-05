@@ -6004,6 +6004,6 @@
     <string name="home_greeting_night">Up late</string>
     <string name="skip_back_15">Back 15 seconds</string>
     <string name="skip_forward_15">Forward 15 seconds</string>
-    <string name="album_unfold_enter">Album unfold entrance</string>
-    <string name="album_unfold_enter_desc">Opening an album grows the cover to the centre, then unfolds the page out of it</string>
+    <string name="album_unfold_enter">Collection unfold entrance</string>
+    <string name="album_unfold_enter_desc">Opening an album, playlist or artist grows its picture to the centre, then unfolds the page out of it</string>
 </resources>

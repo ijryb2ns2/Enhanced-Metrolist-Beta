@@ -90,6 +90,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -462,6 +463,7 @@ private fun ArtistScreenContent(
         modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface),
         contentAlignment = Alignment.TopCenter,
     ) {
+        val unfold = rememberCollectionUnfold(artist.id)
         val widthBreakpoint = maxWidth.widthBreakpoint
         val isWide = widthBreakpoint >= AdaptiveWidthBreakpoint.EXPANDED
         val isMedium = widthBreakpoint == AdaptiveWidthBreakpoint.MEDIUM
@@ -662,6 +664,17 @@ private fun ArtistScreenContent(
                         .drawBehind { drawRect(surface, alpha = progress) },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                 windowInsets = headerWindowInsets,
+            )
+        }
+        if (unfold.active) {
+            val headerImageHeightPx = with(LocalDensity.current) { headerImageHeight.toPx() }
+            CollectionUnfoldOverlay(
+                thumbnail = aboutImageUrl,
+                artworkRect = unfold.artworkRectLocal,
+                progress = unfold.progress,
+                surfaceColor = MaterialTheme.colorScheme.surface,
+                modifier = unfold.overlayModifier,
+                targetProvider = { widthPx, _ -> Rect(0f, 0f, widthPx, headerImageHeightPx) },
             )
         }
     }
