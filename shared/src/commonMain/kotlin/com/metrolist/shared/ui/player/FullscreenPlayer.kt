@@ -94,6 +94,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.metrolist.shared.api.lyrics.LyricsUtils
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.album_art
@@ -112,6 +113,7 @@ import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.LocalIsInPipMode
 import com.metrolist.shared.ui.LocalIsTv
 import com.metrolist.shared.ui.components.BlurredArtworkBackground
+import com.metrolist.shared.ui.components.FloatingVocalControlPill
 import com.metrolist.shared.ui.components.PlayerConnectedButtonGroup
 import com.metrolist.shared.ui.components.PlayerLikeShareButtons
 import com.metrolist.shared.ui.components.PlayerPrimaryControls
@@ -315,7 +317,7 @@ fun FullscreenPlayerContent(
                 ) {
                     Box(Modifier.fillMaxSize().graphicsLayer { applySheetBackContentTransform(backProgress.value) }) {
                         if (uiState.isLyricsVisible) {
-                            Box(modifier = Modifier.padding(24.dp)) {
+                            Box(modifier = Modifier.fillMaxSize().padding(24.dp)) {
                                 LyricsViewWithPosition(
                                     viewModel = viewModel,
                                     lyrics = uiState.lyrics,
@@ -328,6 +330,16 @@ fun FullscreenPlayerContent(
                                     textColor = Color.White,
                                     isCasting = isCasting,
                                     isBuffering = isBuffering,
+                                )
+                                FloatingVocalControlPill(
+                                    textColor = Color.White,
+                                    visible = true,
+                                    keepVisibleWhenActive = false,
+                                    modifier =
+                                        Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(end = 4.dp, bottom = 8.dp)
+                                            .zIndex(2f),
                                 )
                             }
                         } else if (uiState.isQueueVisible || queueClosing) {

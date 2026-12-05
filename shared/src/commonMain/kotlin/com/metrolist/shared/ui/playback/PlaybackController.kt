@@ -52,6 +52,8 @@ data class PlaybackUiState(
     val playbackResource: PlaybackResource? = null,
     val playbackPitch: Float = 1f,
     val isPitchProcessingAvailable: Boolean = true,
+    val vocalLevel: Float = 1f,
+    val isVocalControlAvailable: Boolean = false,
 ) {
     val currentPlaybackResource: PlaybackResource?
         get() = playbackResource?.takeIf { it.videoId == currentSong?.id }
@@ -155,6 +157,8 @@ interface PlaybackController {
     fun setPlaybackSpeed(speed: Float)
 
     fun setPlaybackPitch(pitch: Float) = Unit
+
+    fun setVocalLevel(level: Float) = Unit
 
     fun startRadio(song: SongItem)
 

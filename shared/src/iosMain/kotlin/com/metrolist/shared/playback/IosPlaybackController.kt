@@ -362,8 +362,10 @@ internal class IosPlaybackController(
         }.combine(player.bufferedPosition) { state, buffered ->
             state.copy(bufferedPositionMs = buffered)
         }.combine(player.currentPlaybackResource) { state, resource ->
+            val tapAvailable = canUseIosAudioProcessingTap(resource, resource?.url.orEmpty())
             state.copy(
-                isAudioProcessingAvailable = canUseIosAudioProcessingTap(resource, resource?.url.orEmpty()),
+                isAudioProcessingAvailable = tapAvailable,
+                isVocalControlAvailable = tapAvailable,
                 playbackResource = resource,
             )
         }.combine(player.playbackSpeed) { state, speed ->
@@ -372,6 +374,8 @@ internal class IosPlaybackController(
             state.copy(playbackPitch = pitch)
         }.combine(player.isPitchProcessingAvailable) { state, available ->
             state.copy(isPitchProcessingAvailable = available)
+        }.combine(player.vocalLevel) { state, vocal ->
+            state.copy(vocalLevel = vocal)
         }.combine(player.isWaitingToPlay) { state, waiting ->
             state.copy(isLoading = waiting && state.isPlaying)
         }
@@ -1931,6 +1935,12 @@ internal class IosPlaybackController(
         val normalized = normalizePlaybackTempo(pitch) ?: return
         Settings.shared.playbackPitch = normalized
         player.setPlaybackPitch(normalized)
+    }
+
+    override fun setVocalLevel(level: Float) {
+        val clamped = level.coerceIn(0f, 1f)
+        VocalControlStore.setVocalLevel(clamped)
+        player.setVocalLevel(clamped)
     }
 
     override fun startRadio(song: SongItem) {

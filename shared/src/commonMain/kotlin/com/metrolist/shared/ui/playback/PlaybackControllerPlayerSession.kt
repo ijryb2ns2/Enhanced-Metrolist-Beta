@@ -118,6 +118,8 @@ class PlaybackControllerPlayerSession(
     override val isVideoViewerVisible: StateFlow<Boolean> = MutableStateFlow(true).asStateFlow()
     override val currentPlaybackResource = derive { it.currentPlaybackResource }
     override val videoPlaybackResource = derive { it.videoPlaybackResource }
+    override val vocalLevel = derive { it.vocalLevel }
+    override val isVocalControlAvailable = derive { it.isVocalControlAvailable }
     override val sleepTimerState: StateFlow<SleepTimerState> = derive { it.sleepTimerState }
     override val castDevices: StateFlow<List<CastDevice>> = derive { it.castDevices }
     override val castState: StateFlow<CastState> = derive { it.castState }
@@ -153,6 +155,8 @@ class PlaybackControllerPlayerSession(
     override fun setVolume(volume: Float) = Unit
 
     override fun setPlaybackSpeed(speed: Float) = controller.setPlaybackSpeed(speed)
+
+    override fun setVocalLevel(level: Float) = controller.setVocalLevel(level)
 
     override fun skipToNext() = controller.skipToNext()
 

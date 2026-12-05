@@ -147,6 +147,10 @@ interface PlayerSession {
     val autoMixPreviewProgress: StateFlow<Float?> get() = NoOpSessionAutoMixPreviewProgress
     val autoMixPreviewLoading: StateFlow<Boolean> get() = NoOpSessionAutoMixPreviewLoading
     val videoModeError: StateFlow<String?> get() = NoOpSessionVideoModeError
+    val vocalLevel: StateFlow<Float> get() = VocalControlStore.vocalLevel
+    val isVocalControlAvailable: StateFlow<Boolean> get() = DefaultVocalControlAvailable
+
+    fun setVocalLevel(level: Float) = VocalControlStore.setVocalLevel(level)
 
     fun previewAutoMixTransition(config: AutoMixTransitionConfig) = Unit
 
@@ -158,5 +162,6 @@ interface PlayerSession {
 private val NoOpSessionAutoMixPreviewProgress: StateFlow<Float?> = MutableStateFlow(null)
 private val NoOpSessionAutoMixPreviewLoading: StateFlow<Boolean> = MutableStateFlow(false)
 private val NoOpSessionVideoModeError: StateFlow<String?> = MutableStateFlow(null)
+private val DefaultVocalControlAvailable: StateFlow<Boolean> = MutableStateFlow(true)
 
 val LocalPlayerSession = staticCompositionLocalOf<PlayerSession?> { null }

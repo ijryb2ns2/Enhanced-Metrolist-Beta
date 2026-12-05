@@ -12,6 +12,8 @@ import com.metrolist.shared.equalizer.EqualizerProfiles
 import com.metrolist.shared.equalizer.MAX_AUDIO_BOOST_DB
 import com.metrolist.shared.equalizer.MIN_AUDIO_PREAMP_DB
 import com.metrolist.shared.equalizer.ParametricEqualizer
+import com.metrolist.shared.playback.VocalControlStore
+import com.metrolist.shared.playback.VocalRemovalDsp
 import java.nio.ByteBuffer
 
 /** Bypasses non-16-bit PCM to avoid failing playback on unsupported formats. */
@@ -23,6 +25,7 @@ internal class EqualizerAudioProcessor(
         this({ EqualizerConfiguration(activeProfile(), outputBoostDb().toDouble()) })
 
     private var equalizer: ParametricEqualizer? = null
+    private var vocalRemovalDsp: VocalRemovalDsp? = null
     private var samples = ShortArray(0)
 
     @Volatile private var configuredFormat = AudioProcessor.AudioFormat.NOT_SET
@@ -41,6 +44,7 @@ internal class EqualizerAudioProcessor(
         configuredFormat = inputAudioFormat
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) return AudioProcessor.AudioFormat.NOT_SET
         equalizer = ParametricEqualizer(inputAudioFormat.sampleRate, inputAudioFormat.channelCount)
+        vocalRemovalDsp = VocalRemovalDsp(inputAudioFormat.sampleRate.toDouble(), inputAudioFormat.channelCount)
         return inputAudioFormat
     }
 
@@ -60,6 +64,7 @@ internal class EqualizerAudioProcessor(
         if (eq != null) {
             eq.processPcm16(samples, count, boostDb)
         }
+        vocalRemovalDsp?.processPcm16(samples, count, VocalControlStore.vocalLevel.value)
         gainReductionDb = eq?.gainReductionDb?.toFloat() ?: 0f
         AudioSpectrumMeter.accept(
             samples,
@@ -75,10 +80,12 @@ internal class EqualizerAudioProcessor(
 
     override fun onFlush(streamMetadata: AudioProcessor.StreamMetadata) {
         equalizer?.reset()
+        vocalRemovalDsp?.reset()
     }
 
     override fun onReset() {
         equalizer = null
+        vocalRemovalDsp = null
         configuredFormat = AudioProcessor.AudioFormat.NOT_SET
         gainReductionDb = 0f
     }

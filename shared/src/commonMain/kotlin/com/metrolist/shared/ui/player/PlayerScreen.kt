@@ -217,6 +217,7 @@ import com.metrolist.shared.ui.components.BottomSheetState
 import com.metrolist.shared.ui.components.COLLAPSED_ANCHOR
 import com.metrolist.shared.ui.components.CrossfadeArtwork
 import com.metrolist.shared.ui.components.EXPANDED_ANCHOR
+import com.metrolist.shared.ui.components.FloatingVocalControlPill
 import com.metrolist.shared.ui.components.LiquidBackground
 import com.metrolist.shared.ui.components.LoadingScreen
 import com.metrolist.shared.ui.components.LocalPlayerArtworkPrefetchUrls
@@ -1865,19 +1866,33 @@ fun PlayerScreen(
                                     modifier = Modifier.weight(1f),
                                 ) { showLyrics ->
                                     if (showLyrics) {
-                                        LyricsViewWithPosition(
-                                            viewModel = viewModel,
-                                            lyrics = uiState.lyrics,
-                                            songwriters = uiState.lyricsSongwriters,
-                                            agents = uiState.lyricsAgents,
-                                            provider = uiState.lyricsProvider,
-                                            timingOffsetMs = uiState.lyricsOffsetMs,
-                                            onSeek = viewModel::seekToPosition,
-                                            isLoading = uiState.isLyricsLoading,
-                                            textColor = textBackgroundColor,
-                                            isCasting = castState.isConnected,
-                                            isBuffering = castState.isBuffering,
-                                        )
+                                        Box(modifier = Modifier.fillMaxSize()) {
+                                            LyricsViewWithPosition(
+                                                viewModel = viewModel,
+                                                lyrics = uiState.lyrics,
+                                                songwriters = uiState.lyricsSongwriters,
+                                                agents = uiState.lyricsAgents,
+                                                provider = uiState.lyricsProvider,
+                                                timingOffsetMs = uiState.lyricsOffsetMs,
+                                                onSeek = viewModel::seekToPosition,
+                                                isLoading = uiState.isLyricsLoading,
+                                                textColor = textBackgroundColor,
+                                                isCasting = castState.isConnected,
+                                                isBuffering = castState.isBuffering,
+                                            )
+                                            if (!isTv) {
+                                                FloatingVocalControlPill(
+                                                    textColor = textBackgroundColor,
+                                                    visible = true,
+                                                    keepVisibleWhenActive = false,
+                                                    modifier =
+                                                        Modifier
+                                                            .align(Alignment.BottomEnd)
+                                                            .padding(end = 2.dp, bottom = 10.dp)
+                                                            .zIndex(2f),
+                                                )
+                                            }
+                                        }
                                     } else {
                                         Column(
                                             modifier = Modifier.fillMaxSize(),

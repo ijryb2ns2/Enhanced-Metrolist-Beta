@@ -151,6 +151,7 @@ import com.metrolist.shared.settings.PlayerType
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.LocalIsTv
 import com.metrolist.shared.ui.components.CrossfadeArtwork
+import com.metrolist.shared.ui.components.FloatingVocalControlPill
 import com.metrolist.shared.ui.components.PlayerConnectedButtonGroup
 import com.metrolist.shared.ui.components.PlayerLikeShareButtons
 import com.metrolist.shared.ui.components.PlayerPrimaryControls
@@ -389,20 +390,32 @@ internal fun TabletPlayerContent(
                             }
 
                             if (compactWidth && uiState.isLyricsVisible) {
-                                LyricsViewWithPosition(
-                                    viewModel = viewModel,
-                                    lyrics = uiState.lyrics,
-                                    songwriters = uiState.lyricsSongwriters,
-                                    agents = uiState.lyricsAgents,
-                                    provider = uiState.lyricsProvider,
-                                    timingOffsetMs = uiState.lyricsOffsetMs,
-                                    onSeek = viewModel::seekToPosition,
-                                    isLoading = uiState.isLyricsLoading,
-                                    textColor = textBackgroundColor,
-                                    isCasting = castState.isConnected,
-                                    isBuffering = castState.isBuffering,
-                                    modifier = Modifier.fillMaxWidth().height(artworkSize),
-                                )
+                                Box(modifier = Modifier.fillMaxWidth().height(artworkSize)) {
+                                    LyricsViewWithPosition(
+                                        viewModel = viewModel,
+                                        lyrics = uiState.lyrics,
+                                        songwriters = uiState.lyricsSongwriters,
+                                        agents = uiState.lyricsAgents,
+                                        provider = uiState.lyricsProvider,
+                                        timingOffsetMs = uiState.lyricsOffsetMs,
+                                        onSeek = viewModel::seekToPosition,
+                                        isLoading = uiState.isLyricsLoading,
+                                        textColor = textBackgroundColor,
+                                        isCasting = castState.isConnected,
+                                        isBuffering = castState.isBuffering,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                    FloatingVocalControlPill(
+                                        textColor = textBackgroundColor,
+                                        visible = true,
+                                        keepVisibleWhenActive = false,
+                                        modifier =
+                                            Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .padding(end = 8.dp, bottom = 10.dp)
+                                                .zIndex(2f),
+                                    )
+                                }
                                 if (showLyricsOffsetEditor) {
                                     LyricsOffsetEditor(
                                         offsetMs = uiState.lyricsOffsetMs,
@@ -697,6 +710,16 @@ internal fun TabletPlayerContent(
                         )
                     }
                 }
+                FloatingVocalControlPill(
+                    textColor = textBackgroundColor,
+                    visible = !compactWidth && uiState.isLyricsVisible,
+                    keepVisibleWhenActive = false,
+                    modifier =
+                        Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 24.dp, bottom = 28.dp)
+                            .zIndex(2f),
+                )
             }
         }
     }
@@ -1650,6 +1673,19 @@ internal fun LandscapePlayerContent(
                         } else {
                             progressAndControls()
                         }
+                    }
+
+                    if (!isTv) {
+                        FloatingVocalControlPill(
+                            textColor = textBackgroundColor,
+                            visible = uiState.isLyricsVisible,
+                            collapsedSize = if (compactHeight) 40.dp else 44.dp,
+                            modifier =
+                                Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(bottom = if (compactHeight) 4.dp else 8.dp)
+                                    .zIndex(2f),
+                        )
                     }
                 }
 
