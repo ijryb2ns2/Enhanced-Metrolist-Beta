@@ -899,4 +899,6 @@
     <string name="home_greeting_night">夜深了</string>
     <string name="skip_back_15">倒退 15 秒</string>
     <string name="skip_forward_15">前進 15 秒</string>
+    <string name="album_unfold_enter">專輯展開入場</string>
+    <string name="album_unfold_enter_desc">開啟專輯時封面先放大到畫面中央，再向上下展開成專輯頁</string>
 </resources>

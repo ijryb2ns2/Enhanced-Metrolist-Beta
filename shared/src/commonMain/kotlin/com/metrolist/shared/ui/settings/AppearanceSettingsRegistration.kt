@@ -174,6 +174,12 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
         }
         group("listAppearance", stringResource(Res.string.appearance_misc)) {
             switch(
+                id = "albumUnfoldEnter",
+                title = stringResource(Res.string.album_unfold_enter),
+                description = stringResource(Res.string.album_unfold_enter_desc),
+                checked = settings.albumUnfoldEnter,
+            ) { settings.albumUnfoldEnter = it }
+            switch(
                 id = "multilineSongTitles",
                 title = stringResource(Res.string.multiline_song_titles),
                 description = stringResource(Res.string.multiline_song_titles_description),

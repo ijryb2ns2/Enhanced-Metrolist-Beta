@@ -3,6 +3,8 @@
 package com.metrolist.shared.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Arrangement
@@ -36,9 +38,12 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSave
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.text.style.TextOverflow
@@ -54,6 +59,7 @@ import com.metrolist.shared.model.SortDirection
 import com.metrolist.shared.model.filterForPlaylistSearch
 import com.metrolist.shared.model.indexOfPlaylistOccurrence
 import com.metrolist.shared.model.sortedForPlaylist
+import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.state.SongMetadataState
 import com.metrolist.shared.ui.components.AlbumHeader
 import com.metrolist.shared.ui.components.CollectionHeaderHorizontalPadding
@@ -73,6 +79,7 @@ import com.metrolist.shared.ui.navigation.AdaptiveWidthBreakpoint
 import com.metrolist.shared.ui.navigation.ContentMaxWidth
 import com.metrolist.shared.ui.navigation.NavigationBackHandler
 import com.metrolist.shared.ui.navigation.rememberHingeSplitState
+import com.metrolist.shared.ui.navigation.rememberNavigationMotion
 import com.metrolist.shared.ui.navigation.widthBreakpoint
 import com.metrolist.shared.ui.utils.DragScrollableColumn
 import com.metrolist.shared.ui.utils.carouselScroll
@@ -196,6 +203,18 @@ fun AlbumContent(
         derivedStateOf { activeListState.firstVisibleItemIndex > headerIndex || titleBottom <= listTop }
     }
 
+    val unfoldEnabled = Settings.shared.albumUnfoldEnter && rememberNavigationMotion().enabled
+    val unfoldProgress = remember(album.id) { Animatable(1f) }
+    val unfoldEntered = rememberSave(album.id) { mutableStateOf(false) }
+    var artworkWindowRect by remember { mutableStateOf<Rect?>(null) }
+    var overlayWindowOrigin by remember { mutableStateOf(Offset.Zero) }
+    LaunchedEffect(album.id) {
+        if (!unfoldEnabled || unfoldEntered.value) return@LaunchedEffect
+        unfoldEntered.value = true
+        unfoldProgress.snapTo(0f)
+        unfoldProgress.animateTo(1f, tween(UNFOLD_TOTAL_MS))
+    }
+
     Box(modifier.fillMaxSize().padding(top = topBarPadding)) {
         // The header row shows its own title, so the top bar hides the collapsed one beside it.
         var twoPane by remember { mutableStateOf(false) }
@@ -298,6 +317,16 @@ fun AlbumContent(
 
                                     AlbumHeader(
                                         modifier = Modifier.onSecondaryClick(onMoreOptions),
+                                        onArtworkPlaced = { coords ->
+                                            val pos = coords.positionInWindow()
+                                            artworkWindowRect =
+                                                Rect(
+                                                    pos.x,
+                                                    pos.y,
+                                                    pos.x + coords.size.width,
+                                                    pos.y + coords.size.height,
+                                                )
+                                        },
                                         album = album,
                                         songs = songs,
                                         isWide = true,
@@ -474,6 +503,16 @@ fun AlbumContent(
                                 Box(itemModifier) {
                                     AlbumHeader(
                                         modifier = Modifier.onSecondaryClick(onMoreOptions),
+                                        onArtworkPlaced = { coords ->
+                                            val pos = coords.positionInWindow()
+                                            artworkWindowRect =
+                                                Rect(
+                                                    pos.x,
+                                                    pos.y,
+                                                    pos.x + coords.size.width,
+                                                    pos.y + coords.size.height,
+                                                )
+                                        },
                                         titleModifier =
                                             Modifier.onGloballyPositioned {
                                                 titleBottom = it.positionInWindow().y + it.size.height
@@ -619,6 +658,28 @@ fun AlbumContent(
                     }
                 }
             }
+        }
+
+        if (unfoldEnabled && unfoldProgress.value < 1f) {
+            val artworkLocal =
+                artworkWindowRect?.let { rect ->
+                    Rect(
+                        rect.left - overlayWindowOrigin.x,
+                        rect.top - overlayWindowOrigin.y,
+                        rect.right - overlayWindowOrigin.x,
+                        rect.bottom - overlayWindowOrigin.y,
+                    )
+                }
+            AlbumUnfoldOverlay(
+                thumbnail = album.thumbnail,
+                artworkRect = artworkLocal,
+                progress = unfoldProgress.value,
+                surfaceColor = MaterialTheme.colorScheme.surface,
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .onGloballyPositioned { overlayWindowOrigin = it.positionInWindow() },
+            )
         }
     }
 }

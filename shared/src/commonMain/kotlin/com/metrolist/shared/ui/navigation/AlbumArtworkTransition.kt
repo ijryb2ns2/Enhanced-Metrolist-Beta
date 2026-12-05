@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.metrolist.shared.model.AlbumItem
 import com.metrolist.shared.model.YTItem
+import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.components.CollectionPreviews
 import kotlin.math.abs
 import kotlin.uuid.Uuid
@@ -139,6 +140,10 @@ fun Modifier.albumArtworkTransition(
     if (source == null || scope == null || visibility == null || overlay == null ||
         !rememberNavigationMotion().enabled
     ) {
+        return clip(RoundedCornerShape(cornerRadius))
+    }
+    if (Settings.shared.albumUnfoldEnter) {
+        // The unfold entrance owns the album open; skip the card-to-header flight.
         return clip(RoundedCornerShape(cornerRadius))
     }
     val key = albumArtworkKey(albumId, source)
