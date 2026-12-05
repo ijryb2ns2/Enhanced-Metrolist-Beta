@@ -430,6 +430,7 @@ fun PlaylistContent(
                                         loadingHeader()
                                     } else {
                                         PlaylistHeader(
+                                            artworkShadow = true,
                                             modifier = Modifier.onSecondaryClick(onMoreOptions),
                                             playlist = headerPlaylist,
                                             onEdit = onEdit,
@@ -451,6 +452,7 @@ fun PlaylistContent(
                                                             isFavorite = isFavorite,
                                                             onFavorite = onAddToLibrary,
                                                             buttonHeight = 48.dp,
+                                                            cardStyle = true,
                                                         )
                                                     }
                                                 } else {
@@ -630,6 +632,7 @@ fun PlaylistContent(
                                         loadingHeader()
                                     } else {
                                         PlaylistHeader(
+                                            artworkShadow = true,
                                             modifier = Modifier.onSecondaryClick(onMoreOptions),
                                             playlist = headerPlaylist,
                                             titleModifier =
@@ -658,6 +661,7 @@ fun PlaylistContent(
                                                             isFavorite = isFavorite,
                                                             onFavorite = onAddToLibrary,
                                                             buttonHeight = 40.dp,
+                                                            cardStyle = true,
                                                         )
                                                     }
                                                 } else {
@@ -974,6 +978,7 @@ private fun LazyItemScope.PlaylistSongItemRow(
                     modifier = modifier,
                     isSelected = isSelected,
                     isCurrent = playback.isCurrent,
+                    cardStyle = true,
                     content = content,
                 )
             }
@@ -1019,7 +1024,7 @@ private fun PlaylistSuggestionItemRow(
 ) {
     val playback by rememberItemPlayback(song.id, currentSongId, isPlaying, currentQueueItemId, preferQueueItemId)
     trackContainer(song, true) {
-        GroupedListItem(index = index, count = count, modifier = modifier, isCurrent = playback.isCurrent) {
+        GroupedListItem(index = index, count = count, modifier = modifier, isCurrent = playback.isCurrent, cardStyle = true) {
             SongListItem(
                 song = song,
                 index = null,

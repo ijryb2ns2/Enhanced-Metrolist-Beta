@@ -84,6 +84,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -177,7 +178,6 @@ import com.metrolist.shared.ui.components.SubscribeConfetti
 import com.metrolist.shared.ui.components.VideoShelf
 import com.metrolist.shared.ui.components.YTGridItem
 import com.metrolist.shared.ui.components.YTListItem
-import com.metrolist.shared.ui.utils.AppDeviceType
 import com.metrolist.shared.ui.components.animateCurrentSongColors
 import com.metrolist.shared.ui.components.animatedCurrentSongArtworkShape
 import com.metrolist.shared.ui.components.carouselArtworkShape
@@ -198,6 +198,7 @@ import com.metrolist.shared.ui.navigation.navigationPageSource
 import com.metrolist.shared.ui.navigation.navigationPopupSource
 import com.metrolist.shared.ui.navigation.widthBreakpoint
 import com.metrolist.shared.ui.theme.uiEnhanced
+import com.metrolist.shared.ui.utils.AppDeviceType
 import com.metrolist.shared.ui.utils.DragScrollableColumn
 import com.metrolist.shared.ui.utils.LocalAppDeviceType
 import com.metrolist.shared.ui.utils.carouselScroll
@@ -1610,7 +1611,7 @@ private fun ArtistSongRows(
     onLikeSong: ((SongItem) -> Unit)?,
 ) {
     LaunchedEffect(songs) { onItemsVisible?.invoke(songs) }
-    Column {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         songs.forEachIndexed { index, item ->
             key(item.id, index) {
                 val song = item as? SongItem
@@ -1626,15 +1627,22 @@ private fun ArtistSongRows(
                             onMenuClick = { onItemLongClick(song) },
                         )
                     } else {
-                        YTListItem(
-                            item = item,
-                            onClick = { onItemClick(item) },
-                            onShowMenu = { onItemLongClick(item) },
-                            clickableMetadata = isSpacious,
-                            compactSongSubtitle = true,
-                            isCurrent = item.id == currentSongId,
-                            isPlaying = isPlaying && item.id == currentSongId,
-                        )
+                        Box(
+                            Modifier
+                                .shadow(1.5.dp, RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                        ) {
+                            YTListItem(
+                                item = item,
+                                onClick = { onItemClick(item) },
+                                onShowMenu = { onItemLongClick(item) },
+                                clickableMetadata = isSpacious,
+                                compactSongSubtitle = true,
+                                isCurrent = item.id == currentSongId,
+                                isPlaying = isPlaying && item.id == currentSongId,
+                            )
+                        }
                     }
                 }
                 if (song != null) songContainer(song, row) else row()
@@ -1663,7 +1671,8 @@ private fun ArtistSongListItem(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 56.dp)
-                .clip(if (isCurrent) CircleShape else RoundedCornerShape(8.dp))
+                .shadow(1.5.dp, RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(colors.container)
                 .currentSongSemantics(isCurrent, isPlaying)
                 .clickable(onClick = onClick)
