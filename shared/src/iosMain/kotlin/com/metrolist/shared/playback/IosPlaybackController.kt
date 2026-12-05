@@ -1690,11 +1690,13 @@ internal class IosPlaybackController(
                     }
                 }
             }
-            if (bestAdaptiveVideoUrl != null && bestAdaptiveAudioUrl != null) {
+            val adaptiveVideoUrl = bestAdaptiveVideoUrl
+            val adaptiveAudioUrl = bestAdaptiveAudioUrl
+            if (adaptiveVideoUrl != null && adaptiveAudioUrl != null) {
                 return@runCatching PlaybackResource(
                     videoId = videoId,
-                    url = bestAdaptiveAudioUrl,
-                    videoUrl = bestAdaptiveVideoUrl,
+                    url = adaptiveAudioUrl,
+                    videoUrl = adaptiveVideoUrl,
                     headers = headers,
                     loudnessDb = null,
                     expiresAt = null,

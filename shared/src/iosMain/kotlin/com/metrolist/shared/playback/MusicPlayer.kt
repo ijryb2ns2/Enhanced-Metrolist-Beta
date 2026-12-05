@@ -1060,9 +1060,23 @@ class MusicPlayer internal constructor(
         song: SongItem,
         resource: PlaybackResource,
         shouldCommit: () -> Boolean,
-        mapPosition: (Long) -> Long = { it },
-        preferResourceDuration: Boolean = false,
-        leadMs: Long = 1_000L,
+    ): Boolean =
+        replacePlaybackResourceInBackground(
+            song = song,
+            resource = resource,
+            mapPosition = { it },
+            preferResourceDuration = false,
+            leadMs = 1_000L,
+            shouldCommit = shouldCommit,
+        )
+
+    internal suspend fun replacePlaybackResourceInBackground(
+        song: SongItem,
+        resource: PlaybackResource,
+        mapPosition: (Long) -> Long,
+        preferResourceDuration: Boolean,
+        leadMs: Long,
+        shouldCommit: () -> Boolean,
     ): Boolean =
         withContext(Dispatchers.Main.immediate) {
             if (!shouldCommit() || _currentSong.value?.id != song.id) return@withContext false
