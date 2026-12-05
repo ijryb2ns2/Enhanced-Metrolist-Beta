@@ -6002,6 +6002,8 @@
     <string name="audio_queue_exclude_videos_desc">When you start playback from an audio-only song, exclude music videos and video versions from auto-loaded radio queues</string>
     <string name="lyrics_stage">Lyrics stage</string>
     <string name="lyrics_stage_desc">Show lyrics as large word-by-word text across the whole player</string>
+    <string name="lyrics_stage_motion_background">Animated cover background</string>
+    <string name="lyrics_stage_motion_background_desc">Play the Apple Music animated cover behind the stage. Turn on Animated covers in Appearance &gt; Artwork first.</string>
     <string name="ambient_glow">Ambient glow</string>
     <string name="ambient_glow_desc">Soft light around the screen edges that takes its colours from the artwork</string>
     <string name="ambient_glow_intensity">Glow intensity</string>

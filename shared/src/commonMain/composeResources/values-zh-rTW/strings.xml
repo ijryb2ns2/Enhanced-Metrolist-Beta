@@ -889,6 +889,8 @@
     <string name="audio_queue_exclude_videos_desc">當你選擇純音訊版歌曲播放時，自動載入的電台與相關待播佇列不會混入 MV 或影片版（選播影片版時不受影響）</string>
     <string name="lyrics_stage">歌詞舞台</string>
     <string name="lyrics_stage_desc">開啟歌詞時，以大字逐字點亮的方式顯示在整個播放器上</string>
+    <string name="lyrics_stage_motion_background">動態封面背景</string>
+    <string name="lyrics_stage_motion_background_desc">在舞台背景播放 Apple Music 動態封面。需先在「外觀 &gt; Artwork」開啟「啟用動畫封面」。</string>
     <string name="ambient_glow">氛圍光暈</string>
     <string name="ambient_glow_desc">沿著螢幕邊緣的柔光，顏色取自專輯封面</string>
     <string name="ambient_glow_intensity">光暈強度</string>

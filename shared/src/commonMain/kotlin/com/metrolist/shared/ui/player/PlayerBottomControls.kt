@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.metrolist.shared.constants.QueuePeekHeight
 import com.metrolist.shared.generated.resources.Res
+import com.metrolist.shared.generated.resources.automix
 import com.metrolist.shared.generated.resources.collapse
 import com.metrolist.shared.generated.resources.hours
 import com.metrolist.shared.generated.resources.hours_and_minutes
@@ -116,6 +117,8 @@ internal fun PlayerBottomControls(
     showQueueHandle: Boolean = true,
     includeDeviceConnectInPrimaryActions: Boolean = false,
     centerPrimaryActions: Boolean = false,
+    onAutoMixClick: (() -> Unit)? = null,
+    isAutoMixActive: Boolean = false,
 ) {
     val hapticManager = rememberMetrolistHaptics()
     val playerConnection = LocalPlayerSession.current
@@ -286,6 +289,28 @@ internal fun PlayerBottomControls(
                             contentDescription = stringResource(if (volume > 0.01f) Res.string.mute else Res.string.unmute),
                             modifier = Modifier.size(22.dp),
                             tint = controlColor,
+                        )
+                    }
+                }
+
+                if (onAutoMixClick != null) {
+                    IconButton(
+                        onClick = {
+                            hapticManager.perform(HapticEvent.PRESS)
+                            onAutoMixClick()
+                        },
+                        shapes = IconButtonDefaults.shapes(shape = CircleShape),
+                        modifier =
+                            Modifier
+                                .size(touchTarget)
+                                .focusedPlayerBorder(CircleShape)
+                                .playerControlBlend(),
+                    ) {
+                        Icon(
+                            MetrolistIcons.Outlined.AutoAwesome,
+                            contentDescription = stringResource(Res.string.automix),
+                            modifier = Modifier.size(22.dp),
+                            tint = if (isAutoMixActive) MaterialTheme.colorScheme.primary else controlColor,
                         )
                     }
                 }

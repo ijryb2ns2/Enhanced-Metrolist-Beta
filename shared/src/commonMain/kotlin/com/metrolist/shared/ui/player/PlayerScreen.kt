@@ -1853,6 +1853,31 @@ fun PlayerScreen(
                                 !isInPipMode &&
                                 (uiState.isLyricsLoading || LyricsUtils.hasPlaybackTiming(uiState.lyrics))
                         if (showLyricsStage) {
+                            val stageCanvasLayer =
+                                remember(
+                                    currentSong,
+                                    platform,
+                                    canvasLayers.failed,
+                                    artworkAllowedOnNetwork,
+                                    Settings.shared.enableAnimatedCovers,
+                                    Settings.shared.animatedCoverResolution,
+                                    Settings.shared.lyricsStageMotionBackground,
+                                    isLandscape,
+                                ) {
+                                    if (artworkAllowedOnNetwork && Settings.shared.lyricsStageMotionBackground) {
+                                        canvasLayers.select(
+                                            song = currentSong,
+                                            platform = platform,
+                                            preferTall = !isLandscape,
+                                            onlySource = CanvasContentSource.APPLE_MUSIC,
+                                        )
+                                    } else {
+                                        null
+                                    }
+                                }
+                            val renderStageCover =
+                                stageCanvasLayer != null && canvasLayers.shouldRender(stageCanvasLayer, playerContentState)
+                            val stageCoverReady = renderStageCover && stageCanvasLayer?.key in canvasLayers.ready
                             LyricsStageScreen(
                                 viewModel = viewModel,
                                 lyrics = uiState.lyrics,
@@ -1874,6 +1899,21 @@ fun PlayerScreen(
                                 onHideLyrics = { viewModel.setLyricsVisible(false) },
                                 onShowPlayerMenu = { showPlayerMenu = true },
                                 onNavigateToArtist = onNavigateToArtist,
+                                motionBackground =
+                                    if (renderStageCover) {
+                                        { backgroundModifier ->
+                                            canvasLayers.Render(
+                                                current = stageCanvasLayer,
+                                                playing = isPlaying,
+                                                onError = { layer -> viewModel.retryMusicVideoCanvas(layer.songId, layer.url) },
+                                                modifier = backgroundModifier,
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                motionBackgroundReady = stageCoverReady,
+                                onShowAutoMixEditor = { showAutoMixEditor = true },
                                 modifier = Modifier.fillMaxSize(),
                             )
                         } else if (isFullscreen) {
@@ -1954,6 +1994,13 @@ fun PlayerScreen(
                                     isVideoModeResolving = isVideoModeResolving,
                                     usesFullscreenThumbnail = showFullscreenThumbnailBackground,
                                     usesCanvasThumbnail = usesCanvasThumbnail,
+                                    onShowAutoMixEditor =
+                                        if (currentSong != null) {
+                                            { showAutoMixEditor = true }
+                                        } else {
+                                            null
+                                        },
+                                    isAutoMixEnabled = Settings.shared.autoMixEnabled,
                                 )
                             } else {
                                 LandscapePlayerContent(
@@ -2002,6 +2049,13 @@ fun PlayerScreen(
                                     isVideoModeResolving = isVideoModeResolving,
                                     usesFullscreenThumbnail = showFullscreenThumbnailBackground,
                                     usesCanvasThumbnail = usesCanvasThumbnail,
+                                    onShowAutoMixEditor =
+                                        if (currentSong != null) {
+                                            { showAutoMixEditor = true }
+                                        } else {
+                                            null
+                                        },
+                                    isAutoMixEnabled = Settings.shared.autoMixEnabled,
                                 )
                             }
                         } else {
@@ -3208,6 +3262,13 @@ fun PlayerScreen(
                                             // The player menu also opens the sleep timer.
                                             showSleepTimerButton = !isAppleMobile && !playerActionsAtBottom,
                                             compactHandleSpace = usesCompactQueuePeek,
+                                            onAutoMixClick =
+                                                if (currentSong != null) {
+                                                    { showAutoMixEditor = true }
+                                                } else {
+                                                    null
+                                                },
+                                            isAutoMixActive = Settings.shared.autoMixEnabled,
                                         )
                                     }
                                 },
@@ -3253,6 +3314,10 @@ fun PlayerScreen(
                                                     nestedScrollConnection = queueSheetState.preUpPostDownNestedScrollConnection,
                                                     backHandlerEnabled = isPlayerBackHandlerEnabled && queueHandlesBack,
                                                     handleDismissalBack = false,
+                                                    onAutoMixClick = {
+                                                        queueSheetState.collapseSoft()
+                                                        showAutoMixEditor = true
+                                                    },
                                                 )
                                             }
                                         }
@@ -3336,6 +3401,10 @@ fun PlayerScreen(
                                             nestedScrollConnection = queueSheetState.preUpPostDownNestedScrollConnection,
                                             backHandlerEnabled = isPlayerBackHandlerEnabled,
                                             handleDismissalBack = false,
+                                            onAutoMixClick = {
+                                                queueSheetState.collapseSoft()
+                                                showAutoMixEditor = true
+                                            },
                                         )
                                     }
                                 }

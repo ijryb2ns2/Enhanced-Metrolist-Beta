@@ -17,11 +17,11 @@ internal fun List<SettingsGroupRegistration>.prioritized(page: SettingsPageId): 
             }
 
             SettingsPageId.PLAYER -> {
-                listOf("audio", "sound", "video", "cast", "queue", "device")
+                listOf("audio", "sound", "automix", "video", "cast", "queue", "device")
             }
 
             SettingsPageId.LYRICS -> {
-                listOf("behavior", "lyricsAdvanced", "display", "accessibility", "alignment")
+                listOf("behavior", "lyricsAdvanced", "display", "stage", "accessibility", "alignment")
             }
 
             SettingsPageId.CONTENT -> {

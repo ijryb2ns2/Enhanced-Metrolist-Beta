@@ -177,6 +177,7 @@ import com.metrolist.shared.constants.LyricsProgressiveBlurKey
 import com.metrolist.shared.constants.LyricsShareImageStyleKey
 import com.metrolist.shared.constants.LyricsShowOriginalLyricsKey
 import com.metrolist.shared.constants.LyricsStageEnabledKey
+import com.metrolist.shared.constants.LyricsStageMotionBackgroundKey
 import com.metrolist.shared.constants.LyricsYoutubeCaptionsEnabledKey
 import com.metrolist.shared.constants.MatugenThemeKey
 import com.metrolist.shared.constants.MinimumSongDurationSecondsKey
@@ -589,6 +590,7 @@ class Settings(
     var lyricsActiveByRealTiming by preference(LyricsActiveByRealTimingKey, false)
     var lyricsProgressiveBlur by preference(LyricsProgressiveBlurKey, false)
     var lyricsStageEnabled by preference(LyricsStageEnabledKey, true)
+    var lyricsStageMotionBackground by preference(LyricsStageMotionBackgroundKey, true)
     var ambientGlowEnabled by preference(AmbientGlowEnabledKey, true)
     var ambientGlowIntensity by preference(AmbientGlowIntensityKey, 0.65f)
     var ambientGlowThickness by preference(AmbientGlowThicknessKey, 0.14f)

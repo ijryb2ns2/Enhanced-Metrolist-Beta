@@ -57,7 +57,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -78,6 +80,7 @@ import androidx.compose.ui.unit.sp
 import com.metrolist.shared.api.lyrics.LyricsUtils
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.album_art
+import com.metrolist.shared.generated.resources.automix
 import com.metrolist.shared.generated.resources.close
 import com.metrolist.shared.generated.resources.lyrics
 import com.metrolist.shared.generated.resources.lyrics_not_found
@@ -141,6 +144,9 @@ internal fun LyricsStageScreen(
     onHideLyrics: () -> Unit,
     onShowPlayerMenu: () -> Unit,
     onNavigateToArtist: (String) -> Unit,
+    motionBackground: (@Composable (Modifier) -> Unit)? = null,
+    motionBackgroundReady: Boolean = false,
+    onShowAutoMixEditor: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val isTv = LocalIsTv.current
@@ -177,12 +183,23 @@ internal fun LyricsStageScreen(
     val accent = remember(accentColor) { stageAccentColor(accentColor) }
     val stageTextColor = remember(accent) { lerp(accent, Color.White, 0.62f) }
     val onAccentColor = if (accent.luminance() > 0.55f) Color.Black else Color.White
+    // The scrim stays dark until the animated cover has a frame, then lets it show through.
+    val scrimAlpha by animateFloatAsState(
+        targetValue = if (motionBackgroundReady) 0.42f else 0.74f,
+        animationSpec = tween(durationMillis = 700),
+        label = "StageScrim",
+    )
+    val motionFraction = ((0.74f - scrimAlpha) / 0.32f).coerceIn(0f, 1f)
+    // A soft shadow keeps the words readable over a bright moving cover.
+    val textShadow =
+        remember(motionBackgroundReady) {
+            if (motionBackgroundReady) Shadow(color = Color.Black.copy(alpha = 0.6f), blurRadius = 14f) else null
+        }
 
     BoxWithConstraints(
         modifier =
             modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.74f))
                 .pointerInput(Unit) {
                     awaitPointerEventScope {
                         while (true) {
@@ -196,6 +213,22 @@ internal fun LyricsStageScreen(
                     onClick = { controlsVisible = !controlsVisible },
                 ),
     ) {
+        if (motionBackground != null) {
+            motionBackground(Modifier.fillMaxSize())
+        }
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = scrimAlpha))
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.Transparent,
+                            0.5f to Color.Transparent,
+                            1f to Color.Black.copy(alpha = 0.4f * motionFraction),
+                        ),
+                    ),
+        )
         val density = LocalDensity.current
         val safeTop = WindowInsets.safeDrawing.getTop(density)
         val safeBottom = WindowInsets.safeDrawing.getBottom(density)
@@ -238,6 +271,7 @@ internal fun LyricsStageScreen(
                         onAccentColor = onAccentColor,
                         maxWidth = stageWidth,
                         maxHeight = (stageHeight - 56.dp).coerceAtLeast(96.dp),
+                        textShadow = textShadow,
                     )
                 }
             }
@@ -271,6 +305,20 @@ internal fun LyricsStageScreen(
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (onShowAutoMixEditor != null) {
+                        IconButton(
+                            onClick = onShowAutoMixEditor,
+                            shapes = IconButtonDefaults.shapes(shape = CircleShape),
+                            modifier = Modifier.focusedPlayerBorder(CircleShape),
+                        ) {
+                            Icon(
+                                imageVector = MetrolistIcons.Outlined.AutoAwesome,
+                                contentDescription = stringResource(Res.string.automix),
+                                modifier = Modifier.size(24.dp),
+                                tint = accent,
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = onHideLyrics,
                         shapes = IconButtonDefaults.shapes(shape = CircleShape),
@@ -335,6 +383,7 @@ private fun StageLyrics(
     onAccentColor: Color,
     maxWidth: Dp,
     maxHeight: Dp,
+    textShadow: Shadow? = null,
 ) {
     val mainIndex by remember(lyrics, positionState) {
         derivedStateOf { stageMainIndex(lyrics, positionState.value) }
@@ -363,6 +412,7 @@ private fun StageLyrics(
                 onAccentColor = onAccentColor,
                 maxWidth = maxWidth,
                 maxHeight = maxHeight,
+                textShadow = textShadow,
             )
         }
         if (nextIndex >= 0) {
@@ -376,7 +426,7 @@ private fun StageLyrics(
             ) { index ->
                 Text(
                     text = lyrics.getOrNull(index)?.text.orEmpty(),
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleLarge.copy(shadow = textShadow),
                     color = textColor.copy(alpha = 0.46f),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -398,6 +448,7 @@ private fun StageLine(
     onAccentColor: Color,
     maxWidth: Dp,
     maxHeight: Dp,
+    textShadow: Shadow? = null,
 ) {
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
@@ -412,7 +463,7 @@ private fun StageLine(
                 density = density,
             )
         }
-    val wordStyle = remember(layout.fontSize) { stageWordStyle(layout.fontSize) }
+    val wordStyle = remember(layout.fontSize, textShadow) { stageWordStyle(layout.fontSize, textShadow) }
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -750,11 +801,15 @@ private fun stageWordState(
         else -> StageWordState.FUTURE
     }
 
-private fun stageWordStyle(fontSize: TextUnit): TextStyle =
+private fun stageWordStyle(
+    fontSize: TextUnit,
+    shadow: Shadow? = null,
+): TextStyle =
     TextStyle(
         fontSize = fontSize,
         fontWeight = FontWeight.Black,
         letterSpacing = (-0.02).sp,
+        shadow = shadow,
     )
 
 /** Largest font size at which the words fit the stage, wrapped into rows. */

@@ -116,6 +116,7 @@ import com.metrolist.shared.cast.CastState
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.action_like
 import com.metrolist.shared.generated.resources.album_art
+import com.metrolist.shared.generated.resources.automix
 import com.metrolist.shared.generated.resources.cast
 import com.metrolist.shared.generated.resources.close
 import com.metrolist.shared.generated.resources.collapse
@@ -271,6 +272,8 @@ internal fun TabletPlayerContent(
     usesCanvasThumbnail: Boolean = false,
     displaySong: PlayerViewModel.SongUiModel? = currentSong,
     transitionPositionMs: Long? = null,
+    onShowAutoMixEditor: (() -> Unit)? = null,
+    isAutoMixEnabled: Boolean = false,
 ) {
     val repeatMode = uiState.repeatMode
     val isShuffleOn = uiState.isShuffleOn
@@ -776,6 +779,28 @@ internal fun TabletPlayerContent(
                             iconTint = controlColor,
                         )
 
+                        if (onShowAutoMixEditor != null) {
+                            IconButton(
+                                onClick = {
+                                    hapticManager.perform(HapticEvent.PRESS)
+                                    onShowAutoMixEditor()
+                                },
+                                shapes = IconButtonDefaults.shapes(shape = CircleShape),
+                                modifier =
+                                    Modifier
+                                        .size(bottomTouchTarget)
+                                        .focusedPlayerBorder(CircleShape)
+                                        .playerControlBlend(),
+                            ) {
+                                Icon(
+                                    MetrolistIcons.Outlined.AutoAwesome,
+                                    contentDescription = stringResource(Res.string.automix),
+                                    modifier = Modifier.size(22.dp),
+                                    tint = if (isAutoMixEnabled) MaterialTheme.colorScheme.primary else controlColor,
+                                )
+                            }
+                        }
+
                         if (isTv) {
                             IconButton(
                                 onClick = {
@@ -1264,6 +1289,8 @@ internal fun LandscapePlayerContent(
     usesCanvasThumbnail: Boolean = false,
     displaySong: PlayerViewModel.SongUiModel? = currentSong,
     transitionPositionMs: Long? = null,
+    onShowAutoMixEditor: (() -> Unit)? = null,
+    isAutoMixEnabled: Boolean = false,
 ) {
     val repeatMode = uiState.repeatMode
     val isShuffleOn = uiState.isShuffleOn
@@ -1445,7 +1472,30 @@ internal fun LandscapePlayerContent(
                             iconTint = controlsColor,
                         )
 
-                        overflowButton()
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (onShowAutoMixEditor != null) {
+                                IconButton(
+                                    onClick = {
+                                        hapticManager.perform(HapticEvent.PRESS)
+                                        onShowAutoMixEditor()
+                                    },
+                                    shapes = IconButtonDefaults.shapes(shape = CircleShape),
+                                    modifier =
+                                        Modifier
+                                            .size(if (compactHeight) 36.dp else 40.dp)
+                                            .tvFocusHighlight(CircleShape, bringIntoView = false)
+                                            .playerControlBlend(),
+                                ) {
+                                    Icon(
+                                        MetrolistIcons.Outlined.AutoAwesome,
+                                        contentDescription = stringResource(Res.string.automix),
+                                        modifier = Modifier.size(20.dp),
+                                        tint = if (isAutoMixEnabled) MaterialTheme.colorScheme.primary else controlsColor,
+                                    )
+                                }
+                            }
+                            overflowButton()
+                        }
                     }
                 }
             }

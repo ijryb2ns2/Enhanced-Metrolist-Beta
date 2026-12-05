@@ -257,6 +257,13 @@ internal fun SettingsUiRegistryBuilder.registerLyricsSettings(host: SharedSettin
                 checked = settings.lyricsStageEnabled,
             ) { settings.lyricsStageEnabled = it }
             switch(
+                id = "lyricsStageMotionBackground",
+                title = stringResource(Res.string.lyrics_stage_motion_background),
+                description = stringResource(Res.string.lyrics_stage_motion_background_desc),
+                checked = settings.lyricsStageMotionBackground,
+                enabled = settings.enableAnimatedCovers,
+            ) { settings.lyricsStageMotionBackground = it }
+            switch(
                 id = "ambientGlowEnabled",
                 title = stringResource(Res.string.ambient_glow),
                 description = stringResource(Res.string.ambient_glow_desc),
