@@ -22,6 +22,7 @@ import com.metrolist.shared.deviceconnect.DcRepeatMode
 import com.metrolist.shared.deviceconnect.DcScrobbleSession
 import com.metrolist.shared.deviceconnect.DeviceConnectPlaybackPort
 import com.metrolist.shared.deviceconnect.DeviceConnectRemote
+import com.metrolist.shared.deviceconnect.forDeviceConnect
 import com.metrolist.shared.deviceconnect.sameDcQueue
 import com.metrolist.shared.listentogether.ListenTogetherManager
 import com.metrolist.shared.listentogether.listenTogetherControls
@@ -157,7 +158,6 @@ internal class IosPlaybackController(
 ) : PlaybackController {
     override val supportsVideoPlayback = true
     override val supportsCasting = false
-    override val playbackVolume = player.volume
     override val autoMixPreviewProgress: StateFlow<Float?> get() = player.autoMixPreviewProgress
     private val _autoMixPreviewLoading = MutableStateFlow(false)
     override val autoMixPreviewLoading: StateFlow<Boolean> get() = _autoMixPreviewLoading
@@ -416,12 +416,17 @@ internal class IosPlaybackController(
     private val isShuffled = MutableStateFlow(player.isShuffleEnabled)
     private val repeatMode = MutableStateFlow(RepeatMode.OFF)
     private val externalControllerPlayback = MutableStateFlow<DcLocalPlaybackState?>(null)
+    override val playbackVolume: StateFlow<Float> =
+        combine(player.volume, externalControllerPlayback) { localVolume, remote -> remote?.volume ?: localVolume }
+            .stateIn(scope, SharingStarted.Eagerly, player.volume.value)
     private var deviceConnectRemote: DeviceConnectRemote? = null
     private var deviceConnectRecommendationsLocked = false
     private var deviceConnectApplyGeneration = 0L
     private var appliedDeviceConnectSessionId: String? = null
     private var appliedDeviceConnectTrackRevision: Long? = null
-    private var explicitDeviceConnectRadioRequestPending = false
+
+    @Volatile private var explicitDeviceConnectRadioRequestGeneration = 0L
+    private var appliedExplicitDeviceConnectRadioRequestGeneration = 0L
     private val queueTitle = MutableStateFlow<String?>(null)
     private val queueChips = MutableStateFlow<List<RadioQueueChip>>(emptyList())
     private val isQueueLoading = MutableStateFlow(false)
@@ -604,7 +609,7 @@ internal class IosPlaybackController(
             }
 
             override fun onExplicitRadioRequest() {
-                explicitDeviceConnectRadioRequestPending = true
+                explicitDeviceConnectRadioRequestGeneration++
             }
 
             override val canStartDefaultPlayback: Boolean
@@ -652,14 +657,24 @@ internal class IosPlaybackController(
                     throw IllegalStateException("Device Connect cannot play a local-only iOS track")
                 }
                 val previousQueue = player.queueSnapshot()
+                val queueChanged = !sameDcQueue(previousQueue.forDeviceConnect(), desiredQueue)
+                val currentIndexChanged = previousQueue.currentIndex != desiredQueue.currentIndex
                 val currentResourceId = player.currentPlaybackResource.value?.let { it.musicVideoId ?: it.videoId }
                 val trackChanged =
-                    song == null || !desired.ready || currentResourceId == null || currentResourceId != song.id ||
+                    song == null || currentResourceId == null || currentResourceId != song.id ||
                         player.currentSong.value?.id != song.id ||
                         (appliedDeviceConnectSessionId == snapshot.sessionId &&
                             appliedDeviceConnectTrackRevision != snapshot.trackRevision) ||
-                        (appliedDeviceConnectSessionId == null && previousQueue.displayedItems == desiredQueue.displayedItems &&
-                            previousQueue.currentIndex != desiredQueue.currentIndex)
+                        (appliedDeviceConnectSessionId == null && !queueChanged && currentIndexChanged)
+                val explicitRadioRequestGeneration = explicitDeviceConnectRadioRequestGeneration
+                val wasExplicitRadioRequest =
+                    explicitRadioRequestGeneration != appliedExplicitDeviceConnectRadioRequestGeneration
+                val seedId = desiredQueue.originalItems.firstOrNull()?.id
+                val resetRadioState =
+                    appliedDeviceConnectSessionId != snapshot.sessionId ||
+                        desired.finite != isFiniteQueue || seedId != currentRadioSeedId ||
+                        desired.explicitRadioQueue != radioExplicitFeed ||
+                        desired.recommendationsLocked != deviceConnectRecommendationsLocked || wasExplicitRadioRequest
                 val startedAt = TimeSource.Monotonic.markNow()
                 fun targetPosition(): Long {
                     val elapsed =
@@ -675,23 +690,36 @@ internal class IosPlaybackController(
                 deviceConnectApplyGeneration++
                 val applyGeneration = deviceConnectApplyGeneration
                 externalControllerPlayback.value = null
+                if (resetRadioState) {
+                    radioJob?.cancel()
+                    radioJob = null
+                    radioContinuation = null
+                    currentRadioPlaylistId = null
+                    currentRadioParams = null
+                    deferredRadioBootstrap = false
+                    queueChips.value = emptyList()
+                    suggestedTracks.value = emptyList()
+                    isQueueLoading.value = false
+                    currentRadioSeedId = seedId
+                }
                 deviceConnectRecommendationsLocked = desired.recommendationsLocked
-                radioJob?.cancel()
-                deferredRadioBootstrap = false
-                suggestedTracks.value = emptyList()
-                currentRadioSeedId = desiredQueue.originalItems.firstOrNull()?.id
                 radioExplicitFeed = desired.explicitRadioQueue
                 isFiniteQueue = desired.finite
+                isShuffled.value = desiredQueue.isShuffled
                 repeatMode.value = desired.repeatMode.toIosRepeatMode()
                 queueTitle.value = desired.title
+                if (trackChanged || queueChanged || resetRadioState) {
+                    preResolveJob?.cancel()
+                    preResolveKey = null
+                    player.cancelCrossfadeTransition()
+                    promotedSuggestion = null
+                }
                 Settings.shared.playbackSpeed = desired.speed
                 player.setPlaybackSpeed(desired.speed)
                 desired.pitch?.let {
                     Settings.shared.playbackPitch = it
                     player.setPlaybackPitch(it)
                 }
-                val wasExplicitRadioRequest = explicitDeviceConnectRadioRequestPending
-                explicitDeviceConnectRadioRequestPending = false
 
                 if (song == null) {
                     ++requestGeneration
@@ -728,7 +756,7 @@ internal class IosPlaybackController(
                         throw IllegalStateException("iOS could not load the Device Connect track")
                     }
                     player.restoreQueue(desiredQueue)
-                } else {
+                } else if (queueChanged || currentIndexChanged) {
                     player.restoreQueue(desiredQueue)
                 }
 
@@ -745,12 +773,14 @@ internal class IosPlaybackController(
                     playing = desired.playing,
                     session = desired.scrobbleSession,
                 )
-                if (!desired.finite && !desired.recommendationsLocked &&
+                if (
+                    resetRadioState && !desired.finite && !desired.recommendationsLocked &&
                     (wasExplicitRadioRequest || desired.explicitRadioQueue || song.startsRadio)
                 ) {
                     bootstrapRecommendations(song.id)
                     radioExplicitFeed = desired.explicitRadioQueue
                 }
+                appliedExplicitDeviceConnectRadioRequestGeneration = explicitRadioRequestGeneration
                 savePlaybackState()
             }
 
@@ -2516,6 +2546,18 @@ internal class IosPlaybackController(
         if (interceptDeviceConnect(DcPlaybackCommand(DcPlaybackAction.SEEK, positionMs = target))) return
         seekFromListenTogether(target)
         listenTogether?.sendSeek(pendingPlayback.value?.startPositionMs ?: player.currentPositionMs())
+    }
+
+    override fun setVolume(volume: Float) {
+        val normalized = volume.coerceIn(0f, 1f)
+        if (
+            !inListenTogether &&
+            interceptDeviceConnect(DcPlaybackCommand(DcPlaybackAction.VOLUME, volume = normalized))
+        ) {
+            return
+        }
+        Settings.shared.volume = normalized
+        player.setVolume((normalized * 100f).toInt())
     }
 
     internal fun seekFromListenTogether(positionMs: Long) {

@@ -117,6 +117,7 @@ import com.metrolist.shared.constants.modernMiniPlayerHeight
 import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.db.isHistoryPlaylistId
 import com.metrolist.shared.deviceconnect.DeviceConnectManager
+import com.metrolist.shared.deviceconnect.DeviceConnectPairingHost
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.account
 import com.metrolist.shared.generated.resources.action_login
@@ -841,6 +842,14 @@ fun MobileApp(
         pureBlack = pureBlack,
         seedFromArtwork = artworkSeedColor != null,
     ) {
+        if (deviceConnectManager != null) {
+            val deviceConnectState by deviceConnectManager.state.collectAsState()
+            DeviceConnectPairingHost(
+                state = deviceConnectState,
+                onApprovePairing = deviceConnectManager::approvePairing,
+                onRejectPairing = deviceConnectManager::rejectPairing,
+            )
+        }
         val appBackdropThumbnail =
             playbackState.currentSong
                 ?.thumbnail

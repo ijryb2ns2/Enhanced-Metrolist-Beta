@@ -150,6 +150,8 @@ interface PlaybackController {
         seekTo(positionMs)
     }
 
+    fun setVolume(volume: Float) = Unit
+
     fun skipToNext()
 
     fun skipToPrevious()

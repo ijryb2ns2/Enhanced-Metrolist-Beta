@@ -81,6 +81,26 @@ class DeviceConnectPitchCodecTest {
     }
 
     @Test
+    fun queueSelectionPreservesAnExplicitPausedState() {
+        val next = seed.copy(id = "next", title = "Next")
+        val state =
+            DcLocalPlaybackState(
+                queue = MusicQueueSnapshot(listOf(seed, next), listOf(seed, next), currentIndex = 0),
+                playing = false,
+                ready = true,
+            )
+
+        val changed =
+            reduceDcPlayback(
+                state,
+                DcPlaybackCommand(DcPlaybackAction.SELECT, index = 1, startPlaying = false),
+            )!!.playback
+
+        assertEquals(1, changed.queue.currentIndex)
+        assertFalse(changed.playing)
+    }
+
+    @Test
     fun radioQueueClearsLockAndKeepsRepeatWhenNoOverrideIsSent() {
         val state = DcLocalPlaybackState(recommendationsLocked = true, repeatMode = DcRepeatMode.ALL)
         val command =

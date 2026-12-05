@@ -178,6 +178,7 @@ import com.metrolist.shared.generated.resources.automix
 import com.metrolist.shared.generated.resources.automix_edit_transition
 import com.metrolist.shared.generated.resources.cast
 import com.metrolist.shared.generated.resources.collapse
+import com.metrolist.shared.generated.resources.device_connect_title
 import com.metrolist.shared.generated.resources.expand
 import com.metrolist.shared.generated.resources.lyrics
 import com.metrolist.shared.generated.resources.menu_seek_backward
@@ -1378,6 +1379,26 @@ fun PlayerScreen(
                                         showPlayerMenu = false
                                         hapticManager.perform(HapticEvent.PRESS)
                                         viewModel.toggleRepeat()
+                                    },
+                                ),
+                            )
+                        }
+                        if (!isListenTogetherGuest && isAppleMobile) {
+                            add(
+                                PlayerMenuAction(
+                                    icon =
+                                        if (isDeviceConnectActive) {
+                                            MetrolistIcons.Filled.Devices
+                                        } else {
+                                            MetrolistIcons.Outlined.Devices
+                                        },
+                                    title = stringResource(Res.string.device_connect_title),
+                                    description =
+                                        if (isDeviceConnectActive) stringResource(Res.string.active) else null,
+                                    selected = isDeviceConnectActive,
+                                    onClick = {
+                                        showPlayerMenu = false
+                                        openCastDialog()
                                     },
                                 ),
                             )

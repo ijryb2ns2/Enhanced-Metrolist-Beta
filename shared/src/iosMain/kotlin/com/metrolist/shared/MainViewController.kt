@@ -301,6 +301,10 @@ fun MetrolistIOSApp() {
                     },
             ).also(playbackController::bindListenTogether)
         }
+    DisposableEffect(deviceConnectManager, listenTogetherManager) {
+        deviceConnectManager.remote.transferBlocked = { listenTogetherManager.hasActiveOrPendingRoom }
+        onDispose { deviceConnectManager.remote.transferBlocked = { false } }
+    }
     val backupManager = remember { IosBackupRestoreManager() }
     var backupStatus by remember { mutableStateOf<BackupRestoreStatus?>(null) }
     var backupFailure by remember { mutableStateOf<Throwable?>(null) }
