@@ -92,6 +92,7 @@ workflows:
           kotlin.native.jvmargs=-Xmx${HEAP_SPEC} ${GC_FLAGS}
           kotlin.daemon.jvmargs=-Xmx${HEAP_SPEC} ${GC_FLAGS}
           kotlin.native.binary.enableReleaseBinaryCache=true
+          kotlin.internal.native.enableReleaseBinaryCache=true
           EOF
           echo "Wrote $GRADLE_HOME_DIR/gradle.properties:"
           cat "$GRADLE_HOME_DIR/gradle.properties"
@@ -111,6 +112,8 @@ workflows:
             "-Dorg.gradle.jvmargs=-Xmx${GRADLE_HEAP_SPEC} -XX:MaxMetaspaceSize=${GRADLE_METASPACE_SPEC} ${GRADLE_GC_FLAGS} -Dfile.encoding=UTF-8" \
             "-Pkotlin.native.jvmargs=-Xmx${GRADLE_HEAP_SPEC} ${GRADLE_GC_FLAGS}" \
             "-Dkotlin.daemon.jvm.options=-Xmx${GRADLE_HEAP_SPEC}" \
+            -Pkotlin.native.binary.enableReleaseBinaryCache=true \
+            -Pkotlin.internal.native.enableReleaseBinaryCache=true \
             --no-configuration-cache
 
       - name: Build Unsigned iOS IPA
