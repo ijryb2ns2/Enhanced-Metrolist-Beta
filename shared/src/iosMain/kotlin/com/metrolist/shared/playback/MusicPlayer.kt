@@ -402,8 +402,7 @@ class MusicPlayer internal constructor(
     val playbackSpeed: StateFlow<Float> = _playbackSpeed.asStateFlow()
     private val _playbackPitch = MutableStateFlow(normalizePlaybackTempo(Settings.shared.playbackPitch) ?: 1f)
     val playbackPitch: StateFlow<Float> = _playbackPitch.asStateFlow()
-    private val _vocalLevel = MutableStateFlow(1f)
-    val vocalLevel: StateFlow<Float> = _vocalLevel.asStateFlow()
+    val vocalLevel: StateFlow<Float> get() = VocalControlStore.vocalLevel
 
     private val _currentPosition = MutableStateFlow(0L)
     val currentPosition: StateFlow<Long> = _currentPosition.asStateFlow()
@@ -940,7 +939,7 @@ class MusicPlayer internal constructor(
                 playbackPitch,
                 activePitchAvailability.value,
                 audioTapAutoMixDsp,
-                _vocalLevel,
+                vocalLevel,
             ) { installed ->
                 scope.launch(Dispatchers.Main.immediate) {
                     // currentItem may return a different Kotlin wrapper, so compare the native items.
@@ -1477,7 +1476,7 @@ class MusicPlayer internal constructor(
                 playbackPitch,
                 prepared.pitchAvailability,
                 prepared.audioTapAutoMixDsp,
-                _vocalLevel,
+                vocalLevel,
             ) { installed ->
                 scope.launch(Dispatchers.Main.immediate) {
                     prepared.audioTapInstalled = installed
@@ -2240,7 +2239,7 @@ class MusicPlayer internal constructor(
     }
 
     fun setVocalLevel(level: Float) {
-        _vocalLevel.value = level.coerceIn(0f, 1f)
+        VocalControlStore.setVocalLevel(level)
     }
 
     fun setQueue(

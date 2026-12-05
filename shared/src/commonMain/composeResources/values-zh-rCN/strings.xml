@@ -1261,4 +1261,11 @@
     <string name="no_new_playlist_suggestions">没有新的播放列表建议</string>
     <string name="share_song_to_story">分享到故事</string>
     <string name="song_share_link">歌曲链接</string>
+    <string name="vocal_control">人声控制</string>
+    <string name="vocal_control_desc">在歌词界面显示悬浮人声滑杆，可实时降低人声进入卡拉 OK 模式</string>
+    <string name="vocal_control_default_level">默认卡拉 OK 人声音量</string>
+    <string name="vocal_control_default_level_desc">点击开启卡拉 OK 模式时的初始人声音量</string>
+    <string name="vocal_control_karaoke">卡拉 OK</string>
+    <string name="vocal_control_original">原声</string>
+    <string name="vocal_control_percent">人声 %1$d%</string>
 </resources>

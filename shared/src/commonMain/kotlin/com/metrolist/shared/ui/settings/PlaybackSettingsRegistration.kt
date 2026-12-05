@@ -21,6 +21,7 @@ import com.metrolist.shared.playback.AutoMixEqMode
 import com.metrolist.shared.playback.AutoMixPreset
 import com.metrolist.shared.playback.AutoMixTransitionStore
 import com.metrolist.shared.playback.AutoMixVolumeCurve
+import com.metrolist.shared.playback.VocalControlStore
 import com.metrolist.shared.settings.KeepScreenOnMode
 import com.metrolist.shared.settings.LoudnessLevel
 import com.metrolist.shared.settings.ResumeOnOpenMode
@@ -260,6 +261,39 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                     SettingsPageId.EQUALIZER,
                     description = stringResource(Res.string.settings_equalizer_overview),
                 )
+            }
+            switch(
+                id = "vocalControlEnabled",
+                title = stringResource(Res.string.vocal_control),
+                description = stringResource(Res.string.vocal_control_desc),
+                checked = settings.vocalControlEnabled,
+            ) { enabled ->
+                settings.vocalControlEnabled = enabled
+                if (!enabled) {
+                    VocalControlStore.reset()
+                }
+                host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
+            }
+            if (settings.vocalControlEnabled) {
+                val vocalDefaultPercent = (settings.vocalControlDefaultLevel.coerceIn(0f, 0.75f) * 100f).roundToInt()
+                inlineSlider(
+                    id = "vocalControlDefaultLevel",
+                    title = stringResource(Res.string.vocal_control_default_level),
+                    valueLabel =
+                        if (vocalDefaultPercent <= 0) {
+                            stringResource(Res.string.vocal_control_karaoke)
+                        } else {
+                            stringResource(Res.string.vocal_control_percent, vocalDefaultPercent)
+                        },
+                    value = settings.vocalControlDefaultLevel.coerceIn(0f, 0.75f),
+                    defaultValue = settings.defaultValue(settings::vocalControlDefaultLevel),
+                    range = 0f..0.75f,
+                    steps = 14,
+                    description = stringResource(Res.string.vocal_control_default_level_desc),
+                ) { value ->
+                    val snapped = ((value * 20f).roundToInt() / 20f).coerceIn(0f, 0.75f)
+                    settings.vocalControlDefaultLevel = snapped
+                }
             }
             switch(
                 id = "autoMixEnabled",

@@ -62,9 +62,6 @@ import com.metrolist.shared.constants.BlockedUsersUndoHintShownKey
 import com.metrolist.shared.constants.BlurredAppBackgroundBlurKey
 import com.metrolist.shared.constants.BlurredAppBackgroundKey
 import com.metrolist.shared.constants.BlurredAppBackgroundTransparencyKey
-import com.metrolist.shared.constants.LyricsFrostedArtworkBackgroundKey
-import com.metrolist.shared.constants.LyricsFrostedArtworkBlurKey
-import com.metrolist.shared.constants.LyricsFrostedArtworkTransparencyKey
 import com.metrolist.shared.constants.CacheWholeSongWhilePlayingKey
 import com.metrolist.shared.constants.CachedCollectionSortDirectionKey
 import com.metrolist.shared.constants.CachedCollectionSortKey
@@ -161,6 +158,9 @@ import com.metrolist.shared.constants.ListenTogetherServerMetadataKey
 import com.metrolist.shared.constants.LoudnessLevelKey
 import com.metrolist.shared.constants.LyricsActiveByRealTimingKey
 import com.metrolist.shared.constants.LyricsAlwaysShowBackgroundLinesKey
+import com.metrolist.shared.constants.LyricsFrostedArtworkBackgroundKey
+import com.metrolist.shared.constants.LyricsFrostedArtworkBlurKey
+import com.metrolist.shared.constants.LyricsFrostedArtworkTransparencyKey
 import com.metrolist.shared.constants.LyricsNeutralColorKey
 import com.metrolist.shared.constants.LyricsOpenRouterOAuthKey
 import com.metrolist.shared.constants.LyricsOpenRouterOAuthSessionKey
@@ -540,6 +540,8 @@ class Settings(
     var crossfadeEnabled by preference(false)
     var crossfadeDuration by preference(10f)
     var crossfadeGapless by preference(true)
+    var vocalControlEnabled by preference(true)
+    var vocalControlDefaultLevel by preference(0.15f)
     var autoMixEnabled by preference(AutoMixEnabledKey, false)
     var autoMixPreset by preference(AutoMixPresetKey, "AUTO")
     var autoMixBars by preference(AutoMixBarsKey, 4)

@@ -840,4 +840,11 @@
     <string name="mv_theater_unavailable">目前無法載入這首歌曲的音樂影片</string>
     <string name="mv_theater_return_audio">返回音樂播放</string>
     <string name="mv_theater_retry">重試</string>
+    <string name="vocal_control">人聲控制</string>
+    <string name="vocal_control_desc">在歌詞畫面顯示懸浮人聲滑桿，可即時降低人聲進入卡拉 OK 模式</string>
+    <string name="vocal_control_default_level">預設卡拉 OK 人聲音量</string>
+    <string name="vocal_control_default_level_desc">點擊開啟卡拉 OK 模式時的初始人聲音量</string>
+    <string name="vocal_control_karaoke">卡拉 OK</string>
+    <string name="vocal_control_original">原聲</string>
+    <string name="vocal_control_percent">人聲 %1$d%</string>
 </resources>

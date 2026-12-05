@@ -5956,4 +5956,11 @@
     <string name="mv_theater_unavailable">Music video is unavailable for this track</string>
     <string name="mv_theater_return_audio">Return to Audio</string>
     <string name="mv_theater_retry">Retry</string>
+    <string name="vocal_control">Vocal control</string>
+    <string name="vocal_control_desc">Show a floating vocal volume slider on the lyrics screen to lower vocals for karaoke</string>
+    <string name="vocal_control_default_level">Default karaoke vocal level</string>
+    <string name="vocal_control_default_level_desc">Initial vocal volume when toggling karaoke mode on</string>
+    <string name="vocal_control_karaoke">Karaoke</string>
+    <string name="vocal_control_original">Original</string>
+    <string name="vocal_control_percent">Vocals %1$d%</string>
 </resources>

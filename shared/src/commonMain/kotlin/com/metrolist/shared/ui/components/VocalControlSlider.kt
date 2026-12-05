@@ -67,14 +67,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.metrolist.shared.generated.resources.Res
+import com.metrolist.shared.generated.resources.vocal_control
+import com.metrolist.shared.generated.resources.vocal_control_karaoke
+import com.metrolist.shared.generated.resources.vocal_control_original
+import com.metrolist.shared.generated.resources.vocal_control_percent
 import com.metrolist.shared.playback.LocalPlayerSession
+import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.haptics.HapticEvent
 import com.metrolist.shared.ui.haptics.rememberMetrolistHaptics
 import kotlinx.coroutines.delay
+import org.jetbrains.compose.resources.stringResource
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private const val DEFAULT_KARAOKE_VOCAL_LEVEL = 0.15f
 private const val AUTO_COLLAPSE_DELAY_MS = 3_500L
 
 private val CollapsedPillSize = 46.dp
@@ -109,8 +115,16 @@ fun FloatingVocalControlPill(
     val playerSession = LocalPlayerSession.current ?: return
     val isAvailable by playerSession.isVocalControlAvailable.collectAsState()
     val vocalLevel by playerSession.vocalLevel.collectAsState()
+    val vocalControlEnabled = Settings.shared.vocalControlEnabled
+    val defaultKaraokeLevel = Settings.shared.vocalControlDefaultLevel.coerceIn(0f, 0.75f)
 
-    val shouldShow = (visible || (keepVisibleWhenActive && vocalLevel < 0.98f)) && isAvailable
+    LaunchedEffect(vocalControlEnabled) {
+        if (!vocalControlEnabled && vocalLevel < 0.998f) {
+            playerSession.setVocalLevel(1f)
+        }
+    }
+
+    val shouldShow = vocalControlEnabled && (visible || (keepVisibleWhenActive && vocalLevel < 0.98f)) && isAvailable
     AnimatedVisibility(
         visible = shouldShow,
         enter = fadeIn(tween(220)) + scaleIn(tween(240), initialScale = 0.86f),
@@ -119,6 +133,7 @@ fun FloatingVocalControlPill(
     ) {
         VocalControlPillContent(
             vocalLevel = vocalLevel,
+            defaultKaraokeLevel = defaultKaraokeLevel,
             onVocalLevelChange = playerSession::setVocalLevel,
             textColor = textColor,
             collapsedSize = collapsedSize,
@@ -129,6 +144,7 @@ fun FloatingVocalControlPill(
 @Composable
 private fun VocalControlPillContent(
     vocalLevel: Float,
+    defaultKaraokeLevel: Float,
     onVocalLevelChange: (Float) -> Unit,
     textColor: Color,
     collapsedSize: Dp,
@@ -139,12 +155,16 @@ private fun VocalControlPillContent(
     var expanded by remember { mutableStateOf(false) }
     var isDragging by remember { mutableStateOf(false) }
     var interactionNonce by remember { mutableIntStateOf(0) }
-    var lastKaraokeLevel by remember { mutableFloatStateOf(DEFAULT_KARAOKE_VOCAL_LEVEL) }
+    var lastKaraokeLevel by remember { mutableFloatStateOf(defaultKaraokeLevel) }
     var lastDetentBucket by remember { mutableIntStateOf(-1) }
 
     val currentVocalLevel by rememberUpdatedState(vocalLevel.coerceIn(0f, 1f))
     val currentOnVocalLevelChange by rememberUpdatedState(onVocalLevelChange)
     val isKaraokeActive = vocalLevel < 0.98f
+
+    LaunchedEffect(defaultKaraokeLevel) {
+        lastKaraokeLevel = defaultKaraokeLevel
+    }
 
     LaunchedEffect(vocalLevel) {
         if (vocalLevel < 0.92f) {
@@ -243,7 +263,7 @@ private fun VocalControlPillContent(
         val bucket =
             when {
                 snapped <= 0.01f -> 0
-                abs(snapped - DEFAULT_KARAOKE_VOCAL_LEVEL) < 0.03f -> 1
+                abs(snapped - defaultKaraokeLevel) < 0.03f -> 1
                 abs(snapped - 0.50f) < 0.03f -> 2
                 snapped >= 0.99f -> 3
                 else -> -1
@@ -259,11 +279,12 @@ private fun VocalControlPillContent(
     }
 
     val percent = (vocalLevel * 100f).roundToInt().coerceIn(0, 100)
+    val vocalControlLabel = stringResource(Res.string.vocal_control)
     val badgeText =
         when {
-            percent <= 2 -> "Karaoke"
-            percent >= 98 -> "Original"
-            else -> "Vocals $percent%"
+            percent <= 2 -> stringResource(Res.string.vocal_control_karaoke)
+            percent >= 98 -> stringResource(Res.string.vocal_control_original)
+            else -> stringResource(Res.string.vocal_control_percent, percent)
         }
 
     Row(
@@ -311,7 +332,7 @@ private fun VocalControlPillContent(
                     .border(width = 1.dp, color = glassBorderColor, shape = pillShape)
                     .semantics {
                         role = Role.Button
-                        contentDescription = "Vocal control"
+                        contentDescription = vocalControlLabel
                         stateDescription = badgeText
                     }.pointerInput(expanded) {
                         detectTapGestures(
