@@ -136,6 +136,7 @@ internal fun MobileAlbumScreen(
     onDownload: (List<SongItem>) -> Unit,
     onAddToPlaylist: (List<SongItem>) -> Unit,
     modifier: Modifier = Modifier,
+    topContentPadding: Dp = 0.dp,
     bottomContentPadding: Dp = 0.dp,
     downloadedSongIds: Set<String> = emptySet(),
 ) {
@@ -282,6 +283,7 @@ internal fun MobileAlbumScreen(
                 isPlaying = playbackState.isPlaying,
                 description = page.description,
                 otherVersions = page.otherVersions,
+                topBarPadding = topContentPadding,
                 contentPadding = PaddingValues(bottom = 88.dp + bottomContentPadding),
                 modifier = modifier.fillMaxSize(),
             )

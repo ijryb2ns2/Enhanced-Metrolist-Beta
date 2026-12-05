@@ -197,7 +197,12 @@ internal class MobilePlayerPlatform(
                                 speed = playbackState.playbackSpeed,
                                 pitch = playbackState.playbackPitch,
                                 onSpeedChange = controller::setPlaybackSpeed,
-                                onPitchChange = if (playbackState.isPitchProcessingAvailable) controller::setPlaybackPitch else null,
+                                onPitchChange =
+                                    if (playbackState.isPitchProcessingAvailable || Settings.shared.varispeed) {
+                                        controller::setPlaybackPitch
+                                    } else {
+                                        null
+                                    },
                                 speedEnabled = !inRoom,
                                 varispeed = Settings.shared.varispeed,
                                 onDone = onBack,
@@ -225,7 +230,12 @@ internal class MobilePlayerPlatform(
                             speed = playbackState.playbackSpeed,
                             pitch = playbackState.playbackPitch,
                             onSpeedChange = controller::setPlaybackSpeed,
-                            onPitchChange = if (playbackState.isPitchProcessingAvailable) controller::setPlaybackPitch else null,
+                            onPitchChange =
+                                if (playbackState.isPitchProcessingAvailable || Settings.shared.varispeed) {
+                                    controller::setPlaybackPitch
+                                } else {
+                                    null
+                                },
                             speedEnabled = !inRoom,
                             varispeed = Settings.shared.varispeed,
                             onDone = {

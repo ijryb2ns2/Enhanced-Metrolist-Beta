@@ -2,6 +2,7 @@
 
 package com.metrolist.shared.ui.components
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,12 +20,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSliderState
@@ -63,6 +67,8 @@ import com.metrolist.shared.generated.resources.tempo_pitch_input_range
 import com.metrolist.shared.generated.resources.tempo_pitch_preset_name
 import com.metrolist.shared.generated.resources.tempo_pitch_presets
 import com.metrolist.shared.generated.resources.tempo_pitch_save_preset
+import com.metrolist.shared.generated.resources.varispeed
+import com.metrolist.shared.generated.resources.varispeed_description
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.haptics.HapticEvent
 import com.metrolist.shared.ui.haptics.SliderDetents
@@ -77,7 +83,10 @@ import com.metrolist.shared.utils.playbackPitchToSemitones
 import com.metrolist.shared.utils.semitonesToPlaybackPitch
 import com.metrolist.shared.utils.stepTempoPitchValue
 import org.jetbrains.compose.resources.stringResource
+import kotlin.math.abs
 import kotlin.math.roundToInt
+
+private val QuickTempoPresets = listOf(0.80f, 0.85f, 0.90f, 1.00f, 1.15f, 1.25f)
 
 @Composable
 fun TempoPitchControls(
@@ -150,6 +159,55 @@ fun TempoPitchControls(
         )
     }
     Column(Modifier.verticalScroll(rememberScrollState())) {
+        if (speedEnabled && onPitchChange != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(Res.string.varispeed),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = stringResource(Res.string.varispeed_description),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = varispeed,
+                    onCheckedChange = { enabled ->
+                        Settings.shared.varispeed = enabled
+                        if (enabled) {
+                            onPitchChange(speed)
+                        }
+                    },
+                )
+            }
+        }
+        if (speedEnabled) {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                QuickTempoPresets.forEach { presetSpeed ->
+                    val selected =
+                        abs(speed - presetSpeed) <= 0.01f &&
+                            (!linkPitchToSpeed || abs(pitch - presetSpeed) <= 0.01f)
+                    FilterChip(
+                        selected = selected,
+                        onClick = { applySpeed(presetSpeed) },
+                        label = { Text(stringResource(Res.string.playback_speed_value, formatPlaybackSpeed(presetSpeed))) },
+                    )
+                }
+            }
+        }
         TempoPitchSlider(
             label = speedLabel,
             value = speed,

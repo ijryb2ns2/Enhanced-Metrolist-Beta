@@ -89,6 +89,7 @@ import platform.AVFAudio.sampleRate
 import platform.AVFAudio.setActive
 import platform.AVFoundation.AVAsset
 import platform.AVFoundation.AVAudioTimePitchAlgorithmSpectral
+import platform.AVFoundation.AVAudioTimePitchAlgorithmVarispeed
 import platform.AVFoundation.AVPlayer
 import platform.AVFoundation.AVPlayerItem
 import platform.AVFoundation.AVPlayerItemDidPlayToEndTimeNotification
@@ -402,7 +403,43 @@ class MusicPlayer internal constructor(
     val playbackSpeed: StateFlow<Float> = _playbackSpeed.asStateFlow()
     private val _playbackPitch = MutableStateFlow(normalizePlaybackTempo(Settings.shared.playbackPitch) ?: 1f)
     val playbackPitch: StateFlow<Float> = _playbackPitch.asStateFlow()
+    private val _effectiveTapPitch = MutableStateFlow(computeEffectiveTapPitch(_playbackSpeed.value, _playbackPitch.value))
+    private val effectiveTapPitch: StateFlow<Float> = _effectiveTapPitch.asStateFlow()
     val vocalLevel: StateFlow<Float> get() = VocalControlStore.vocalLevel
+
+    private fun isNativeVarispeed(
+        speed: Float = _playbackSpeed.value,
+        pitch: Float = _playbackPitch.value,
+    ): Boolean = abs(speed - pitch) <= 0.005f
+
+    private fun computeEffectiveTapPitch(
+        speed: Float,
+        pitch: Float,
+    ): Float = if (isNativeVarispeed(speed, pitch)) 1f else pitch
+
+    private fun preferredTimePitchAlgorithm(
+        speed: Float = _playbackSpeed.value,
+        pitch: Float = _playbackPitch.value,
+    ) = if (isNativeVarispeed(speed, pitch)) {
+        AVAudioTimePitchAlgorithmVarispeed
+    } else {
+        AVAudioTimePitchAlgorithmSpectral
+    }
+
+    private fun syncAudioTimePitchMode() {
+        val speed = _playbackSpeed.value
+        val pitch = _playbackPitch.value
+        val algorithm = preferredTimePitchAlgorithm(speed, pitch)
+        _effectiveTapPitch.value = computeEffectiveTapPitch(speed, pitch)
+        player.currentItem?.audioTimePitchAlgorithm = algorithm
+        preparedPlayback?.item?.audioTimePitchAlgorithm = algorithm
+        if (_isPlaying.value && !isResourceReloadSeekPending) {
+            player.rate = speed
+        }
+        if (crossfadeStartMs != null) {
+            preparedPlayback?.player?.rate = speed
+        }
+    }
 
     private val _currentPosition = MutableStateFlow(0L)
     val currentPosition: StateFlow<Long> = _currentPosition.asStateFlow()
@@ -909,7 +946,7 @@ class MusicPlayer internal constructor(
                 options = headers.takeIf { it.isNotEmpty() }?.let { mapOf("AVURLAssetHTTPHeaderFieldsKey" to it) },
             )
         val playerItem = reusablePrepared?.item ?: AVPlayerItem(asset = asset)
-        playerItem.audioTimePitchAlgorithm = AVAudioTimePitchAlgorithmSpectral
+        playerItem.audioTimePitchAlgorithm = preferredTimePitchAlgorithm()
         if (reusablePrepared != null) {
             val previousPlayer = player
             previousPlayer.pause()
@@ -945,7 +982,7 @@ class MusicPlayer internal constructor(
                 asset,
                 playerItem,
                 audioTapGain,
-                playbackPitch,
+                effectiveTapPitch,
                 activePitchAvailability.value,
                 audioTapAutoMixDsp,
                 vocalLevel,
@@ -1500,7 +1537,7 @@ class MusicPlayer internal constructor(
                     },
             )
         val item = AVPlayerItem(asset = asset)
-        item.audioTimePitchAlgorithm = AVAudioTimePitchAlgorithmSpectral
+        item.audioTimePitchAlgorithm = preferredTimePitchAlgorithm()
         val nextPlayer =
             newPlayer().apply {
                 replaceCurrentItemWithPlayerItem(item)
@@ -1535,7 +1572,7 @@ class MusicPlayer internal constructor(
                 asset,
                 item,
                 prepared.audioTapGain,
-                playbackPitch,
+                effectiveTapPitch,
                 prepared.pitchAvailability,
                 prepared.audioTapAutoMixDsp,
                 vocalLevel,
@@ -2291,13 +2328,13 @@ class MusicPlayer internal constructor(
     fun setPlaybackSpeed(speed: Float) {
         val clamped = normalizePlaybackTempo(speed) ?: return
         _playbackSpeed.value = clamped
-        if (_isPlaying.value && !isResourceReloadSeekPending) player.rate = clamped
-        if (crossfadeStartMs != null) preparedPlayback?.player?.rate = clamped
+        syncAudioTimePitchMode()
         updateNowPlayingInfo()
     }
 
     fun setPlaybackPitch(pitch: Float) {
         _playbackPitch.value = normalizePlaybackTempo(pitch) ?: return
+        syncAudioTimePitchMode()
     }
 
     fun setVocalLevel(level: Float) {

@@ -1755,7 +1755,8 @@ fun MobileApp(
 
                             is MobileRoute.Album -> {
                                 MobileAlbumScreen(
-                                    bottomContentPadding = playerContentPadding,
+                                    topContentPadding = routePadding.calculateTopPadding(),
+                                    bottomContentPadding = playerContentPadding + routePadding.calculateBottomPadding(),
                                     loader = remember(detailStates, entry) { detailStates.entry(checkNotNull(entry)).album(route.id) },
                                     onSwipeFeedback = onSwipeFeedback,
                                     onDownload = downloadSongs,
@@ -1768,7 +1769,13 @@ fun MobileApp(
                                     onAlbumClick = { open(MobileRoute.Album(it, "")) },
                                     onMoreOptions = { menuItem = it to null },
                                     onSongMenu = { menuItem = it to null },
-                                    modifier = Modifier.fillMaxSize().padding(routePadding),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxSize()
+                                            .padding(
+                                                start = routePadding.calculateStartPadding(layoutDirection),
+                                                end = routePadding.calculateEndPadding(layoutDirection),
+                                            ),
                                     downloadedSongIds = downloadedSongIds,
                                 )
                             }

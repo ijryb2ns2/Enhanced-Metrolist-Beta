@@ -120,6 +120,7 @@ fun AlbumContent(
     onBackClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
+    topBarPadding: Dp = 0.dp,
     contentPadding: PaddingValues = PaddingValues(0.dp),
     selectionBottomPadding: Dp = contentPadding.calculateBottomPadding(),
     currentSongId: String? = null,
@@ -209,10 +210,11 @@ fun AlbumContent(
         CompositionLocalProvider(
             LocalAppArtworkBackdropActive provides (LocalAppArtworkBackdropActive.current || hasAlbumBackdrop),
         ) {
-            // The header row shows its own title, so the top bar hides the collapsed one beside it.
-            var twoPane by remember { mutableStateOf(false) }
-            val hingeSplit = rememberHingeSplitState()
-            CollectionHeaderNavigation(
+            Box(Modifier.fillMaxSize().padding(top = topBarPadding)) {
+                // The header row shows its own title, so the top bar hides the collapsed one beside it.
+                var twoPane by remember { mutableStateOf(false) }
+                val hingeSplit = rememberHingeSplitState()
+                CollectionHeaderNavigation(
             if (isSearchOpen) toggleSearch else onBackClick,
             onMoreOptions,
             title = {
@@ -629,6 +631,7 @@ fun AlbumContent(
                 }
             }
         }
+            }
         }
     }
 }

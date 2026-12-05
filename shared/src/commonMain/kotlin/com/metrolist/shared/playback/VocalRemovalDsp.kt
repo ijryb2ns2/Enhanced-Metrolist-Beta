@@ -57,6 +57,8 @@ class VocalRemovalDsp(
     private val window = FloatArray(FFT_SIZE)
     private val bandWeight = FloatArray(NUM_BINS)
     private val formantWeight = FloatArray(NUM_BINS)
+    private val warmBodyWeight = FloatArray(NUM_BINS)
+    private val lowWarmthWeight = FloatArray(NUM_BINS)
 
     // Streaming WOLA buffers (stereo L/R)
     private val inBufL = FloatArray(FFT_SIZE)
@@ -73,6 +75,8 @@ class VocalRemovalDsp(
     private val sideIm = FloatArray(NUM_BINS)
     private val rawMidMask = FloatArray(NUM_BINS)
     private val rawSideMask = FloatArray(NUM_BINS)
+    private val smoothedMidMask = FloatArray(NUM_BINS) { 1f }
+    private val smoothedSideMask = FloatArray(NUM_BINS) { 1f }
     private val vocalTrail = FloatArray(NUM_BINS)
 
     // Mono fallback 2nd-order Butterworth band split (175 Hz .. 6500 Hz)
@@ -140,6 +144,21 @@ class VocalRemovalDsp(
                     f <= 5200.0 -> 1f
                     else -> (0.5 * (1.0 + cos(PI * (f - 5200.0) / 2600.0))).toFloat()
                 }
+            // Warm musical body curve (160 Hz .. 2.8 kHz): boosts stereo backing warmth without harsh 4-8 kHz glare
+            warmBodyWeight[k] =
+                when {
+                    f <= 120.0 || f >= 5500.0 -> 0f
+                    f < 200.0 -> (0.5 * (1.0 - cos(PI * (f - 120.0) / 80.0))).toFloat()
+                    f <= 2600.0 -> 1f
+                    else -> (0.5 * (1.0 + cos(PI * (f - 2600.0) / 2900.0))).toFloat()
+                }
+            // Gentle sub-bass & kick warmth shelf (< 165 Hz) so instrumental never sounds thin or hard
+            lowWarmthWeight[k] =
+                when {
+                    f <= 115.0 -> 1f
+                    f < 185.0 -> (0.5 * (1.0 + cos(PI * (f - 115.0) / 70.0))).toFloat()
+                    else -> 0f
+                }
         }
 
         // 4. Mono fallback filter coefficients
@@ -172,6 +191,8 @@ class VocalRemovalDsp(
         outAccumL.fill(0f)
         outAccumR.fill(0f)
         vocalTrail.fill(0f)
+        smoothedMidMask.fill(1f)
+        smoothedSideMask.fill(1f)
         monoLpZ1.fill(0.0)
         monoLpZ2.fill(0.0)
         monoHpZ1.fill(0.0)
@@ -221,6 +242,8 @@ class VocalRemovalDsp(
             outAccumL.fill(0f)
             outAccumR.fill(0f)
             vocalTrail.fill(0f)
+            smoothedMidMask.fill(1f)
+            smoothedSideMask.fill(1f)
         }
 
         val inStart = FFT_SIZE - HOP_SIZE
@@ -293,6 +316,8 @@ class VocalRemovalDsp(
             outAccumL.fill(0f)
             outAccumR.fill(0f)
             vocalTrail.fill(0f)
+            smoothedMidMask.fill(1f)
+            smoothedSideMask.fill(1f)
         }
 
         val inStart = FFT_SIZE - HOP_SIZE
@@ -340,6 +365,8 @@ class VocalRemovalDsp(
         outAccumL.fill(0f)
         outAccumR.fill(0f)
         vocalTrail.fill(0f)
+        smoothedMidMask.fill(1f)
+        smoothedSideMask.fill(1f)
         hopPos = 0
         stftWarmupFrames = 0
         bypassActive = true
@@ -463,22 +490,48 @@ class VocalRemovalDsp(
                 0f
             }
 
-        // 4. Smooth spectral masks across adjacent bins to prevent musical noise, then pack YL + j*YR
+        // 4. Smooth spectral masks across 5 frequency bins + temporal attack/release so music stays silky & never harsh
+        val midSoftFloor = 0.006f * r // -44.4 dB floor prevents hard digital zero-gating while keeping vocals silent
+        val sideSoftFloor = 0.05f * r // -26 dB floor keeps stereo ambience smooth and organic
         for (k in 0 until NUM_BINS) {
-            var mMask = rawMidMask[k]
-            var sMask = rawSideMask[k]
-            if (k in 1 until (NUM_BINS - 1)) {
-                mMask = 0.15f * rawMidMask[k - 1] + 0.70f * mMask + 0.15f * rawMidMask[k + 1]
-                sMask = 0.20f * rawSideMask[k - 1] + 0.60f * sMask + 0.20f * rawSideMask[k + 1]
-            }
-            if (monoFloor > 0f && mMask < monoFloor) {
-                mMask = monoFloor
+            var mTarget = rawMidMask[k]
+            var sTarget = rawSideMask[k]
+            if (k in 2 until (NUM_BINS - 2)) {
+                mTarget =
+                    0.08f * rawMidMask[k - 2] +
+                    0.20f * rawMidMask[k - 1] +
+                    0.44f * mTarget +
+                    0.20f * rawMidMask[k + 1] +
+                    0.08f * rawMidMask[k + 2]
+                sTarget =
+                    0.08f * rawSideMask[k - 2] +
+                    0.20f * rawSideMask[k - 1] +
+                    0.44f * sTarget +
+                    0.20f * rawSideMask[k + 1] +
+                    0.08f * rawSideMask[k + 2]
+            } else if (k in 1 until (NUM_BINS - 1)) {
+                mTarget = 0.20f * rawMidMask[k - 1] + 0.60f * mTarget + 0.20f * rawMidMask[k + 1]
+                sTarget = 0.20f * rawSideMask[k - 1] + 0.60f * sTarget + 0.20f * rawSideMask[k + 1]
             }
 
-            val bw = bandWeight[k]
-            // Gentle sub-bass warmth & stereo instrumental makeup gain so karaoke backing stays full
-            val bassBoost = 1f + r * 0.10f * (1f - bw)
-            val stereoBoost = 1f + r * 0.24f * bw * sMask
+            val effectiveMidFloor = if (monoFloor > midSoftFloor) monoFloor else midSoftFloor
+            if (mTarget < effectiveMidFloor) mTarget = effectiveMidFloor
+            if (sTarget < sideSoftFloor) sTarget = sideSoftFloor
+
+            // Fast attack (catch vocal onsets immediately), smooth release (~42ms silky instrumental tail)
+            val prevM = smoothedMidMask[k]
+            val mCoeff = if (mTarget < prevM) 0.72f else 0.26f
+            val mMask = prevM + (mTarget - prevM) * mCoeff
+            smoothedMidMask[k] = mMask
+
+            val prevS = smoothedSideMask[k]
+            val sCoeff = if (sTarget < prevS) 0.68f else 0.24f
+            val sMask = prevS + (sTarget - prevS) * sCoeff
+            smoothedSideMask[k] = sMask
+
+            // Warm musical makeup: round low-end (<165 Hz) + warm stereo body (160 Hz-2.8 kHz), never boosting harsh glare
+            val bassBoost = 1f + r * 0.14f * lowWarmthWeight[k]
+            val stereoBoost = 1f + r * 0.22f * warmBodyWeight[k] * sMask
 
             val oMre = midRe[k] * mMask * bassBoost
             val oMim = midIm[k] * mMask * bassBoost
@@ -610,8 +663,15 @@ class VocalRemovalDsp(
         return y
     }
 
-    private fun softClip(v: Float): Float =
-        if (v > 0.96f || v < -0.96f) tanh(v.toDouble()).toFloat() else v
+    private fun softClip(v: Float): Float {
+        if (v > 0.90f) {
+            return 0.90f + 0.095f * tanh(((v - 0.90f) / 0.095f).toDouble()).toFloat()
+        }
+        if (v < -0.90f) {
+            return -0.90f - 0.095f * tanh(((-v - 0.90f) / 0.095f).toDouble()).toFloat()
+        }
+        return v
+    }
 
     companion object {
         private const val FFT_BITS = 11

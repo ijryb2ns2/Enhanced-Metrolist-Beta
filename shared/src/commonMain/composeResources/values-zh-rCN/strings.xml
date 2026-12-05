@@ -1268,4 +1268,6 @@
     <string name="vocal_control_karaoke">卡拉 OK</string>
     <string name="vocal_control_original">原声</string>
     <string name="vocal_control_percent">人声 %1$d%</string>
+    <string name="varispeed">同步音高（模拟变速）</string>
+    <string name="varispeed_description">速度与音高同步联动，呈现黑胶／磁带般自然顺滑的 0.85x 慢速与加速听感</string>
 </resources>
