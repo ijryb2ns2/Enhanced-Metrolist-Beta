@@ -5,7 +5,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -132,50 +131,49 @@ internal class CanvasLayers {
             outgoing = null
         }
         Box(modifier) {
-            listOfNotNull(
-                current,
-                retained,
-                fading,
-            ).distinctBy { it.key }.forEach { layer ->
+            val activeLayers =
+                if (animatedCoverUsesNativePlatformView) {
+                    listOfNotNull(current ?: retained)
+                } else {
+                    listOfNotNull(current, retained, fading).distinctBy { it.key }
+                }
+            activeLayers.forEach { layer ->
                 key(layer.key) {
                     DisposableEffect(Unit) { onDispose { ready = ready - layer.key } }
                     val fade by animateFloatAsState(
                         if (layer.key in ready && (layer.key == current?.key || layer.key == retained?.key)) 1f else 0f,
                         tween(CANVAS_CROSSFADE_DURATION_MS),
                     )
-                    val inheritedAlpha = LocalAnimatedCoverAlpha.current
                     val layerModifier =
                         if (animatedCoverUsesNativePlatformView) {
                             Modifier.fillMaxSize()
                         } else {
                             Modifier.fillMaxSize().graphicsLayer { alpha = fade }
                         }
-                    CompositionLocalProvider(LocalAnimatedCoverAlpha provides (inheritedAlpha * fade)) {
-                        AnimatedCoverVideo(
-                            url = layer.url,
-                            cacheKey = layer.cacheKey,
-                            videoBytes = layer.video?.videoBytes,
-                            clips = layer.video?.clips.orEmpty(),
-                            playbackResource = layer.video?.resource,
-                            headers =
-                                layer.video
-                                    ?.resource
-                                    ?.headers
-                                    .orEmpty(),
-                            playing = playing,
-                            onFrame = if (layer.key == current?.key) onFrame else null,
-                            onReadyChanged = {
-                                ready = if (it) ready + layer.key else ready - layer.key
-                                if (!it && layer.key == current?.key) onFrame?.invoke(null)
-                            },
-                            onError = {
-                                failed = failed + layer.key
-                                if (layer.key == current?.key) onFrame?.invoke(null)
-                                onError(layer)
-                            },
-                            modifier = layerModifier,
-                        )
-                    }
+                    AnimatedCoverVideo(
+                        url = layer.url,
+                        cacheKey = layer.cacheKey,
+                        videoBytes = layer.video?.videoBytes,
+                        clips = layer.video?.clips.orEmpty(),
+                        playbackResource = layer.video?.resource,
+                        headers =
+                            layer.video
+                                ?.resource
+                                ?.headers
+                                .orEmpty(),
+                        playing = playing,
+                        onFrame = if (layer.key == current?.key) onFrame else null,
+                        onReadyChanged = {
+                            ready = if (it) ready + layer.key else ready - layer.key
+                            if (!it && layer.key == current?.key) onFrame?.invoke(null)
+                        },
+                        onError = {
+                            failed = failed + layer.key
+                            if (layer.key == current?.key) onFrame?.invoke(null)
+                            onError(layer)
+                        },
+                        modifier = layerModifier,
+                    )
                 }
             }
         }

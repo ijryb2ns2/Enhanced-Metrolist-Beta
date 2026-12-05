@@ -205,13 +205,13 @@ class AnimatedArtworkService internal constructor(
         private const val UA =
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
-        private const val CACHE_KEY_VERSION = "v13"
+        private const val CACHE_KEY_VERSION = "v14"
         private const val TOKEN_CACHE_STORAGE_KEY = "__amp_web_token__"
         private const val CACHE_MAX_AGE_SECONDS = 30L * 24 * 60 * 60
         private const val CACHE_MISS_MAX_AGE_SECONDS = 60L
         private const val MAX_COVER_CACHE_ENTRIES = 1_000
-        private const val MAX_COLLECTION_CANDIDATES = 6
-        private const val PARALLEL_CANDIDATE_BATCH_SIZE = 3
+        private const val MAX_COLLECTION_CANDIDATES = 8
+        private const val PARALLEL_CANDIDATE_BATCH_SIZE = 4
         private const val ARTIST_NEGATIVE_CACHE_MAX_AGE_SECONDS = 7L * 24 * 60 * 60
         private const val MAX_ARTIST_CACHE_ENTRIES = 500
         private const val MAX_JSON_RESPONSE_BYTES = 4 * 1024 * 1024
@@ -221,11 +221,11 @@ class AnimatedArtworkService internal constructor(
         private const val MAX_METADATA_CHARS = 4_096
 
         private val artistSplitPattern =
-            Regex("""\s*(?:,|&|\+|/|×|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|\bwith\b|\band\b|\bx\b)\s*""", RegexOption.IGNORE_CASE)
+            Regex("""\s*(?:,|、|&|\+|/|×|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|\bwith\b|\band\b|\bx\b)\s*""", RegexOption.IGNORE_CASE)
 
         private val albumEditionStripPattern =
             Regex(
-                """\s*(?:\([^)]*?\b(deluxe|expanded|super\s+deluxe|complete|collector'?s|anniversary|remaster(?:ed)?|bonus\s+track|special|standard|edition|version|explicit|clean|cleaned|single|ep|apple\s+music|itunes|spatial|atmos|platinum|tour|digital|reissue|legacy|definitive)\b[^)]*\)|\[[^\]]*?\b(deluxe|expanded|complete|anniversary|remaster(?:ed)?|bonus\s+track|special|standard|edition|version|explicit|clean|cleaned|single|ep)\b[^\]]*])""",
+                """\s*(?:\([^)]*?(?:\b(?:deluxe|expanded|super\s+deluxe|complete|collector'?s|anniversary|remaster(?:ed)?|bonus\s+track|special|standard|edition|version|explicit|clean|cleaned|single|ep|apple\s+music|itunes|spatial|atmos|platinum|tour|digital|reissue|legacy|definitive|soundtrack|ost|japan|international|uk|us)\b|豪華版|加值版|珍藏版|精裝版|特別版|完整版|單曲|原聲帶|デラックス|限定盤|디럭스)[^)]*\)|\[[^\]]*?(?:\b(?:deluxe|expanded|complete|anniversary|remaster(?:ed)?|bonus\s+track|special|standard|edition|version|explicit|clean|cleaned|single|ep)\b|豪華版|加值版|珍藏版|精裝版|特別版|完整版|單曲)[^\]]*])""",
                 RegexOption.IGNORE_CASE,
             )
 
@@ -238,11 +238,11 @@ class AnimatedArtworkService internal constructor(
         private val titleCleanupPatterns =
             listOf(
                 Regex(
-                    """\s*\([^)]*?(official|video|music|audio|lyrics|lyric|visualizer|hd|hq|4k|remaster|live|acoustic|version|edit|extended|radio|clean|explicit)[^)]*\)""",
+                    """\s*\([^)]*?(?:\b(?:official|video|music|audio|lyrics|lyric|visualizer|hd|hq|4k|remaster|live|acoustic|version|edit|extended|radio|clean|explicit|feat\.?|ft\.?|featuring|with)\b|合作演出|特邀|合唱|客串|翻唱)[^)]*\)""",
                     RegexOption.IGNORE_CASE,
                 ),
                 Regex(
-                    """\s*\[[^\]]*?(official|video|music|audio|lyrics|lyric|visualizer|hd|hq|4k|remaster|live|acoustic|version|edit|extended|radio|clean|explicit)[^\]]*]""",
+                    """\s*\[[^\]]*?(?:\b(?:official|video|music|audio|lyrics|lyric|visualizer|hd|hq|4k|remaster|live|acoustic|version|edit|extended|radio|clean|explicit|feat\.?|ft\.?|featuring|with)\b|合作演出|特邀|合唱|客串|翻唱)[^\]]*]""",
                     RegexOption.IGNORE_CASE,
                 ),
                 Regex("""\s*【.*?】"""),
@@ -255,6 +255,7 @@ class AnimatedArtworkService internal constructor(
             )
 
         private val smartQuotePattern = Regex("""[\u2018\u2019\u201C\u201D]""")
+        private val matchPunctuationPattern = Regex("""[:\-–—·/!?.,'"$]+""")
     }
 
     private class TokenCache(
@@ -527,10 +528,23 @@ class AnimatedArtworkService internal constructor(
         val artworkExplicitness = resolveArtworkExplicitness(album, explicit)
         val fullCacheKey = buildCacheKey(title, artist, album, artworkExplicitness)
         val cacheKey = if (includeTallVariant) fullCacheKey else "$fullCacheKey|square"
+        val sharedAlbumCacheKey =
+            buildSharedAlbumCacheKey(artist, album)?.let { base ->
+                if (includeTallVariant) base else "$base|square"
+            }
         val now = currentTimeSeconds()
         val generation =
             cacheMutex.withLock {
-                for (key in if (includeTallVariant) listOf(fullCacheKey) else listOf(fullCacheKey, cacheKey)) {
+                val lookupKeys =
+                    buildList {
+                        add(fullCacheKey)
+                        if (!includeTallVariant) add(cacheKey)
+                        sharedAlbumCacheKey?.let { shared ->
+                            add(shared)
+                            if (!includeTallVariant) add(shared.removeSuffix("|square"))
+                        }
+                    }.distinct()
+                for (key in lookupKeys) {
                     val entry = cache[key] ?: continue
                     if (now - entry.cachedAt > if (entry.url == null) CACHE_MISS_MAX_AGE_SECONDS else CACHE_MAX_AGE_SECONDS) {
                         cache.remove(key)
@@ -549,7 +563,8 @@ class AnimatedArtworkService internal constructor(
                         if (url != null) {
                             YtLogger.w(TAG, "Refusing to serve untrusted cached animated artwork URL")
                         }
-                        return null
+                        // Only honor negative cache entries on exact track keys, never on shared album keys.
+                        if (key == fullCacheKey || key == cacheKey) return null
                     }
                 }
                 cacheGeneration
@@ -568,6 +583,7 @@ class AnimatedArtworkService internal constructor(
                                     artworkExplicitness = artworkExplicitness,
                                     includeTallVariant = includeTallVariant,
                                     cacheKey = cacheKey,
+                                    sharedAlbumCacheKey = sharedAlbumCacheKey,
                                     generation = generation,
                                 )
                             } finally {
@@ -587,6 +603,7 @@ class AnimatedArtworkService internal constructor(
         artworkExplicitness: Boolean?,
         includeTallVariant: Boolean,
         cacheKey: String,
+        sharedAlbumCacheKey: String?,
         generation: Long,
     ): AnimatedCoverResult? {
         val allowNegativeCache = !album.isNullOrBlank()
@@ -600,6 +617,10 @@ class AnimatedArtworkService internal constructor(
         ) {
             if (value == null && !allowNegativeCache) return
             cacheAndSave(cacheKey, value, tallValue, previewImageUrl, tallPreviewImageUrl, squareIsTallFallback, generation)
+            // Share positive album hits across every track of the same album (even tracks with guest artists).
+            if (value != null && sharedAlbumCacheKey != null && sharedAlbumCacheKey != cacheKey) {
+                cacheAndSave(sharedAlbumCacheKey, value, tallValue, previewImageUrl, tallPreviewImageUrl, squareIsTallFallback, generation)
+            }
         }
 
         try {
@@ -613,26 +634,33 @@ class AnimatedArtworkService internal constructor(
                 }
 
             val token: String?
-            val directCountryMotion: MotionVideos?
+            val directMotion: MotionVideos?
             val collectionIds: List<Long>
             if (cachedToken != null) {
                 token = cachedToken
-                // Token is ready: run single-RTT AMP catalog search AND iTunes lookup concurrently!
+                // Token is ready: race local storefront + global US (en-US) AMP catalog searches AND iTunes lookup concurrently!
                 val (directHit, ids) =
                     coroutineScope {
-                        val directDeferred =
+                        val localDeferred =
                             async { fetchMotionVideoViaCatalogSearch(title, artist, album, cachedToken, country) }
+                        val usDeferred =
+                            if (country != "us") {
+                                async { fetchMotionVideoViaCatalogSearch(title, artist, album, cachedToken, "us") }
+                            } else {
+                                null
+                            }
                         val idsDeferred =
                             async { resolveCollectionIds(title, artist, album, artworkExplicitness) }
-                        val hit = directDeferred.await()
+                        val hit = localDeferred.await() ?: usDeferred?.await()
                         if (hit != null) {
+                            usDeferred?.cancel()
                             idsDeferred.cancel()
                             hit to emptyList()
                         } else {
                             null to idsDeferred.await()
                         }
                     }
-                directCountryMotion = directHit
+                directMotion = directHit
                 collectionIds = ids
             } else {
                 val (ids, fetchedToken) =
@@ -642,7 +670,7 @@ class AnimatedArtworkService internal constructor(
                         idsDeferred.await() to tokenDeferred.await()
                     }
                 token = fetchedToken
-                directCountryMotion = null
+                directMotion = null
                 collectionIds = ids
             }
             if (token == null) {
@@ -705,36 +733,44 @@ class AnimatedArtworkService internal constructor(
             }
 
             // Fast path: direct single-RTT AMP catalog search already hit!
-            if (directCountryMotion != null) {
-                resolveMotionVideos(directCountryMotion)?.let { return it }
+            if (directMotion != null) {
+                resolveMotionVideos(directMotion)?.let { return it }
             }
 
-            // Probe iTunes-resolved collection IDs in parallel batches while preserving candidate priority order.
+            // If token wasn't cached yet, run parallel local + US AMP catalog search right now (usually beats album probes).
+            if (cachedToken == null) {
+                val searchHit =
+                    coroutineScope {
+                        val localDeferred = async { fetchMotionVideoViaCatalogSearch(title, artist, album, token, country) }
+                        val usDeferred =
+                            if (country != "us") {
+                                async { fetchMotionVideoViaCatalogSearch(title, artist, album, token, "us") }
+                            } else {
+                                null
+                            }
+                        localDeferred.await() ?: usDeferred?.await()
+                    }
+                if (searchHit != null) {
+                    resolveMotionVideos(searchHit)?.let { return it }
+                }
+            }
+
+            // Probe iTunes-resolved collection IDs in parallel batches (checking local storefront and US backup if non-US).
             if (collectionIds.isNotEmpty()) {
                 for (batch in collectionIds.chunked(PARALLEL_CANDIDATE_BATCH_SIZE)) {
                     val motionBatch =
                         coroutineScope {
                             batch.map { collectionId ->
-                                async { fetchMotionVideo(collectionId, token, country) }
+                                async {
+                                    fetchMotionVideo(collectionId, token, country)
+                                        ?: if (country != "us") fetchMotionVideo(collectionId, token, "us") else null
+                                }
                             }.awaitAll()
                         }
                     for (motionVideo in motionBatch) {
                         if (motionVideo == null) continue
                         resolveMotionVideos(motionVideo)?.let { return it }
                     }
-                }
-            }
-
-            // Fallback direct AMP catalog search (tries local storefront if skipped above, and always tries US if non-US).
-            val fallbackStorefronts =
-                buildList {
-                    if (cachedToken == null) add(country)
-                    if (country != "us") add("us")
-                }
-            for (storefront in fallbackStorefronts) {
-                val directMotion = fetchMotionVideoViaCatalogSearch(title, artist, album, token, storefront)
-                if (directMotion != null) {
-                    resolveMotionVideos(directMotion)?.let { return it }
                 }
             }
 
@@ -804,6 +840,15 @@ class AnimatedArtworkService internal constructor(
     }
 
     private fun isTrustedArtworkUrl(url: String): Boolean = isTrustedAnimatedArtworkUrl(url)
+
+    private fun buildSharedAlbumCacheKey(
+        artist: String,
+        album: String?,
+    ): String? {
+        val baseAlbum = album?.let(::stripAlbumEditionDetails)?.takeIf { it.isNotBlank() } ?: return null
+        val primaryArtist = extractArtistTokens(artist).firstOrNull()?.takeIf { it.isNotBlank() } ?: return null
+        return "$CACHE_KEY_VERSION|ALBUM|${escapeCacheComponent(primaryArtist)}|${escapeCacheComponent(baseAlbum)}"
+    }
 
     private fun buildCacheKey(
         title: String,
@@ -1121,6 +1166,12 @@ class AnimatedArtworkService internal constructor(
         targetArtists: List<String>,
     ): Boolean = matchesArtistName(result.artistName, targetArtists)
 
+    private fun stripPunctuationForMatch(text: String): String =
+        text
+            .replace(matchPunctuationPattern, " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+
     private fun matchesArtistName(
         candidateArtist: String,
         targetArtists: List<String>,
@@ -1131,8 +1182,11 @@ class AnimatedArtworkService internal constructor(
         val primaryTarget = targetArtists.first()
         val primaryCandidate = candidateTokens.first()
         if (primaryCandidate == primaryTarget) return true
-        return targetArtists.any { target ->
-            candidateTokens.any { cand -> cand == target }
+        if (targetArtists.any { target -> candidateTokens.any { cand -> cand == target } }) return true
+        val strippedCandidates = candidateTokens.map(::stripPunctuationForMatch).filter { it.isNotBlank() }
+        val strippedTargets = targetArtists.map(::stripPunctuationForMatch).filter { it.isNotBlank() }
+        return strippedTargets.any { target ->
+            strippedCandidates.any { cand -> cand == target }
         }
     }
 
@@ -1154,12 +1208,21 @@ class AnimatedArtworkService internal constructor(
         rawTitle: String,
     ): Boolean {
         if (normalizeTrackTitle(result.trackName) == normalizeTrackTitle(rawTitle)) return true
-        return !isVariantTitle(rawTitle, cleanTitle) && cleanTitleText(result.trackName) == cleanTitle
+        val cleanedCandidate = cleanTitleText(result.trackName)
+        if (cleanedCandidate == cleanTitle) return true
+        val strippedCandidate = stripPunctuationForMatch(cleanedCandidate)
+        val strippedTarget = stripPunctuationForMatch(cleanTitle)
+        return strippedTarget.isNotBlank() && strippedCandidate == strippedTarget
     }
 
     private fun normalizeTitleText(title: String): String =
         title
             .trim()
+            .replace('（', '(')
+            .replace('）', ')')
+            .replace('［', '[')
+            .replace('］', ']')
+            .replace('：', ':')
             .replace(smartQuotePattern, "'")
             .replace(Regex("""\s+"""), " ")
             .lowercase()
@@ -1197,10 +1260,21 @@ class AnimatedArtworkService internal constructor(
         itunesAlbum: String,
         targetAlbum: String,
     ): Boolean {
+        if (compilationAlbumPattern.containsMatchIn(itunesAlbum) && !compilationAlbumPattern.containsMatchIn(targetAlbum)) {
+            return false
+        }
         val a = stripAlbumEditionDetails(itunesAlbum)
         val b = stripAlbumEditionDetails(targetAlbum)
         if (a.isBlank() || b.isBlank()) return false
-        return a == b
+        if (a == b) return true
+        val pa = stripPunctuationForMatch(a)
+        val pb = stripPunctuationForMatch(b)
+        if (pa.isBlank() || pb.isBlank()) return false
+        if (pa == pb) return true
+        // Allow word-boundary edition prefix match (e.g. "SOS" <-> "SOS Deluxe LANA", "Hot Pink" <-> "Hot Pink Japan Version").
+        val shorter = if (pa.length <= pb.length) pa else pb
+        val longer = if (pa.length <= pb.length) pb else pa
+        return shorter.length >= 3 && (longer.startsWith("$shorter ") || longer.endsWith(" $shorter"))
     }
 
     private fun isSelfTitledRelease(
@@ -1503,26 +1577,32 @@ class AnimatedArtworkService internal constructor(
         val artistTokens = extractArtistTokens(artist)
         val primaryArtist = artistTokens.firstOrNull()?.takeIf { it.isNotBlank() } ?: artist
         val cleanTitle = cleanTitleText(title)
+        val strippedCleanTitle = stripPunctuationForMatch(cleanTitle)
         val cleanAlbum = normalizeAlbumOrNull(album)
         val query =
             if (!cleanAlbum.isNullOrBlank()) {
-                "$primaryArtist $cleanAlbum"
+                "$primaryArtist ${stripAlbumEditionDetails(cleanAlbum).ifBlank { cleanAlbum }}"
             } else {
                 "$primaryArtist $cleanTitle"
             }
+        val normalizedStorefront = storefront.lowercase()
         try {
             val response =
                 withTimeout(8_000.milliseconds) {
                     httpClient
-                        .prepareGet("https://amp-api.music.apple.com/v1/catalog/${storefront.lowercase()}/search") {
+                        .prepareGet("https://amp-api.music.apple.com/v1/catalog/$normalizedStorefront/search") {
                             header("Authorization", "Bearer $token")
                             header("Origin", "https://music.apple.com")
                             header("Accept", "application/json")
                             parameter("term", query)
                             parameter("types", "albums,songs")
-                            parameter("limit", 5)
+                            parameter("limit", 15)
                             parameter("extend", "editorialVideo")
+                            parameter("include", "albums")
                             parameter("platform", "web")
+                            if (normalizedStorefront == "us") {
+                                parameter("l", "en-US")
+                            }
                         }.readTextLimited(MAX_JSON_RESPONSE_BYTES)
                 }
             if (response.status.value == 401) {
@@ -1534,44 +1614,66 @@ class AnimatedArtworkService internal constructor(
             val results = json.parseToJsonElement(body).jsonObject["results"]?.jsonObject ?: return null
 
             // 1. Check matching albums directly from search results (editorialVideo is already inline).
+            //    Check exact matches first, then base-name / edition sibling matches (Explicit/Deluxe).
             val albums = results["albums"]?.jsonObject?.get("data")?.jsonArray.orEmpty()
+            var editionSiblingHit: MotionVideos? = null
             for (item in albums) {
                 val attrs = (item as? JsonObject)?.get("attributes") as? JsonObject ?: continue
                 val artistName = (attrs["artistName"] as? JsonPrimitive)?.content.orEmpty()
                 val albumName = (attrs["name"] as? JsonPrimitive)?.content.orEmpty()
                 if (!matchesArtistName(artistName, artistTokens)) continue
-                val nameMatches =
-                    if (cleanAlbum != null) {
-                        albumNamesMatch(albumName, cleanAlbum) || albumBaseNamesMatch(albumName, cleanAlbum)
-                    } else {
-                        stripAlbumEditionDetails(albumName) == cleanTitle
-                    }
-                if (!nameMatches) continue
                 val ev = attrs["editorialVideo"] as? JsonObject ?: continue
-                extractMotionVideos(ev)?.let { return it }
+                val exactMatch =
+                    if (cleanAlbum != null) {
+                        albumNamesMatch(albumName, cleanAlbum)
+                    } else {
+                        stripPunctuationForMatch(stripAlbumEditionDetails(albumName)) == strippedCleanTitle
+                    }
+                if (exactMatch) {
+                    extractMotionVideos(ev)?.let { return it }
+                } else if (editionSiblingHit == null && cleanAlbum != null && albumBaseNamesMatch(albumName, cleanAlbum)) {
+                    editionSiblingHit = extractMotionVideos(ev)
+                }
             }
+            if (editionSiblingHit != null) return editionSiblingHit
 
-            // 2. Check matching songs (some releases attach editorialVideo directly, otherwise resolve album via song albumName).
+            // 2. Check matching songs (some releases attach editorialVideo directly, otherwise resolve album
+            //    via song relationships.albums.data[0].id or song albumName).
             val songs = results["songs"]?.jsonObject?.get("data")?.jsonArray.orEmpty()
             var fallbackAlbumName: String? = null
+            val relatedAlbumIds = LinkedHashSet<Long>()
             for (item in songs) {
-                val attrs = (item as? JsonObject)?.get("attributes") as? JsonObject ?: continue
+                val songObj = item as? JsonObject ?: continue
+                val attrs = songObj["attributes"] as? JsonObject ?: continue
                 val artistName = (attrs["artistName"] as? JsonPrimitive)?.content.orEmpty()
                 val trackName = (attrs["name"] as? JsonPrimitive)?.content.orEmpty()
                 if (!matchesArtistName(artistName, artistTokens)) continue
-                if (cleanTitleText(trackName) != cleanTitle && normalizeTrackTitle(trackName) != normalizeTrackTitle(title)) continue
+                val trackClean = cleanTitleText(trackName)
+                val titleMatches =
+                    trackClean == cleanTitle ||
+                        normalizeTrackTitle(trackName) == normalizeTrackTitle(title) ||
+                        (strippedCleanTitle.isNotBlank() && stripPunctuationForMatch(trackClean) == strippedCleanTitle)
+                if (!titleMatches) continue
                 (attrs["editorialVideo"] as? JsonObject)?.let { ev ->
                     extractMotionVideos(ev)?.let { return it }
                 }
-                if (fallbackAlbumName == null) {
-                    val songAlbum = (attrs["albumName"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
-                    if (songAlbum != null && !compilationAlbumPattern.containsMatchIn(songAlbum)) {
-                        fallbackAlbumName = songAlbum
-                    }
+                val songAlbum = (attrs["albumName"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
+                if (songAlbum != null && !compilationAlbumPattern.containsMatchIn(songAlbum)) {
+                    if (fallbackAlbumName == null) fallbackAlbumName = songAlbum
+                    val relAlbumId =
+                        ((((songObj["relationships"] as? JsonObject)
+                            ?.get("albums") as? JsonObject)
+                            ?.get("data") as? JsonArray)
+                            ?.firstOrNull() as? JsonObject)
+                            ?.get("id")
+                            ?.let { it as? JsonPrimitive }
+                            ?.content
+                            ?.toLongOrNull()
+                    if (relAlbumId != null) relatedAlbumIds += relAlbumId
                 }
             }
 
-            // 3. If a matching song revealed its album name (when YouTube album was null), check inline albums matching it.
+            // 3. Check inline albums matching song's revealed album name or related album ID.
             val matchedAlbum = fallbackAlbumName
             if (matchedAlbum != null) {
                 for (item in albums) {
@@ -1583,6 +1685,9 @@ class AnimatedArtworkService internal constructor(
                     val ev = attrs["editorialVideo"] as? JsonObject ?: continue
                     extractMotionVideos(ev)?.let { return it }
                 }
+            }
+            for (relId in relatedAlbumIds.take(2)) {
+                fetchMotionVideo(relId, token, normalizedStorefront)?.let { return it }
             }
             return null
         } catch (_: TimeoutCancellationException) {

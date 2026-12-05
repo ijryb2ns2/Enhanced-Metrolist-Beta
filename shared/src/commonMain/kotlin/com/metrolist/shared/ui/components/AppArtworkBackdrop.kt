@@ -279,3 +279,84 @@ fun AppArtworkBackdrop(
         )
     }
 }
+
+/**
+ * Dedicated album-page artwork backdrop displaying the album's own high-resolution cover art
+ * with native GPU frosted blur and a theme-aware readability veil for Light & Dark modes.
+ */
+@Composable
+fun AlbumArtworkBackdrop(
+    thumbnailUrl: String?,
+    modifier: Modifier = Modifier,
+) {
+    val surface = MaterialTheme.colorScheme.surface
+    if (thumbnailUrl.isNullOrBlank()) {
+        Box(modifier = modifier.background(surface))
+        return
+    }
+    val useCustomGlass = Settings.shared.blurredAppBackgroundEnabled
+    val profile =
+        if (useCustomGlass) {
+            backdropProfileFor(
+                deviceType = LocalAppDeviceType.current,
+                transparency = Settings.shared.blurredAppBackgroundTransparency,
+                blurStrength = Settings.shared.blurredAppBackgroundBlur,
+            )
+        } else {
+            backdropProfileFor(
+                deviceType = LocalAppDeviceType.current,
+                transparency = 0.42f,
+                blurStrength = 0.68f,
+            )
+        }
+    val isLight = surface.luminance() >= 0.5f
+    val blurRadiusPx = with(LocalDensity.current) { profile.blurRadius.toPx() }
+    val frostBrush =
+        if (isLight) {
+            Brush.verticalGradient(
+                colors =
+                    listOf(
+                        surface.copy(alpha = profile.lightVeilTopAlpha),
+                        surface.copy(alpha = profile.lightVeilMidAlpha),
+                        surface.copy(alpha = profile.lightVeilBottomAlpha),
+                    ),
+            )
+        } else {
+            Brush.verticalGradient(
+                colors =
+                    listOf(
+                        surface.copy(alpha = profile.darkVeilTopAlpha),
+                        surface.copy(alpha = profile.darkVeilMidAlpha),
+                        surface.copy(alpha = profile.darkVeilBottomAlpha),
+                    ),
+            )
+        }
+    val sheen = profile.glassSheenAlpha
+    val sheenBrush =
+        Brush.linearGradient(
+            0f to Color.White.copy(alpha = sheen),
+            0.45f to Color.White.copy(alpha = sheen * 0.25f),
+            1f to Color.White.copy(alpha = sheen * 0.65f),
+        )
+
+    Box(modifier = modifier.background(surface)) {
+        CrispGlassArtworkImage(
+            thumbnailUrl = thumbnailUrl,
+            blurRadiusPx = blurRadiusPx,
+            modifier = Modifier.fillMaxSize(),
+            crossfade = true,
+        )
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .background(frostBrush),
+        )
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .background(sheenBrush),
+        )
+    }
+}

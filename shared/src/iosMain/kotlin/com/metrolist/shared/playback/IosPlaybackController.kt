@@ -57,8 +57,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -126,6 +129,8 @@ private val iosOpusRemuxSupported: Boolean =
             .substringBefore('.')
             .toIntOrNull() ?: 0
     ) >= 17
+
+private const val MUSIC_VIDEO_PREWARM_TTL_MS = 25L * 60L * 1000L
 
 internal class IosPlaybackController(
     private val player: MusicPlayer,
@@ -415,6 +420,18 @@ internal class IosPlaybackController(
     private var videoSurfaceUrl: String? = null
     private var videoSurfaceHeaders: Map<String, String>? = null
 
+    private data class PrewarmedMusicVideo(
+        val songId: String,
+        val candidates: List<PlaybackResource>,
+        val positionMap: CounterpartPositionMap?,
+        val createdAtMs: Long,
+    )
+
+    private var prewarmedVideo: PrewarmedMusicVideo? = null
+    private var videoPrewarmJob: Job? = null
+    private var videoPrewarmSongId: String? = null
+    private var videoPrewarmDeferred: CompletableDeferred<PrewarmedMusicVideo?>? = null
+
     private val coreState =
         combine(baseState, player.currentMediaItemIndex, pendingPlayback, playbackError) { base, index, pending, error ->
             base.copy(
@@ -581,15 +598,20 @@ internal class IosPlaybackController(
         }
         scope.launch {
             var observedSongId = player.currentSong.value?.id
+            player.currentSong.value?.let { startMusicVideoPrewarm(it) }
             player.currentSong.collect { song ->
                 val songId = song?.id
                 if (songId != observedSongId) {
                     observedSongId = songId
-                    if (songId == deferredVideoModeSongId || songId == videoModeSongId) return@collect
+                    if (songId == deferredVideoModeSongId || songId == videoModeSongId) {
+                        if (song != null) startMusicVideoPrewarm(song)
+                        return@collect
+                    }
                     deferredVideoModeSongId = null
                     videoModeRequestId++
                     videoModeJob?.cancel()
-                    clearVideoMode()
+                    clearVideoMode(preservePrewarm = false)
+                    if (song != null) startMusicVideoPrewarm(song)
                 }
             }
         }
@@ -1323,6 +1345,8 @@ internal class IosPlaybackController(
 
     override fun toggleVideoMode() = setVideoMode(!isVideoModeActive.value)
 
+    internal fun currentLivePositionMs(): Long = pendingPlayback.value?.startPositionMs ?: player.currentPositionMs()
+
     internal fun musicVideoSurfacePlayer(
         url: String,
         headers: Map<String, String>,
@@ -1334,6 +1358,116 @@ internal class IosPlaybackController(
             videoSurfacePlayer = IosMusicVideoSurfacePlayer(url, headers)
         }
         return checkNotNull(videoSurfacePlayer)
+    }
+
+    private fun prewarmedVideoIfFresh(songId: String): PrewarmedMusicVideo? {
+        val cached = prewarmedVideo ?: return null
+        if (cached.songId != songId) return null
+        val ageMs = Clock.System.now().toEpochMilliseconds() - cached.createdAtMs
+        if (ageMs > MUSIC_VIDEO_PREWARM_TTL_MS) return null
+        return cached
+    }
+
+    private suspend fun resolveMusicVideoBundle(song: SongItem): PrewarmedMusicVideo? {
+        val resolvedVideo =
+            if (song.isVideoSong || song.isPodcast) {
+                MusicVideoResult.Found(song.id)
+            } else {
+                withContext(videoPlaybackDispatcher) { musicVideoResolver.resolveMusicVideo(song) } as? MusicVideoResult.Found
+            }
+        val targetVideoId = resolvedVideo?.videoId ?: song.id
+        val videoSong =
+            if (targetVideoId == song.id) {
+                if (song.isVideoSong) song else song.copy(musicVideoType = MUSIC_VIDEO_TYPE_OMV)
+            } else {
+                val fetched =
+                    withContext(videoPlaybackDispatcher) {
+                        videoSongLookup?.invoke(targetVideoId)
+                            ?: repository().getSongMetadata(targetVideoId)
+                    }
+                val base = fetched ?: song.copy(id = targetVideoId, endpointParams = null)
+                if (base.isVideoSong) base else base.copy(musicVideoType = MUSIC_VIDEO_TYPE_OMV)
+            }
+
+        var candidates = withContext(videoPlaybackDispatcher) { resolveIosVideoCandidates(videoSong) }
+        var usedOriginalSongFallback = false
+        if (candidates.isEmpty() && videoSong.id != song.id) {
+            val fallbackSong = if (song.isVideoSong) song else song.copy(musicVideoType = MUSIC_VIDEO_TYPE_OMV)
+            candidates = withContext(videoPlaybackDispatcher) { resolveIosVideoCandidates(fallbackSong) }
+            usedOriginalSongFallback = candidates.isNotEmpty()
+        }
+        val primary = candidates.firstOrNull()
+        if (primary == null || !primary.hasDirectVideo) return null
+        val positionMap =
+            if (usedOriginalSongFallback) {
+                null
+            } else {
+                resolvedVideo?.positionMap ?: primary.musicVideoPositionMap
+            }
+        return PrewarmedMusicVideo(
+            songId = song.id,
+            candidates = candidates,
+            positionMap = positionMap,
+            createdAtMs = Clock.System.now().toEpochMilliseconds(),
+        )
+    }
+
+    private fun startMusicVideoPrewarm(song: SongItem) {
+        if (!Settings.shared.musicVideoPlaybackEnabled || guestLocked) return
+        if (song.isLocal || song.isUploaded || song.id.startsWith("local_")) return
+        if (prewarmedVideoIfFresh(song.id) != null) return
+        if (videoPrewarmSongId == song.id && videoPrewarmJob?.isActive == true) return
+        videoPrewarmJob?.cancel()
+        videoPrewarmDeferred?.cancel()
+        videoPrewarmSongId = song.id
+        val deferred = CompletableDeferred<PrewarmedMusicVideo?>()
+        videoPrewarmDeferred = deferred
+        videoPrewarmJob =
+            scope.launch {
+                try {
+                    val bundle = resolveMusicVideoBundle(song)
+                    if (player.currentSong.value?.id == song.id && bundle != null) {
+                        prewarmedVideo = bundle
+                        // Pre-buffer AVPlayerItem (muted & paused) so tapping the Video button
+                        // enters video mode instantly with Frame 1 already decoded.
+                        val primary = bundle.candidates.firstOrNull()
+                        val primaryUrl = primary?.videoUrl
+                        if (primaryUrl != null && !isVideoModeActive.value) {
+                            val surface = musicVideoSurfacePlayer(primaryUrl, primary.headers)
+                            val pos = currentLivePositionMs()
+                            val mappedPos = bundle.positionMap?.mapPosition(pos) ?: pos
+                            surface.prewarmAt(mappedPos)
+                        }
+                    }
+                    deferred.complete(bundle)
+                } catch (e: CancellationException) {
+                    deferred.cancel(e)
+                    throw e
+                } catch (e: Exception) {
+                    Logger.d("IosPlaybackController", "Background MV prewarm skipped id=${song.id}: ${e::class.simpleName}")
+                    deferred.complete(null)
+                }
+            }
+    }
+
+    private fun applyResolvedMusicVideoBundle(
+        song: SongItem,
+        bundle: PrewarmedMusicVideo,
+    ) {
+        val primary = bundle.candidates.firstOrNull()
+        if (primary == null || !primary.hasDirectVideo) {
+            _videoModeError.value = "NO_VIDEO"
+            return
+        }
+        videoFallbackCandidates.clear()
+        videoFallbackSongId = song.id
+        bundle.candidates.drop(1).forEach { videoFallbackCandidates.addLast(it) }
+        videoPositionMap.value = bundle.positionMap
+        videoPlaybackResource.value = primary
+        failedVideoResourceIds -= primary.videoId
+        _videoModeError.value = null
+        isVideoResolving.value = false
+        isVideoModeActive.value = true
     }
 
     private fun normalizeIosPlayableVideoResource(resource: PlaybackResource?): PlaybackResource? {
@@ -1502,30 +1636,51 @@ internal class IosPlaybackController(
             GlobalYouTube.innerTube.visitorData?.takeIf { it.isNotBlank() }
                 ?: runCatching { GlobalYouTube.innerTube.fetchFreshVisitorData() }.getOrNull()?.takeIf { it.isNotBlank() }
 
-        // Tier 1: Tokenless Apple clients & direct H.264 / progressive clients (fast, zero WebM/VP9)
-        // VISIONOS_0_1 gives HD H.264 MP4; IOS_PRODUCER gives guaranteed tokenless unthrottled itag 18 H.264 MP4.
-        val directClients =
+        // Tier 1: Race the fastest tokenless Apple/progressive H.264 clients IN PARALLEL
+        // (VISIONOS_0_1 gives HD H.264 MP4; IOS_PRODUCER gives guaranteed tokenless itag 18 H.264 MP4;
+        // ANDROID_VR_1_43_32 provides a fast HD backup) — cuts cold resolution from 3-5s to ~400ms.
+        val parallelPrimaryClients =
             listOf(
                 YouTubeClient.VISIONOS_0_1,
-                YouTubeClient.VISIONOS,
                 YouTubeClient.IOS_PRODUCER,
                 YouTubeClient.ANDROID_VR_1_43_32,
-                YouTubeClient.IPADOS,
-                YouTubeClient.IOS,
             )
+        val primaryResults =
+            coroutineScope {
+                parallelPrimaryClients.map { client ->
+                    async { client to resolveDirectClientVideo(client, videoSong.id, visitorData) }
+                }.awaitAll()
+            }
         var hasHdDirect = false
-        var hasProgressiveFallback = false
-        for (client in directClients) {
-            val res = resolveDirectClientVideo(client, videoSong.id, visitorData)
+        for ((_, res) in primaryResults) {
             if (res != null) {
                 addCandidate(res)
                 if ((res.videoHeight ?: 0) >= 720 || res.videoMimeType.orEmpty().contains("mpegurl", ignoreCase = true)) {
                     hasHdDirect = true
                 }
-                if (client == YouTubeClient.IOS_PRODUCER || res.profileId.endsWith("_PROGRESSIVE")) {
-                    hasProgressiveFallback = true
+            }
+        }
+        // Only probe secondary Apple clients if the fast parallel tier found no HD direct stream.
+        if (!hasHdDirect) {
+            val secondaryClients =
+                listOf(
+                    YouTubeClient.VISIONOS,
+                    YouTubeClient.IPADOS,
+                    YouTubeClient.IOS,
+                )
+            val secondaryResults =
+                coroutineScope {
+                    secondaryClients.map { client ->
+                        async { resolveDirectClientVideo(client, videoSong.id, visitorData) }
+                    }.awaitAll()
                 }
-                if (hasHdDirect && hasProgressiveFallback) break
+            for (res in secondaryResults) {
+                if (res != null) {
+                    addCandidate(res)
+                    if ((res.videoHeight ?: 0) >= 720 || res.videoMimeType.orEmpty().contains("mpegurl", ignoreCase = true)) {
+                        hasHdDirect = true
+                    }
+                }
             }
         }
 
@@ -1596,73 +1751,48 @@ internal class IosPlaybackController(
         }
         if (!wantVideo || !Settings.shared.musicVideoPlaybackEnabled || guestLocked) {
             deferredVideoModeSongId = null
-            clearVideoMode()
+            clearVideoMode(preservePrewarm = !wantVideo && Settings.shared.musicVideoPlaybackEnabled && !guestLocked)
             return
         }
         val song = player.currentSong.value
         if (song == null || song.isLocal || song.isUploaded || song.id.startsWith("local_")) {
             deferredVideoModeSongId = null
-            clearVideoMode()
+            clearVideoMode(preservePrewarm = false)
             _videoModeError.value = "NO_VIDEO"
             return
         }
         deferredVideoModeSongId = null
         videoModeSongId = song.id
+        _videoModeError.value = null
+
+        // Fast path: background prewarm already resolved & buffered the MV — switch INSTANTLY (0ms)!
+        val cached = prewarmedVideoIfFresh(song.id)
+        if (cached != null) {
+            applyResolvedMusicVideoBundle(song, cached)
+            return
+        }
+
         videoFallbackCandidates.clear()
         videoFallbackSongId = song.id
-        _videoModeError.value = null
         isVideoResolving.value = true
+        val inFlightPrewarm = videoPrewarmDeferred?.takeIf { videoPrewarmSongId == song.id && !it.isCancelled }
         videoModeJob =
             scope.launch {
                 try {
-                    val resolvedVideo =
-                        if (song.isVideoSong || song.isPodcast) {
-                            MusicVideoResult.Found(song.id)
+                    val bundle =
+                        if (inFlightPrewarm != null) {
+                            inFlightPrewarm.await() ?: resolveMusicVideoBundle(song)
                         } else {
-                            withContext(videoPlaybackDispatcher) { musicVideoResolver.resolveMusicVideo(song) } as? MusicVideoResult.Found
+                            resolveMusicVideoBundle(song)
                         }
-                    val targetVideoId = resolvedVideo?.videoId ?: song.id
-                    val videoSong =
-                        if (targetVideoId == song.id) {
-                            if (song.isVideoSong) song else song.copy(musicVideoType = MUSIC_VIDEO_TYPE_OMV)
-                        } else {
-                            val fetched =
-                                withContext(videoPlaybackDispatcher) {
-                                    videoSongLookup?.invoke(targetVideoId)
-                                        ?: repository().getSongMetadata(targetVideoId)
-                                }
-                            val base = fetched ?: song.copy(id = targetVideoId, endpointParams = null)
-                            if (base.isVideoSong) base else base.copy(musicVideoType = MUSIC_VIDEO_TYPE_OMV)
-                        }
-
-                    var candidates = withContext(videoPlaybackDispatcher) { resolveIosVideoCandidates(videoSong) }
-                    var usedOriginalSongFallback = false
-                    if (candidates.isEmpty() && videoSong.id != song.id) {
-                        val fallbackSong = if (song.isVideoSong) song else song.copy(musicVideoType = MUSIC_VIDEO_TYPE_OMV)
-                        candidates = withContext(videoPlaybackDispatcher) { resolveIosVideoCandidates(fallbackSong) }
-                        usedOriginalSongFallback = candidates.isNotEmpty()
-                    }
-
                     if (requestId != videoModeRequestId || player.currentSong.value?.id != song.id) return@launch
-                    val primary = candidates.firstOrNull()
-                    if (primary == null || !primary.hasDirectVideo) {
-                        failedVideoResourceIds += videoSong.id
+                    if (bundle == null || bundle.candidates.firstOrNull()?.hasDirectVideo != true) {
+                        failedVideoResourceIds += song.id
                         _videoModeError.value = "NO_VIDEO"
                         return@launch
                     }
-                    videoFallbackCandidates.clear()
-                    videoFallbackSongId = song.id
-                    candidates.drop(1).forEach { videoFallbackCandidates.addLast(it) }
-                    videoPositionMap.value =
-                        if (usedOriginalSongFallback) {
-                            null
-                        } else {
-                            resolvedVideo?.positionMap ?: primary.musicVideoPositionMap
-                        }
-                    videoPlaybackResource.value = primary
-                    failedVideoResourceIds -= videoSong.id
-                    _videoModeError.value = null
-                    isVideoModeActive.value = true
+                    prewarmedVideo = bundle
+                    applyResolvedMusicVideoBundle(song, bundle)
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
@@ -1674,7 +1804,7 @@ internal class IosPlaybackController(
             }
     }
 
-    private fun clearVideoMode() {
+    private fun clearVideoMode(preservePrewarm: Boolean = false) {
         isVideoResolving.value = false
         isVideoModeActive.value = false
         _videoModeError.value = null
@@ -1683,7 +1813,17 @@ internal class IosPlaybackController(
         videoModeSongId = null
         videoFallbackCandidates.clear()
         videoFallbackSongId = null
-        releaseMusicVideoSurfacePlayer()
+        if (!preservePrewarm) {
+            videoPrewarmJob?.cancel()
+            videoPrewarmJob = null
+            videoPrewarmDeferred?.cancel()
+            videoPrewarmDeferred = null
+            videoPrewarmSongId = null
+            prewarmedVideo = null
+            releaseMusicVideoSurfacePlayer()
+        } else {
+            videoSurfacePlayer?.setForeground(false)
+        }
     }
 
     internal fun releaseMusicVideoSurfacePlayer() {

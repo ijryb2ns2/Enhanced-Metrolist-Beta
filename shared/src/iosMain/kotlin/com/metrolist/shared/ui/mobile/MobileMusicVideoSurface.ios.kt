@@ -14,6 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -97,6 +98,7 @@ internal actual fun MobileMusicVideoSurface(
         }
     }
     LaunchedEffect(video, fillContainer) { video.setFillContainer(fillContainer) }
+    val latestState by rememberUpdatedState(state)
     LaunchedEffect(
         video,
         state.positionMs,
@@ -108,9 +110,10 @@ internal actual fun MobileMusicVideoSurface(
         foreground,
         surfaceVisible,
     ) {
+        val livePos = iosController?.currentLivePositionMs() ?: state.positionMs
         val positionMap = state.videoPositionMap
-        val targetPosition = positionMap?.mapPosition(state.positionMs) ?: state.positionMs
-        val positionMapped = positionMap?.containsSourcePosition(state.positionMs) ?: true
+        val targetPosition = positionMap?.mapPosition(livePos) ?: livePos
+        val positionMapped = positionMap?.containsSourcePosition(livePos) ?: true
         video.synchronize(
             targetPosition,
             state.isPlaying && !state.isLoading && state.isVideoModeActive && foreground && positionMapped,
@@ -128,13 +131,25 @@ internal actual fun MobileMusicVideoSurface(
                 controller.reportVideoPlaybackFailure()
                 break
             }
-            if (foreground && surfaceVisible) video.applyPendingSeek()
+            if (foreground && surfaceVisible) {
+                val st = latestState
+                val livePos = iosController?.currentLivePositionMs() ?: st.positionMs
+                val positionMap = st.videoPositionMap
+                val targetPosition = positionMap?.mapPosition(livePos) ?: livePos
+                val positionMapped = positionMap?.containsSourcePosition(livePos) ?: true
+                video.synchronize(
+                    targetPosition,
+                    st.isPlaying && !st.isLoading && st.isVideoModeActive && foreground && positionMapped,
+                    st.playbackSpeed,
+                    surfaceVisible,
+                )
+            }
             if (foreground && surfaceVisible && video.ready) {
                 firstFrameRendered = true
             } else {
                 firstFrameRendered = false
             }
-            delay(200)
+            delay(80)
         }
     }
 
