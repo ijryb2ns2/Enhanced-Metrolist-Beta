@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -28,6 +29,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.metrolist.shared.constants.currentGridThumbnailHeight
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.n_song
@@ -81,7 +83,11 @@ fun AlbumHeader(
         )
         Text(
             text = albumMetadataText(album, songs),
-            style = MaterialTheme.typography.bodyMedium,
+            style =
+                MaterialTheme.typography.bodyMedium.copy(
+                    fontWeight = FontWeight.Light,
+                    letterSpacing = 1.2.sp,
+                ),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -117,7 +123,11 @@ private fun AlbumHeaderArtwork(
     AsyncImage(
         url = album.thumbnail ?: "",
         previewUrl = CollectionPreviews.album(album.id)?.thumbnail ?: album.thumbnail,
-        modifier = Modifier.albumArtworkTransition(album.id, AlbumArtworkRole.Header, cornerRadius).then(modifier),
+        modifier =
+            Modifier
+                .shadow(6.dp, RoundedCornerShape(cornerRadius))
+                .albumArtworkTransition(album.id, AlbumArtworkRole.Header, cornerRadius)
+                .then(modifier),
         contentScale = ContentScale.Crop,
         alignment = Alignment.TopCenter,
     )
@@ -155,6 +165,7 @@ fun OtherVersionItem(
             modifier
                 .width(thumbnailSize)
                 .navigationPageSource()
+                .shadow(2.dp, RoundedCornerShape(8.dp))
                 .clip(RoundedCornerShape(8.dp))
                 .clickable {
                     artworkSource.select()
