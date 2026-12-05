@@ -6,10 +6,13 @@
 package com.metrolist.shared.ui.player
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -31,12 +34,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -65,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.metrolist.shared.api.lyrics.LyricsUtils
 import com.metrolist.shared.model.LyricsEntry
+import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.min
@@ -89,6 +95,65 @@ internal enum class StageStyle(
 
     companion object {
         fun fromId(id: Int): StageStyle = entries.firstOrNull { it.id == id } ?: VISUAL
+    }
+}
+
+/** One motion grammar for every style: a single spring family, one easing curve, one stagger. */
+internal val StageWordSpring = spring<Float>(dampingRatio = 0.72f, stiffness = 420f)
+internal val StageLineSpringInt = spring<Int>(dampingRatio = 0.86f, stiffness = 320f)
+internal val StageEase = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
+internal const val STAGGER_MS = 26L
+
+/**
+ * Entrance fraction of one word: it springs up through an invisible mask window when it is sung.
+ * Words that are already lit when the line lands reveal with a small per-word stagger.
+ */
+@Composable
+private fun stageWordArrival(
+    state: StageWordState,
+    indexInLine: Int,
+): Float {
+    val arrive = remember { Animatable(0f) }
+    val bornLit = remember { state != StageWordState.FUTURE }
+    LaunchedEffect(state) {
+        if (state == StageWordState.FUTURE) {
+            arrive.snapTo(0f)
+        } else {
+            if (bornLit) delay(indexInLine * STAGGER_MS)
+            arrive.animateTo(1f, StageWordSpring)
+        }
+    }
+    return arrive.value
+}
+
+/** Gradient fill + coloured glow that replace the flat colour and the black shadow. */
+private fun stageWordBrush(
+    textColor: Color,
+    tint: Color,
+    accentColor: Color,
+    arrive: Float,
+    current: Float,
+    alpha: Float,
+): Brush =
+    Brush.verticalGradient(
+        listOf(
+            lerp(lerp(textColor, tint, arrive), Color.White, 0.22f * current).copy(alpha = alpha),
+            lerp(textColor, accentColor, 0.35f + 0.45f * current).copy(alpha = alpha),
+        ),
+    )
+
+private fun stageWordGlow(
+    textShadow: Shadow?,
+    accentColor: Color,
+    current: Float,
+    fontSizePx: Float,
+): Shadow {
+    val glowColor = lerp(Color.Black.copy(alpha = 0.55f), accentColor.copy(alpha = 0.8f), current)
+    val glowBlur = fontSizePx * 0.45f
+    return if (textShadow == null) {
+        Shadow(color = glowColor, blurRadius = glowBlur)
+    } else {
+        Shadow(color = lerp(textShadow.color, glowColor, current), blurRadius = maxOf(textShadow.blurRadius, glowBlur))
     }
 }
 
@@ -227,8 +292,8 @@ private fun StageVisualStack(
     val tint = remember(accentColor) { lerp(accentColor, Color.White, 0.38f) }
     val rowGap = with(density) { fontSize.toDp() } * 0.10f
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(rowGap)) {
-        words.forEach { word ->
-            StageVisualWord(word, positionState, textColor, tint, accentColor, fontSize, textShadow, icons)
+        words.forEachIndexed { index, word ->
+            StageVisualWord(word, index, positionState, textColor, tint, accentColor, fontSize, textShadow, icons)
         }
     }
 }
@@ -236,6 +301,7 @@ private fun StageVisualStack(
 @Composable
 private fun StageVisualWord(
     word: StageWord,
+    indexInLine: Int,
     positionState: State<Long>,
     textColor: Color,
     tint: Color,
@@ -245,53 +311,57 @@ private fun StageVisualWord(
     icons: Boolean,
 ) {
     val state by remember(word, positionState) { derivedStateOf { stageWordState(word, positionState.value) } }
-    val arrived by animateFloatAsState(
-        targetValue = if (state == StageWordState.FUTURE) 0f else 1f,
-        animationSpec = tween(durationMillis = 240),
-        label = "VisualWordArrived",
-    )
+    val arrive = stageWordArrival(state, indexInLine)
     val current by animateFloatAsState(
         targetValue = if (state == StageWordState.CURRENT) 1f else 0f,
-        animationSpec = tween(durationMillis = 160),
+        animationSpec = StageWordSpring,
         label = "VisualWordCurrent",
     )
-    val scale = 0.55f + 0.45f * arrived + 0.12f * current
-    val alpha = 0.30f + 0.70f * arrived - 0.26f * (arrived - current).coerceAtLeast(0f)
     val density = LocalDensity.current
+    val alpha = 0.30f + 0.70f * arrive - 0.26f * (arrive - current).coerceAtLeast(0f)
+    val fontSizePx = with(density) { fontSize.toPx() }
     val style =
         TextStyle(
+            brush = stageWordBrush(textColor, tint, accentColor, arrive, current, alpha),
             fontSize = fontSize,
             fontWeight = FontWeight.Bold,
             fontStyle = FontStyle.Italic,
             letterSpacing = (-0.02).sp,
-            shadow = textShadow,
+            shadow = stageWordGlow(textShadow, accentColor, current, fontSizePx),
         )
     val wordGap = with(density) { fontSize.toDp() } * 0.18f
+    val windowPad = with(density) { fontSize.toDp() } * 0.35f
+    val slidePx = fontSizePx * 1.6f
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(wordGap)) {
-        Text(
-            text = word.text,
-            style = style,
-            color = lerp(textColor, tint, arrived).copy(alpha = alpha),
-            maxLines = 1,
-            softWrap = false,
-            modifier =
-                Modifier.graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                },
-        )
+        Box(modifier = Modifier.clipToBounds().padding(vertical = windowPad)) {
+            Text(
+                text = word.text,
+                style = style,
+                color = Color.Unspecified,
+                maxLines = 1,
+                softWrap = false,
+                modifier =
+                    Modifier.graphicsLayer {
+                        val scale = 0.92f + 0.08f * arrive + 0.10f * current
+                        scaleX = scale
+                        scaleY = scale
+                        translationY = (1f - arrive) * slidePx
+                    },
+            )
+        }
         if (icons) {
             stageWordSymbol(word.text)?.let { symbol ->
-                Text(
-                    text = symbol,
-                    style = style.copy(fontSize = fontSize * 0.72f),
-                    color = accentColor.copy(alpha = alpha),
-                    modifier =
-                        Modifier.graphicsLayer {
-                            scaleX = scale
-                            scaleY = scale
-                        },
-                )
+                Box(modifier = Modifier.clipToBounds().padding(vertical = windowPad)) {
+                    Text(
+                        text = symbol,
+                        style = style.copy(fontSize = fontSize * 0.72f),
+                        color = Color.Unspecified,
+                        modifier =
+                            Modifier.graphicsLayer {
+                                translationY = (1f - arrive) * slidePx * 0.8f
+                            },
+                    )
+                }
             }
         }
     }
@@ -320,8 +390,8 @@ private fun StageFisheye(
     AnimatedContent(
         targetState = currentIndex,
         transitionSpec = {
-            (fadeIn(tween(durationMillis = 140)) + slideInHorizontally(tween(durationMillis = 240)) { it / 8 })
-                .togetherWith(fadeOut(tween(durationMillis = 120)))
+            (fadeIn(tween(durationMillis = 140, easing = StageEase)) + slideInHorizontally(StageLineSpringInt) { it / 8 })
+                .togetherWith(fadeOut(tween(durationMillis = 120, easing = StageEase)))
         },
         label = "FisheyeLens",
     ) { index ->
@@ -341,17 +411,29 @@ private fun StageFisheye(
                         else -> 0.42f
                     }
                 val color = if (distance == 0) lerp(textColor, accentColor, 0.85f) else textColor
+                val centerBrush =
+                    if (distance == 0) {
+                        Brush.verticalGradient(listOf(lerp(textColor, Color.White, 0.55f), lerp(textColor, accentColor, 0.8f)))
+                    } else {
+                        null
+                    }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(iconGap)) {
                     Text(
                         text = word?.text.orEmpty(),
                         style =
                             TextStyle(
+                                brush = centerBrush,
                                 fontSize = baseSize * weight,
                                 fontWeight = FontWeight.Black,
                                 letterSpacing = (-0.02).sp,
-                                shadow = textShadow,
+                                shadow =
+                                    if (distance == 0) {
+                                        Shadow(color = accentColor.copy(alpha = 0.65f * alpha), blurRadius = 18f)
+                                    } else {
+                                        textShadow
+                                    },
                             ),
-                        color = color.copy(alpha = if (word == null) 0f else alpha),
+                        color = if (centerBrush == null) color.copy(alpha = if (word == null) 0f else alpha) else Color.Unspecified,
                         maxLines = 1,
                         softWrap = false,
                     )
@@ -404,8 +486,8 @@ private fun StageShipWall(
     ) {
         layout.rows.forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(layout.wordGap)) {
-                row.words.forEach { word ->
-                    StageShipWord(word, positionState, textColor, accentColor, layout.fontSize, density, textShadow)
+                row.words.forEachIndexed { index, word ->
+                    StageShipWord(word, index, positionState, textColor, accentColor, layout.fontSize, density, textShadow)
                 }
             }
         }
@@ -415,6 +497,7 @@ private fun StageShipWall(
 @Composable
 private fun StageShipWord(
     word: StageWord,
+    indexInLine: Int,
     positionState: State<Long>,
     textColor: Color,
     accentColor: Color,
@@ -423,30 +506,34 @@ private fun StageShipWord(
     textShadow: Shadow?,
 ) {
     val state by remember(word, positionState) { derivedStateOf { stageWordState(word, positionState.value) } }
-    val arrived by animateFloatAsState(
-        targetValue = if (state == StageWordState.FUTURE) 0f else 1f,
-        animationSpec = tween(durationMillis = 260),
-        label = "ShipWordArrived",
-    )
+    val arrive = stageWordArrival(state, indexInLine)
     val current by animateFloatAsState(
         targetValue = if (state == StageWordState.CURRENT) 1f else 0f,
-        animationSpec = tween(durationMillis = 160),
+        animationSpec = StageWordSpring,
         label = "ShipWordCurrent",
     )
-    Text(
-        text = word.text,
-        style = stageWordStyle(fontSize, textShadow),
-        color = lerp(textColor, accentColor, current * 0.85f).copy(alpha = arrived),
-        maxLines = 1,
-        softWrap = false,
-        modifier =
-            Modifier.graphicsLayer {
-                val lift = 1.5f - 0.5f * arrived + 0.08f * current
-                scaleX = lift
-                scaleY = lift
-                translationY = -28f * (1f - arrived) * density.density
-            },
-    )
+    val fontSizePx = with(density) { fontSize.toPx() }
+    val windowPad = with(density) { fontSize.toDp() } * 0.3f
+    Box(modifier = Modifier.clipToBounds().padding(vertical = windowPad)) {
+        Text(
+            text = word.text,
+            style =
+                stageWordStyle(fontSize, textShadow).copy(
+                    brush = stageWordBrush(textColor, lerp(accentColor, Color.White, 0.3f), accentColor, arrive, current, arrive),
+                    shadow = stageWordGlow(textShadow, accentColor, current, fontSizePx),
+                ),
+            color = Color.Unspecified,
+            maxLines = 1,
+            softWrap = false,
+            modifier =
+                Modifier.graphicsLayer {
+                    val lift = 1.02f + 0.08f * current
+                    scaleX = lift
+                    scaleY = lift
+                    translationY = (1f - arrive) * fontSizePx * 1.5f
+                },
+        )
+    }
 }
 
 private val CodeStringGreen = Color(0xFF7EE787)
@@ -826,8 +913,8 @@ private fun StageNativeThread(
     AnimatedContent(
         targetState = mainIndex,
         transitionSpec = {
-            (fadeIn(tween(durationMillis = 220)) + slideInVertically(tween(durationMillis = 280)) { it / 6 })
-                .togetherWith(fadeOut(tween(durationMillis = 140)))
+            (fadeIn(tween(durationMillis = 220, easing = StageEase)) + slideInVertically(StageLineSpringInt) { it / 6 })
+                .togetherWith(fadeOut(tween(durationMillis = 140, easing = StageEase)))
         },
         label = "NativeThread",
     ) { index ->
@@ -1033,6 +1120,15 @@ internal fun buildStageLayout(
     while (fontPx > minFontPx && !stageLayoutFits(rows, fontPx, maxWidthPx, maxHeightPx)) {
         fontPx = (fontPx * 0.9f).coerceAtLeast(minFontPx)
         rows = wrapStageWords(words, fontPx, maxWidthPx, textMeasurer, density)
+    }
+    val hardCapPx = minOf(with(density) { 132.sp.toPx() }, maxHeightPx / 1.6f)
+    val targetWidth = maxWidthPx * 0.88f
+    while (fontPx < hardCapPx && rows.maxOf { it.widthPx } < targetWidth) {
+        val next = (fontPx * 1.08f).coerceAtMost(hardCapPx)
+        val nextRows = wrapStageWords(words, next, maxWidthPx, textMeasurer, density)
+        if (!stageLayoutFits(nextRows, next, maxWidthPx, maxHeightPx)) break
+        fontPx = next
+        rows = nextRows
     }
     return StageLayout(
         rows = rows,

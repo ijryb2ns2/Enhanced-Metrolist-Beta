@@ -7,14 +7,16 @@
 
 package com.metrolist.shared.ui.player
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -56,7 +58,9 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
@@ -66,13 +70,11 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.metrolist.shared.api.lyrics.LyricsUtils
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.album_art
@@ -95,6 +97,8 @@ import com.metrolist.shared.viewmodels.PlayerViewModel
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.random.Random
 
 /**
  * Full-screen lyric stage: the current line fills the screen as a stack of large words that
@@ -170,6 +174,13 @@ internal fun LyricsStageScreen(
     )
     val motionFraction = ((0.74f - scrimAlpha) / 0.32f).coerceIn(0f, 1f)
     // A soft shadow keeps the words readable over a bright moving cover.
+    val driftTransition = rememberInfiniteTransition(label = "StageParallax")
+    val drift by driftTransition.animateFloat(
+        initialValue = -1f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 16000, easing = LinearEasing), RepeatMode.Reverse),
+        label = "StageParallaxDrift",
+    )
     val textShadow =
         remember(motionBackgroundReady) {
             if (motionBackgroundReady) Shadow(color = Color.Black.copy(alpha = 0.6f), blurRadius = 14f) else null
@@ -193,7 +204,21 @@ internal fun LyricsStageScreen(
                 ),
     ) {
         if (motionBackground != null) {
-            motionBackground(Modifier.fillMaxSize())
+            val driftXPx = with(density) { 10.dp.toPx() }
+            val driftYPx = with(density) { 6.dp.toPx() }
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = 1.06f
+                            scaleY = 1.06f
+                            translationX = drift * driftXPx
+                            translationY = -drift * driftYPx
+                        },
+            ) {
+                motionBackground(Modifier.fillMaxSize())
+            }
         }
         Box(
             modifier =
@@ -208,13 +233,53 @@ internal fun LyricsStageScreen(
                         ),
                     ),
         )
+        val vignetteCenter = Offset(with(density) { maxWidth.toPx() } / 2f, with(density) { maxHeight.toPx() } / 2f)
+        val vignetteRadius = hypot(with(density) { maxWidth.toPx() }, with(density) { maxHeight.toPx() }) / 2f
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colorStops = arrayOf(0.55f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.42f)),
+                            center = vignetteCenter,
+                            radius = vignetteRadius,
+                        ),
+                    ),
+        )
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val random = Random(1741)
+                        val count = (size.width * size.height / 2400f).toInt().coerceIn(160, 900)
+                        val grains =
+                            List(count) {
+                                StageGrainDot(
+                                    position = Offset(random.nextFloat() * size.width, random.nextFloat() * size.height),
+                                    jitter = random.nextFloat(),
+                                    light = random.nextBoolean(),
+                                )
+                            }
+                        onDrawBehind {
+                            grains.forEach { grain ->
+                                drawCircle(
+                                    color = if (grain.light) Color.White.copy(alpha = 0.028f) else Color.Black.copy(alpha = 0.05f),
+                                    radius = 0.3f + 0.7f * grain.jitter,
+                                    center = grain.position,
+                                )
+                            }
+                        }
+                    },
+        )
         val density = LocalDensity.current
         val safeTop = WindowInsets.safeDrawing.getTop(density)
         val safeBottom = WindowInsets.safeDrawing.getBottom(density)
         val compactControls = maxHeight < 480.dp
         val horizontalPadding = if (maxWidth < 600.dp) 20.dp else 48.dp
         val topReserve = 64.dp
-        val bottomReserve = if (compactControls) 84.dp else 232.dp
+        val bottomReserve = if (compactControls) 84.dp else 204.dp
         val stageWidth = (maxWidth - horizontalPadding * 2).coerceAtLeast(120.dp)
         val stageHeight = (maxHeight - safeTop - safeBottom - topReserve - bottomReserve).coerceAtLeast(96.dp)
 
@@ -222,7 +287,10 @@ internal fun LyricsStageScreen(
             modifier =
                 Modifier
                     .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .graphicsLayer {
+                        translationX = -drift * with(density) { 4.dp.toPx() }
+                        translationY = drift * with(density) { 2.5.dp.toPx() }
+                    }.windowInsetsPadding(WindowInsets.safeDrawing)
                     .padding(horizontal = horizontalPadding)
                     .padding(top = topReserve, bottom = bottomReserve),
             verticalArrangement = Arrangement.Center,
@@ -355,9 +423,6 @@ internal fun LyricsStageScreen(
                 isPlaying = isPlaying,
                 isPlaybackLoading = isPlaybackLoading,
                 duration = duration,
-                songId = songId,
-                isLive = isLive,
-                isCasting = isCasting,
                 canControlPlayback = canControlPlayback,
                 accentColor = accent,
                 compact = compactControls,
@@ -365,168 +430,6 @@ internal fun LyricsStageScreen(
                 onNavigateToArtist = onNavigateToArtist,
             )
         }
-    }
-}
-
-@Composable
-private fun StageLyrics(
-    lyrics: List<LyricsEntry>,
-    positionState: State<Long>,
-    textColor: Color,
-    accentColor: Color,
-    onAccentColor: Color,
-    maxWidth: Dp,
-    maxHeight: Dp,
-    textShadow: Shadow? = null,
-) {
-    val mainIndex by remember(lyrics, positionState) {
-        derivedStateOf { stageMainIndex(lyrics, positionState.value) }
-    }
-    val nextIndex = remember(lyrics, mainIndex) { stageNextIndex(lyrics, mainIndex) }
-
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(20.dp),
-    ) {
-        AnimatedContent(
-            targetState = mainIndex,
-            transitionSpec = {
-                (
-                    fadeIn(animationSpec = tween(durationMillis = 260)) +
-                        slideInVertically(animationSpec = tween(durationMillis = 320)) { it / 6 }
-                ).togetherWith(fadeOut(animationSpec = tween(durationMillis = 160)))
-            },
-            label = "StageMainLine",
-        ) { index ->
-            StageLine(
-                entry = lyrics.getOrNull(index),
-                followingEntry = lyrics.getOrNull(index + 1),
-                positionState = positionState,
-                textColor = textColor,
-                accentColor = accentColor,
-                onAccentColor = onAccentColor,
-                maxWidth = maxWidth,
-                maxHeight = maxHeight,
-                textShadow = textShadow,
-            )
-        }
-        if (nextIndex >= 0) {
-            AnimatedContent(
-                targetState = nextIndex,
-                transitionSpec = {
-                    fadeIn(animationSpec = tween(durationMillis = 300))
-                        .togetherWith(fadeOut(animationSpec = tween(durationMillis = 200)))
-                },
-                label = "StageNextLine",
-            ) { index ->
-                Text(
-                    text = lyrics.getOrNull(index)?.text.orEmpty(),
-                    style = MaterialTheme.typography.titleLarge.copy(shadow = textShadow),
-                    color = textColor.copy(alpha = 0.46f),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun StageLine(
-    entry: LyricsEntry?,
-    followingEntry: LyricsEntry?,
-    positionState: State<Long>,
-    textColor: Color,
-    accentColor: Color,
-    onAccentColor: Color,
-    maxWidth: Dp,
-    maxHeight: Dp,
-    textShadow: Shadow? = null,
-) {
-    val textMeasurer = rememberTextMeasurer()
-    val density = LocalDensity.current
-    val words = remember(entry, followingEntry) { entry?.let { stageWords(it, followingEntry) }.orEmpty() }
-    val layout =
-        remember(words, maxWidth, maxHeight, textMeasurer, density) {
-            buildStageLayout(
-                words = words,
-                maxWidthPx = with(density) { maxWidth.toPx() },
-                maxHeightPx = with(density) { maxHeight.toPx() },
-                textMeasurer = textMeasurer,
-                density = density,
-            )
-        }
-    val wordStyle = remember(layout.fontSize, textShadow) { stageWordStyle(layout.fontSize, textShadow) }
-
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(layout.rowGap),
-    ) {
-        layout.rows.forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(layout.wordGap)) {
-                row.words.forEach { word ->
-                    StageWordText(
-                        word = word,
-                        positionState = positionState,
-                        style = wordStyle,
-                        textColor = textColor,
-                        accentColor = accentColor,
-                        onAccentColor = onAccentColor,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun StageWordText(
-    word: StageWord,
-    positionState: State<Long>,
-    style: TextStyle,
-    textColor: Color,
-    accentColor: Color,
-    onAccentColor: Color,
-) {
-    val state by remember(word, positionState) {
-        derivedStateOf { stageWordState(word, positionState.value) }
-    }
-    val emphasis by animateFloatAsState(
-        targetValue = if (state == StageWordState.CURRENT) 1f else 0f,
-        animationSpec = tween(durationMillis = 170),
-        label = "StageWordEmphasis",
-    )
-    val lit by animateFloatAsState(
-        targetValue = if (state == StageWordState.FUTURE) 0f else 1f,
-        animationSpec = tween(durationMillis = 240),
-        label = "StageWordLit",
-    )
-    val density = LocalDensity.current
-    val wordColor = lerp(textColor.copy(alpha = 0.36f + 0.64f * lit), onAccentColor, emphasis)
-    val blockShape = RoundedCornerShape(with(density) { (style.fontSize * 0.12f).toDp() })
-
-    Box(
-        modifier =
-            Modifier
-                .graphicsLayer {
-                    rotationZ = -2.4f * emphasis
-                    scaleX = 1f + 0.05f * emphasis
-                    scaleY = 1f + 0.05f * emphasis
-                }.background(accentColor.copy(alpha = emphasis), blockShape)
-                .padding(
-                    horizontal = with(density) { (style.fontSize * 0.14f).toDp() },
-                    vertical = with(density) { (style.fontSize * 0.03f).toDp() },
-                ),
-    ) {
-        Text(
-            text = word.text,
-            style = style,
-            color = wordColor,
-            maxLines = 1,
-            softWrap = false,
-        )
     }
 }
 
@@ -539,9 +442,7 @@ private fun StageControls(
     isPlaying: Boolean,
     isPlaybackLoading: Boolean,
     duration: Long,
-    songId: String?,
     isLive: Boolean,
-    isCasting: Boolean,
     canControlPlayback: Boolean,
     accentColor: Color,
     compact: Boolean,
@@ -604,17 +505,11 @@ private fun StageControls(
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(modifier = Modifier.height(4.dp))
-            PlayerProgressSlider(
+            StageHairlineProgress(
                 viewModel = viewModel,
                 duration = duration,
-                isPlaying = isPlaying,
-                textBackgroundColor = Color.White,
-                canSeek = canControlPlayback,
-                isCasting = isCasting,
-                songId = songId,
-                progressColor = accentColor,
-                timerTextStyle = MaterialTheme.typography.labelLarge,
-                isLive = isLive,
+                accentColor = accentColor,
+                canSeek = canControlPlayback && !isLive,
             )
             VintagePlayerControls(
                 text = vintagePlayerControlsText(),
@@ -632,6 +527,48 @@ private fun StageControls(
                 playPauseFocusRequester = playPauseFocusRequester,
                 modifier = Modifier.fillMaxWidth(),
             )
+        }
+    }
+}
+
+/** A single hairline carrying the playback position; press or drag to scrub. */
+@Composable
+private fun StageHairlineProgress(
+    viewModel: PlayerViewModel,
+    duration: Long,
+    accentColor: Color,
+    canSeek: Boolean,
+) {
+    val position by viewModel.currentPosition.collectWhilePlayerActive()
+    val fraction = if (duration > 0) (position.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
+    Box(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .height(18.dp)
+                .then(
+                    if (canSeek) {
+                        Modifier.pointerInput(duration) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.pressed } ?: continue
+                                    val f = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                    viewModel.seekToPosition((f * duration.toFloat()).toLong())
+                                }
+                            }
+                        }
+                    } else {
+                        Modifier
+                    },
+                ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val y = size.height / 2f
+            drawLine(Color.White.copy(alpha = 0.16f), Offset(0f, y), Offset(size.width, y), 1.2f.dp.toPx())
+            drawLine(accentColor, Offset(0f, y), Offset(size.width * fraction, y), 1.8f.dp.toPx())
+            drawCircle(accentColor, radius = 2.6f.dp.toPx(), center = Offset(size.width * fraction, y))
         }
     }
 }
@@ -655,17 +592,17 @@ private fun StageSongInfo(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = songTitle ?: stringResource(Res.string.unknown),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White,
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 13.sp, letterSpacing = 1.6.sp),
+                fontWeight = FontWeight.Light,
+                color = Color.White.copy(alpha = 0.85f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             PlayerArtistLine(
                 artists = artists,
                 onNavigateToArtist = onNavigateToArtist,
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color.White.copy(alpha = 0.7f),
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 11.sp, letterSpacing = 1.2.sp),
+                color = Color.White.copy(alpha = 0.55f),
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -758,3 +695,9 @@ private fun stageAccentColor(color: Color): Color {
         }
     return Color(redPrime + match, greenPrime + match, bluePrime + match)
 }
+
+private data class StageGrainDot(
+    val position: Offset,
+    val jitter: Float,
+    val light: Boolean,
+)
