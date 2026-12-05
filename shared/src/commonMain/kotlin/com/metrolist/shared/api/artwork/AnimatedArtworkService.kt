@@ -205,7 +205,7 @@ class AnimatedArtworkService internal constructor(
         private const val UA =
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
-        private const val CACHE_KEY_VERSION = "v12"
+        private const val CACHE_KEY_VERSION = "v13"
         private const val TOKEN_CACHE_STORAGE_KEY = "__amp_web_token__"
         private const val CACHE_MAX_AGE_SECONDS = 30L * 24 * 60 * 60
         private const val CACHE_MISS_MAX_AGE_SECONDS = 60L
@@ -606,12 +606,45 @@ class AnimatedArtworkService internal constructor(
             YtLogger.d(TAG, "Fetching animated artwork")
 
             val country = Settings.shared.lastResolvedContentCountry.lowercase().ifBlank { "us" }
-            val (collectionIds, token) =
-                coroutineScope {
-                    val tokenDeferred = async { getDevToken(country) }
-                    val idsDeferred = async { resolveCollectionIds(title, artist, album, artworkExplicitness) }
-                    idsDeferred.await() to tokenDeferred.await()
+            // Obtain dev token first if already cached (0ms), otherwise fetch token + iTunes candidates in parallel.
+            val cachedToken =
+                tokenMutex.withLock {
+                    tokenCache?.takeIf { it.expiresAt - currentTimeSeconds() > 300 }?.token
                 }
+
+            val token: String?
+            val directCountryMotion: MotionVideos?
+            val collectionIds: List<Long>
+            if (cachedToken != null) {
+                token = cachedToken
+                // Token is ready: run single-RTT AMP catalog search AND iTunes lookup concurrently!
+                val (directHit, ids) =
+                    coroutineScope {
+                        val directDeferred =
+                            async { fetchMotionVideoViaCatalogSearch(title, artist, album, cachedToken, country) }
+                        val idsDeferred =
+                            async { resolveCollectionIds(title, artist, album, artworkExplicitness) }
+                        val hit = directDeferred.await()
+                        if (hit != null) {
+                            idsDeferred.cancel()
+                            hit to emptyList()
+                        } else {
+                            null to idsDeferred.await()
+                        }
+                    }
+                directCountryMotion = directHit
+                collectionIds = ids
+            } else {
+                val (ids, fetchedToken) =
+                    coroutineScope {
+                        val tokenDeferred = async { getDevToken(country) }
+                        val idsDeferred = async { resolveCollectionIds(title, artist, album, artworkExplicitness) }
+                        idsDeferred.await() to tokenDeferred.await()
+                    }
+                token = fetchedToken
+                directCountryMotion = null
+                collectionIds = ids
+            }
             if (token == null) {
                 YtLogger.w(TAG, "[FAIL] Cannot get Apple Music dev token")
                 return null
@@ -671,6 +704,11 @@ class AnimatedArtworkService internal constructor(
                 )
             }
 
+            // Fast path: direct single-RTT AMP catalog search already hit!
+            if (directCountryMotion != null) {
+                resolveMotionVideos(directCountryMotion)?.let { return it }
+            }
+
             // Probe iTunes-resolved collection IDs in parallel batches while preserving candidate priority order.
             if (collectionIds.isNotEmpty()) {
                 for (batch in collectionIds.chunked(PARALLEL_CANDIDATE_BATCH_SIZE)) {
@@ -687,11 +725,13 @@ class AnimatedArtworkService internal constructor(
                 }
             }
 
-            // Direct AMP catalog search fallback (single request with extend=editorialVideo).
-            // Also tries the US storefront when a regional storefront lacks editorialVideo.
-            val searchStorefronts =
-                if (country == "us") listOf("us") else listOf(country, "us")
-            for (storefront in searchStorefronts) {
+            // Fallback direct AMP catalog search (tries local storefront if skipped above, and always tries US if non-US).
+            val fallbackStorefronts =
+                buildList {
+                    if (cachedToken == null) add(country)
+                    if (country != "us") add("us")
+                }
+            for (storefront in fallbackStorefronts) {
                 val directMotion = fetchMotionVideoViaCatalogSearch(title, artist, album, token, storefront)
                 if (directMotion != null) {
                     resolveMotionVideos(directMotion)?.let { return it }
@@ -1602,8 +1642,8 @@ class AnimatedArtworkService internal constructor(
         val tall = videoUrl(tallEntry)
         if (square != null) {
             val squareIsTallFallback = directSquareEntry == null && tallEntry != null && squareEntry === tallEntry
-            val squarePreview = if (squareIsTallFallback) null else previewUrl(squareEntry, 768, 768)
-            val tallPreview = previewUrl(tallEntry, 768, 1024)
+            val squarePreview = if (squareIsTallFallback) null else previewUrl(squareEntry, 1536, 1536)
+            val tallPreview = previewUrl(tallEntry, 1536, 2048)
             YtLogger.d(TAG, "Found motion video (tall variant: ${tall != null})")
             return MotionVideos(square, tall, squarePreview, tallPreview, squareIsTallFallback)
         }
@@ -1650,9 +1690,11 @@ class AnimatedArtworkService internal constructor(
 
             var currentInfo: String? = null
             var bestVariant: String? = null
+            var bestTier = -1
             var bestPixels = 0L
             var bestBandwidth = 0L
             var fallbackVariant: String? = null
+            var fallbackTier = -1
             var fallbackPixels = Long.MAX_VALUE
             val maxDimension = maxDimensionForSetting(resolution)
 
@@ -1671,7 +1713,27 @@ class AnimatedArtworkService internal constructor(
                         val width = resMatch.groupValues[1].toInt()
                         val height = resMatch.groupValues[2].toInt()
                         val pixels = width * height.toLong()
-                        if (pixels < fallbackPixels) {
+                        val infoUpper = currentInfo.uppercase()
+                        val urlLower = variantUrl.lowercase()
+                        val isHdrOrDv =
+                            infoUpper.contains("VIDEO-RANGE=PQ") ||
+                                infoUpper.contains("VIDEO-RANGE=HLG") ||
+                                infoUpper.contains("DVH1") ||
+                                infoUpper.contains("DVHE") ||
+                                urlLower.contains("_hdr") ||
+                                urlLower.contains("_dv_") ||
+                                urlLower.contains("dovi")
+                        // Prefer SDR H.264 (avc1) > SDR HEVC (hvc1/hev1) > other SDR > HDR/Dolby Vision.
+                        // SDR avc1/hvc1 buffers faster and is reliably accepted by iOS 26 Lock Screen MPMediaItemAnimatedArtwork.
+                        val codecTier =
+                            when {
+                                isHdrOrDv -> 0
+                                infoUpper.contains("AVC1") || urlLower.contains("avc") -> 3
+                                infoUpper.contains("HVC1") || infoUpper.contains("HEV1") || urlLower.contains("hevc") -> 2
+                                else -> 1
+                            }
+                        if (codecTier > fallbackTier || (codecTier == fallbackTier && pixels < fallbackPixels)) {
+                            fallbackTier = codecTier
                             fallbackPixels = pixels
                             fallbackVariant = variantUrl
                         }
@@ -1683,13 +1745,16 @@ class AnimatedArtworkService internal constructor(
                                 ?.toLongOrNull()
                                 ?: 0L
 
-                        if (
-                            minOf(width, height) <= maxDimension &&
-                            (pixels > bestPixels || (pixels == bestPixels && bandwidth > bestBandwidth))
-                        ) {
-                            bestVariant = variantUrl
-                            bestPixels = pixels
-                            bestBandwidth = bandwidth
+                        if (minOf(width, height) <= maxDimension) {
+                            val betterTier = codecTier > bestTier
+                            val sameTierBetterRes = codecTier == bestTier && pixels > bestPixels
+                            val sameResBetterBw = codecTier == bestTier && pixels == bestPixels && bandwidth > bestBandwidth
+                            if (betterTier || sameTierBetterRes || sameResBetterBw) {
+                                bestVariant = variantUrl
+                                bestTier = codecTier
+                                bestPixels = pixels
+                                bestBandwidth = bandwidth
+                            }
                         }
                     }
                     currentInfo = null
@@ -1697,7 +1762,7 @@ class AnimatedArtworkService internal constructor(
             }
 
             val selected = bestVariant ?: fallbackVariant ?: return null
-            YtLogger.d(TAG, "Selected HLS variant: ${if (bestVariant != null) bestPixels else fallbackPixels} pixels")
+            YtLogger.d(TAG, "Selected HLS variant: tier=${if (bestVariant != null) bestTier else fallbackTier}, pixels=${if (bestVariant != null) bestPixels else fallbackPixels}")
             return selected
         } catch (e: TimeoutCancellationException) {
             YtLogger.w(TAG, "M3U8 request timed out")

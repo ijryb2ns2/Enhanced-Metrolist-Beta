@@ -2684,7 +2684,13 @@ class MusicPlayer internal constructor(
         nowPlayingArtwork = null
         nowPlayingArtworkImage = null
         loadNowPlayingAnimatedArtwork(song)
-        val artworkUrl = song.thumbnail ?: return
+        val rawArtworkUrl = song.thumbnail ?: return
+        val artworkUrl =
+            if (rawArtworkUrl.contains("googleusercontent.com") || rawArtworkUrl.contains("ggpht.com")) {
+                rawArtworkUrl.replace(Regex("=w\\d+-h\\d+"), "=w1200-h1200")
+            } else {
+                rawArtworkUrl
+            }
         artworkJob =
             scope.launch {
                 val context = PlatformContext.INSTANCE
@@ -2692,9 +2698,9 @@ class MusicPlayer internal constructor(
                     ImageRequest
                         .Builder(context)
                         .data(artworkUrl)
-                        .size(600, 600)
-                        .maxBitmapSize(Size(600, 600))
-                        .precision(Precision.EXACT)
+                        .size(1200, 1200)
+                        .maxBitmapSize(Size(1200, 1200))
+                        .precision(Precision.INEXACT)
                         .build()
                 val bitmap =
                     ((SingletonImageLoader.get(context).execute(request) as? SuccessResult)?.image as? BitmapImage)?.bitmap
@@ -2711,7 +2717,7 @@ class MusicPlayer internal constructor(
                     } ?: return@launch
                 if (_currentSong.value?.id != song.id) return@launch
                 nowPlayingArtworkImage = image
-                nowPlayingArtwork = MPMediaItemArtwork(CGSizeMake(600.0, 600.0)) { image }
+                nowPlayingArtwork = MPMediaItemArtwork(CGSizeMake(1200.0, 1200.0)) { image }
                 updateNowPlayingInfo()
             }
     }
@@ -2803,44 +2809,92 @@ class MusicPlayer internal constructor(
                     animatedArtworkAlbumId = albumId
                     return@launch
                 }
-                val (squarePreview, tallPreview) =
-                    withTimeoutOrNull(4_000L) {
-                        coroutineScope {
-                            val squareDeferred =
-                                result.previewImageUrl?.takeIf { squareUrl != null }?.let { url ->
-                                    async(Dispatchers.IO) {
-                                        runCatching { preloadIosAnimatedArtworkPreviewImage(url, 768, 768) }.getOrNull()
+                // Preload Retina preview images AND pre-download local MP4 video files in parallel
+                // BEFORE publishing MPMediaItemAnimatedArtwork to SpringBoard so videoAssetFileURLRequestHandler
+                // returns a verified local file immediately (no background download timeout on Lock Screen).
+                val (previews, localVideos) =
+                    coroutineScope {
+                        val previewsDeferred =
+                            async {
+                                withTimeoutOrNull(6_000L) {
+                                    coroutineScope {
+                                        val squareDeferred =
+                                            result.previewImageUrl?.takeIf { squareUrl != null }?.let { url ->
+                                                async(Dispatchers.IO) {
+                                                    runCatching { preloadIosAnimatedArtworkPreviewImage(url, 1536, 1536) }.getOrNull()
+                                                }
+                                            }
+                                        val tallDeferred =
+                                            result.tallPreviewImageUrl?.takeIf { tallUrl != null }?.let { url ->
+                                                async(Dispatchers.IO) {
+                                                    runCatching { preloadIosAnimatedArtworkPreviewImage(url, 1536, 2048) }.getOrNull()
+                                                }
+                                            }
+                                        squareDeferred?.await() to tallDeferred?.await()
                                     }
-                                }
-                            val tallDeferred =
-                                result.tallPreviewImageUrl?.takeIf { tallUrl != null }?.let { url ->
-                                    async(Dispatchers.IO) {
-                                        runCatching { preloadIosAnimatedArtworkPreviewImage(url, 768, 1024) }.getOrNull()
+                                } ?: (null to null)
+                            }
+                        val videosDeferred =
+                            async {
+                                withTimeoutOrNull(18_000L) {
+                                    coroutineScope {
+                                        val squareVideoDeferred =
+                                            if (squareId != null && squareUrl != null) {
+                                                async(Dispatchers.IO) {
+                                                    runCatching {
+                                                        IosNowPlayingAnimatedArtworkCache.getOrDownloadVideoPath(squareId, squareUrl)
+                                                    }.getOrNull()
+                                                }
+                                            } else {
+                                                null
+                                            }
+                                        val tallVideoDeferred =
+                                            if (tallId != null && tallUrl != null) {
+                                                async(Dispatchers.IO) {
+                                                    runCatching {
+                                                        IosNowPlayingAnimatedArtworkCache.getOrDownloadVideoPath(tallId, tallUrl)
+                                                    }.getOrNull()
+                                                }
+                                            } else {
+                                                null
+                                            }
+                                        squareVideoDeferred?.await() to tallVideoDeferred?.await()
                                     }
-                                }
-                            squareDeferred?.await() to tallDeferred?.await()
-                        }
-                    } ?: (null to null)
+                                } ?: (null to null)
+                            }
+                        previewsDeferred.await() to videosDeferred.await()
+                    }
+                val (squarePreview, tallPreview) = previews
+                val (squareLocalPath, tallLocalPath) = localVideos
                 if (!hasActiveNowPlayingSession || _currentSong.value?.id != song.id || !isNowPlayingAnimatedArtworkEnabled()) return@launch
+                val readySquareId = squareId?.takeIf { !squareLocalPath.isNullOrBlank() }
+                val readyTallId = tallId?.takeIf { !tallLocalPath.isNullOrBlank() }
+                val readyActiveIds = setOfNotNull(readySquareId, readyTallId)
+                if (readyActiveIds.isEmpty()) {
+                    clearNowPlayingAnimatedArtwork(updateInfo = true)
+                    return@launch
+                }
                 val spec =
                     IosNowPlayingAnimatedArtworkSpec(
-                        squareArtworkId = squareId,
-                        squareVideoUrl = squareUrl,
-                        squarePreviewImageUrl = result.previewImageUrl.takeIf { squareUrl != null },
-                        squarePreviewImage = squarePreview,
-                        tallArtworkId = tallId,
-                        tallVideoUrl = tallUrl,
-                        tallPreviewImageUrl = result.tallPreviewImageUrl.takeIf { tallUrl != null },
-                        tallPreviewImage = tallPreview,
+                        squareArtworkId = readySquareId,
+                        squareVideoUrl = squareUrl.takeIf { readySquareId != null },
+                        squareLocalVideoPath = squareLocalPath.takeIf { readySquareId != null },
+                        squarePreviewImageUrl = result.previewImageUrl.takeIf { readySquareId != null },
+                        squarePreviewImage = squarePreview.takeIf { readySquareId != null },
+                        tallArtworkId = readyTallId,
+                        tallVideoUrl = tallUrl.takeIf { readyTallId != null },
+                        tallLocalVideoPath = tallLocalPath.takeIf { readyTallId != null },
+                        tallPreviewImageUrl = result.tallPreviewImageUrl.takeIf { readyTallId != null },
+                        tallPreviewImage = tallPreview.takeIf { readyTallId != null },
                     )
                 val entries = IosNowPlayingAnimatedArtworkBridge.createEntries(spec, nowPlayingArtworkImage)
                 if (entries.isEmpty()) {
                     clearNowPlayingAnimatedArtwork(updateInfo = true)
                     return@launch
                 }
-                activeAnimatedArtworkIds = newActiveIds
+                activeAnimatedArtworkIds = readyActiveIds
                 animatedArtworkAlbumId = albumId
-                IosNowPlayingAnimatedArtworkCache.updateActiveArtworkIds(newActiveIds)
+                IosNowPlayingAnimatedArtworkCache.updateActiveArtworkIds(readyActiveIds)
                 nowPlayingAnimatedArtwork = entries
                 updateNowPlayingInfo()
             }

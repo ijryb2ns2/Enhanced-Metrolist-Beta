@@ -10,11 +10,13 @@ import platform.AVFoundation.AVPlayerLooper
 import platform.AVFoundation.AVPlayerLooperStatusFailed
 import platform.AVFoundation.AVQueuePlayer
 import platform.AVFoundation.AVURLAsset
+import platform.AVFoundation.automaticallyWaitsToMinimizeStalling
 import platform.AVFoundation.currentItem
 import platform.AVFoundation.currentTime
 import platform.AVFoundation.muted
 import platform.AVFoundation.pause
 import platform.AVFoundation.play
+import platform.AVFoundation.preferredForwardBufferDuration
 import platform.AVFoundation.status
 import platform.CoreMedia.CMTimeGetSeconds
 import platform.Foundation.NSURL
@@ -35,6 +37,7 @@ internal class IosAnimatedCoverPlayer(
 
     init {
         player.muted = true
+        player.automaticallyWaitsToMinimizeStalling = false
         layer.videoGravity = AVLayerVideoGravityResizeAspectFill
         looper =
             NSURL.URLWithString(url)?.let { nativeUrl ->
@@ -43,7 +46,11 @@ internal class IosAnimatedCoverPlayer(
                         uRL = nativeUrl,
                         options = headers.takeIf { it.isNotEmpty() }?.let { mapOf("AVURLAssetHTTPHeaderFieldsKey" to it) },
                     )
-                AVPlayerLooper.playerLooperWithPlayer(player, AVPlayerItem(asset = asset))
+                val templateItem =
+                    AVPlayerItem(asset = asset).apply {
+                        preferredForwardBufferDuration = 2.0
+                    }
+                AVPlayerLooper.playerLooperWithPlayer(player, templateItem)
             }
     }
 

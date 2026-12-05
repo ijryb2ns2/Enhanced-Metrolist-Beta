@@ -75,10 +75,12 @@ import kotlin.time.Duration.Companion.seconds
 class IosNowPlayingAnimatedArtworkSpec(
     val squareArtworkId: String?,
     val squareVideoUrl: String?,
+    val squareLocalVideoPath: String?,
     val squarePreviewImageUrl: String?,
     val squarePreviewImage: UIImage?,
     val tallArtworkId: String?,
     val tallVideoUrl: String?,
+    val tallLocalVideoPath: String?,
     val tallPreviewImageUrl: String?,
     val tallPreviewImage: UIImage?,
 )
@@ -128,8 +130,16 @@ internal object IosNowPlayingAnimatedArtworkCache {
 
     internal fun fileNameForArtworkId(artworkId: String): String = "${artworkId.encodeUtf8().sha256().hex()}.mp4"
 
+    private fun remuxedFileNameForArtworkId(artworkId: String): String = "${artworkId.encodeUtf8().sha256().hex()}.std.mp4"
+
     internal fun updateActiveArtworkIds(activeIds: Set<String>) {
-        activeFileNames.value = activeIds.mapTo(mutableSetOf(), ::fileNameForArtworkId)
+        activeFileNames.value =
+            buildSet {
+                activeIds.forEach { id ->
+                    add(fileNameForArtworkId(id))
+                    add(remuxedFileNameForArtworkId(id))
+                }
+            }
     }
 
     internal suspend fun clearInactive() =
@@ -342,10 +352,16 @@ internal object IosNowPlayingAnimatedArtworkCache {
                 ) {
                     return@execute -1L
                 }
-                val effectiveMaxBytes = expectedRange?.length?.coerceAtMost(maxBytes) ?: maxBytes
+                val partialRange = expectedRange?.takeIf { response.status.value == 206 }
+                val effectiveMaxBytes =
+                    if (partialRange != null) {
+                        partialRange.length.coerceAtMost(maxBytes)
+                    } else {
+                        MAX_ANIMATED_ARTWORK_VIDEO_BYTES
+                    }
                 val declaredLength = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
                 if (declaredLength != null &&
-                    (declaredLength > effectiveMaxBytes || (expectedRange != null && declaredLength != expectedRange.length))
+                    (declaredLength > effectiveMaxBytes || (partialRange != null && declaredLength != partialRange.length))
                 ) {
                     return@execute -1L
                 }
@@ -364,7 +380,7 @@ internal object IosNowPlayingAnimatedArtworkCache {
                             }
                         if (!wrote) return@execute -1L
                     }
-                    if (expectedRange != null && totalWritten != expectedRange.length) return@execute -1L
+                    if (partialRange != null && totalWritten != partialRange.length) return@execute -1L
                     totalWritten
                 } finally {
                     channel.cancel(null)
@@ -456,8 +472,8 @@ internal suspend fun preloadIosAnimatedArtworkPreviewImage(
     targetHeight: Int,
 ): UIImage? {
     if (!isTrustedAnimatedArtworkUrl(url) || !Settings.shared.isAnimatedArtworkAllowedOnNetwork()) return null
-    val width = targetWidth.coerceIn(1, 1024)
-    val height = targetHeight.coerceIn(1, 1024)
+    val width = targetWidth.coerceIn(1, 2048)
+    val height = targetHeight.coerceIn(1, 2048)
     val context = PlatformContext.INSTANCE
     val request =
         ImageRequest

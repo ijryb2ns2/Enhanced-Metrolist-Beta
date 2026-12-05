@@ -262,6 +262,7 @@ private final class IosNowPlayingAnimatedArtworkHost: NSObject, IosNowPlayingAni
             entries[MPNowPlayingInfoProperty1x1AnimatedArtwork] = makeAnimatedArtwork(
                 artworkId: artworkId,
                 videoUrl: videoUrl,
+                localVideoPath: spec.squareLocalVideoPath,
                 previewImageUrl: spec.squarePreviewImageUrl,
                 preloadedPreview: spec.squarePreviewImage,
                 squareFallback: squareFallbackImage,
@@ -274,6 +275,7 @@ private final class IosNowPlayingAnimatedArtworkHost: NSObject, IosNowPlayingAni
             entries[MPNowPlayingInfoProperty3x4AnimatedArtwork] = makeAnimatedArtwork(
                 artworkId: artworkId,
                 videoUrl: videoUrl,
+                localVideoPath: spec.tallLocalVideoPath,
                 previewImageUrl: spec.tallPreviewImageUrl,
                 preloadedPreview: spec.tallPreviewImage,
                 squareFallback: nil,
@@ -287,6 +289,7 @@ private final class IosNowPlayingAnimatedArtworkHost: NSObject, IosNowPlayingAni
     private func makeAnimatedArtwork(
         artworkId: String,
         videoUrl: String,
+        localVideoPath: String?,
         previewImageUrl: String?,
         preloadedPreview: UIImage?,
         squareFallback: UIImage?,
@@ -294,6 +297,15 @@ private final class IosNowPlayingAnimatedArtworkHost: NSObject, IosNowPlayingAni
     ) -> MPMediaItemAnimatedArtwork {
         let readyPreview = preloadedPreview.flatMap { Self.normalizedPreviewImage($0, targetAspectRatio: targetAspectRatio) }
         let readyFallback = squareFallback.flatMap { Self.normalizedPreviewImage($0, targetAspectRatio: targetAspectRatio) }
+        // Eagerly remux the pre-downloaded fMP4 into a fast-start standard MP4 on disk while in foreground
+        // so videoAssetFileURLRequestHandler returns an immediately playable file in <5ms when locked.
+        let preparedVideoTask: Task<URL?, Never>? = localVideoPath.flatMap { path -> Task<URL?, Never>? in
+            guard !path.isEmpty else { return nil }
+            let rawURL = URL(fileURLWithPath: path)
+            return Task.detached(priority: .userInitiated) {
+                await Self.preparePlayableLockScreenVideo(fileURL: rawURL, targetAspectRatio: targetAspectRatio)
+            }
+        }
         return MPMediaItemAnimatedArtwork(
             artworkID: artworkId,
             previewImageRequestHandler: { requestedSize, completion in
@@ -317,6 +329,7 @@ private final class IosNowPlayingAnimatedArtworkHost: NSObject, IosNowPlayingAni
                             Self.extractVideoPreviewFrame(
                                 artworkId: artworkId,
                                 videoUrl: videoUrl,
+                                localVideoPath: localVideoPath,
                                 targetAspectRatio: targetAspectRatio,
                                 finish: finish
                             )
@@ -331,70 +344,44 @@ private final class IosNowPlayingAnimatedArtworkHost: NSObject, IosNowPlayingAni
                 Self.extractVideoPreviewFrame(
                     artworkId: artworkId,
                     videoUrl: videoUrl,
+                    localVideoPath: localVideoPath,
                     targetAspectRatio: targetAspectRatio,
                     finish: finish
                 )
             },
             videoAssetFileURLRequestHandler: { _, completion in
                 let finish = OnceCompletion(completion)
-                IosNowPlayingAnimatedArtworkKt.fetchIosAnimatedArtworkVideoFilePath(
-                    artworkId: artworkId,
-                    sourceUrl: videoUrl
-                ) { path in
-                    guard let path, !path.isEmpty else {
-                        finish.call(nil)
-                        return
-                    }
-                    let fileURL = URL(fileURLWithPath: path)
+                if let preparedVideoTask {
                     Task {
-                        let valid = await Self.matchesVideoAspectRatio(fileURL: fileURL, targetAspectRatio: targetAspectRatio)
-                        finish.call(valid ? fileURL : nil)
+                        if let readyURL = await preparedVideoTask.value {
+                            finish.call(readyURL)
+                            return
+                        }
+                        Self.fetchAndPrepareVideo(
+                            artworkId: artworkId,
+                            videoUrl: videoUrl,
+                            targetAspectRatio: targetAspectRatio,
+                            finish: finish
+                        )
                     }
+                    return
                 }
+                Self.fetchAndPrepareVideo(
+                    artworkId: artworkId,
+                    videoUrl: videoUrl,
+                    targetAspectRatio: targetAspectRatio,
+                    finish: finish
+                )
             }
         )
     }
 
-    private static func targetPreviewDimensions(requestedSize: CGSize, targetAspectRatio: CGFloat) -> (Int, Int) {
-        let defaultWidth = 768
-        let defaultHeight = targetAspectRatio < 1.0 ? 1024 : 768
-        guard requestedSize.width > 0, requestedSize.height > 0 else {
-            return (defaultWidth, defaultHeight)
-        }
-        let maxSide = min(max(Int(requestedSize.width.rounded()), Int(requestedSize.height.rounded())), 1024)
-        if targetAspectRatio < 1.0 {
-            let height = max(maxSide, 256)
-            let width = max(Int((CGFloat(height) * targetAspectRatio).rounded()), 192)
-            return (width, height)
-        }
-        let side = max(maxSide, 256)
-        return (side, side)
-    }
-
-    private static func normalizedPreviewImage(_ image: UIImage, targetAspectRatio: CGFloat) -> UIImage? {
-        let size = image.size
-        guard size.width > 0, size.height > 0 else { return nil }
-        let ratio = size.width / size.height
-        if abs(ratio - targetAspectRatio) <= 0.06 {
-            return image
-        }
-        guard abs(targetAspectRatio - 1.0) < 0.01 else { return nil }
-        let side = min(size.width, size.height)
-        let origin = CGPoint(x: (side - size.width) / 2, y: (side - size.height) / 2)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = image.scale
-        format.opaque = true
-        return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { _ in
-            image.draw(at: origin)
-        }
-    }
-
     @available(iOS 26.0, *)
-    private static func extractVideoPreviewFrame(
+    private static func fetchAndPrepareVideo(
         artworkId: String,
         videoUrl: String,
         targetAspectRatio: CGFloat,
-        finish: OnceCompletion<UIImage?>
+        finish: OnceCompletion<URL?>
     ) {
         IosNowPlayingAnimatedArtworkKt.fetchIosAnimatedArtworkVideoFilePath(
             artworkId: artworkId,
@@ -404,6 +391,66 @@ private final class IosNowPlayingAnimatedArtworkHost: NSObject, IosNowPlayingAni
                 finish.call(nil)
                 return
             }
+            let fileURL = URL(fileURLWithPath: path)
+            Task {
+                let prepared = await Self.preparePlayableLockScreenVideo(fileURL: fileURL, targetAspectRatio: targetAspectRatio)
+                finish.call(prepared)
+            }
+        }
+    }
+
+    private static func targetPreviewDimensions(requestedSize: CGSize, targetAspectRatio: CGFloat) -> (Int, Int) {
+        let defaultWidth = 1536
+        let defaultHeight = targetAspectRatio < 1.0 ? 2048 : 1536
+        guard requestedSize.width > 0, requestedSize.height > 0 else {
+            return (defaultWidth, defaultHeight)
+        }
+        let maxSide = min(max(Int(requestedSize.width.rounded()), Int(requestedSize.height.rounded())), 2048)
+        if targetAspectRatio < 1.0 {
+            let height = max(maxSide, 512)
+            let width = max(Int((CGFloat(height) * targetAspectRatio).rounded()), 384)
+            return (width, height)
+        }
+        let side = max(maxSide, 512)
+        return (side, side)
+    }
+
+    private static func normalizedPreviewImage(_ image: UIImage, targetAspectRatio: CGFloat) -> UIImage? {
+        let size = image.size
+        guard size.width > 0, size.height > 0 else { return nil }
+        let ratio = size.width / size.height
+        // iOS 26 SpringBoard enforces a strict aspect ratio (~3% tolerance); center-crop cleanly if >1% off.
+        if abs(ratio - targetAspectRatio) <= 0.01 {
+            return image
+        }
+        let targetWidth: CGFloat
+        let targetHeight: CGFloat
+        if ratio > targetAspectRatio {
+            targetHeight = size.height
+            targetWidth = (size.height * targetAspectRatio).rounded()
+        } else {
+            targetWidth = size.width
+            targetHeight = (size.width / targetAspectRatio).rounded()
+        }
+        guard targetWidth > 0, targetHeight > 0 else { return nil }
+        let origin = CGPoint(x: (targetWidth - size.width) / 2, y: (targetHeight - size.height) / 2)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = image.scale
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: CGSize(width: targetWidth, height: targetHeight), format: format).image { _ in
+            image.draw(at: origin)
+        }
+    }
+
+    @available(iOS 26.0, *)
+    private static func extractVideoPreviewFrame(
+        artworkId: String,
+        videoUrl: String,
+        localVideoPath: String?,
+        targetAspectRatio: CGFloat,
+        finish: OnceCompletion<UIImage?>
+    ) {
+        let extractFromPath: (String) -> Void = { path in
             let asset = AVURLAsset(url: URL(fileURLWithPath: path))
             Task {
                 let generator = AVAssetImageGenerator(asset: asset)
@@ -417,6 +464,71 @@ private final class IosNowPlayingAnimatedArtworkHost: NSObject, IosNowPlayingAni
                 }
             }
         }
+        if let localVideoPath, !localVideoPath.isEmpty, FileManager.default.fileExists(atPath: localVideoPath) {
+            extractFromPath(localVideoPath)
+            return
+        }
+        IosNowPlayingAnimatedArtworkKt.fetchIosAnimatedArtworkVideoFilePath(
+            artworkId: artworkId,
+            sourceUrl: videoUrl
+        ) { path in
+            guard let path, !path.isEmpty else {
+                finish.call(nil)
+                return
+            }
+            extractFromPath(path)
+        }
+    }
+
+    @available(iOS 26.0, *)
+    private static func preparePlayableLockScreenVideo(fileURL: URL, targetAspectRatio: CGFloat) async -> URL? {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: fileURL.path) else { return nil }
+
+        // Check if we already remuxed this HLS fMP4 into a fast-start standard MP4 on disk.
+        let stdURL = fileURL.deletingPathExtension().appendingPathExtension("std.mp4")
+        if fm.fileExists(atPath: stdURL.path),
+           let attrs = try? fm.attributesOfItem(atPath: stdURL.path),
+           let size = attrs[.size] as? NSNumber,
+           size.int64Value > 0 {
+            if await matchesVideoAspectRatio(fileURL: stdURL, targetAspectRatio: targetAspectRatio) {
+                return stdURL
+            }
+            try? fm.removeItem(at: stdURL)
+        }
+
+        guard await matchesVideoAspectRatio(fileURL: fileURL, targetAspectRatio: targetAspectRatio) else {
+            return nil
+        }
+
+        // Passthrough-remux Apple HLS fragmented MP4 (moof/mdat) into a clean fast-start MP4 (moov at front)
+        // with zero re-encoding (~30-60ms). SpringBoard's Lock Screen daemon reliably loops fast-start MP4s.
+        let asset = AVURLAsset(url: fileURL)
+        if let exportSession = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough) {
+            let tempURL = fileURL
+                .deletingLastPathComponent()
+                .appendingPathComponent("\(UUID().uuidString).std.tmp.mp4")
+            exportSession.shouldOptimizeForNetworkUse = true
+            do {
+                try await exportSession.export(to: tempURL, as: .mp4)
+                if fm.fileExists(atPath: tempURL.path) {
+                    if fm.fileExists(atPath: stdURL.path) {
+                        try? fm.removeItem(at: tempURL)
+                    } else {
+                        try? fm.moveItem(at: tempURL, to: stdURL)
+                    }
+                    if fm.fileExists(atPath: stdURL.path) {
+                        return stdURL
+                    }
+                }
+            } catch {
+                try? fm.removeItem(at: tempURL)
+            }
+        }
+
+        // Fall back to the raw downloaded MP4 if passthrough is unavailable for this asset.
+        let playable = (try? await asset.load(.isPlayable)) ?? false
+        return playable ? fileURL : nil
     }
 
     @available(iOS 26.0, *)
@@ -424,6 +536,8 @@ private final class IosNowPlayingAnimatedArtworkHost: NSObject, IosNowPlayingAni
         guard FileManager.default.fileExists(atPath: fileURL.path) else { return false }
         let asset = AVURLAsset(url: fileURL)
         do {
+            let isPlayable = try await asset.load(.isPlayable)
+            guard isPlayable else { return false }
             let tracks = try await asset.loadTracks(withMediaType: .video)
             guard let track = tracks.first else { return false }
             let naturalSize = try await track.load(.naturalSize)

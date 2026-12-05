@@ -83,6 +83,7 @@ internal class CanvasPlaybackRecovery {
 
 internal class CanvasFetchRequest(
     private val scope: CoroutineScope,
+    private val allowBackgroundPrefetch: Boolean = false,
 ) {
     private var visible = false
     private var key: String? = null
@@ -90,14 +91,14 @@ internal class CanvasFetchRequest(
 
     fun setVisible(value: Boolean) {
         visible = value
-        if (!value && job?.isCompleted == false) invalidate()
+        if (!value && !allowBackgroundPrefetch && job?.isCompleted == false) invalidate()
     }
 
     fun launch(
         key: String,
         block: suspend CoroutineScope.() -> Unit,
     ) {
-        if (!visible || this.key == key) return
+        if ((!visible && !allowBackgroundPrefetch) || this.key == key) return
         invalidate()
         this.key = key
         job = scope.launchCanvasFetch(block)
