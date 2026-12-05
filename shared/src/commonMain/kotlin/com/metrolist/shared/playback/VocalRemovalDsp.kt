@@ -42,6 +42,8 @@ class VocalRemovalDsp(
     private val channels: Int,
 ) {
     private val sr = sampleRate.coerceIn(8_000.0, 192_000.0)
+    // Smooth parameter coefficient (~18ms time constant) to prevent zipper clicks while dragging slider.
+    private val smoothStep = (1.0 / (sr * 0.018)).toFloat().coerceIn(0.0002f, 0.05f)
 
     // 2nd-order Butterworth Low-Pass @ 175 Hz (keeps bass & kick drum intact)
     private val lpB0: Double
@@ -126,9 +128,6 @@ class VocalRemovalDsp(
         val ch = channels
         if (ch <= 0 || sampleCount < ch) return
         val frames = sampleCount / ch
-
-        // Smooth parameter coefficient (~18ms time constant) to prevent zipper clicks while dragging slider.
-        val smoothStep = (1.0 / (sr * 0.018)).toFloat().coerceIn(0.0002f, 0.05f)
 
         if (ch == 1) {
             // Mono fallback: gentle mid-band dip so slider still responds smoothly on mono sources.
