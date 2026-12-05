@@ -16,8 +16,11 @@ import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -1883,6 +1886,14 @@ fun PlayerScreen(
                             val renderStageCover =
                                 stageCanvasLayer != null && canvasLayers.shouldRender(stageCanvasLayer, playerContentState)
                             val stageCoverReady = renderStageCover && stageCanvasLayer?.key in canvasLayers.ready
+                            // No animated cover for this track: keep the stage cinematic with the
+                            // static artwork, slowly breathing, instead of a plain dark backdrop.
+                            val stageStaticCoverUrl = currentSong?.displayThumbnail
+                            val renderStaticStageCover =
+                                !renderStageCover &&
+                                    Settings.shared.lyricsStageMotionBackground &&
+                                    artworkAllowedOnNetwork &&
+                                    stageStaticCoverUrl != null
                             LyricsStageScreen(
                                 viewModel = viewModel,
                                 lyrics = uiState.lyrics,
@@ -1914,10 +1925,14 @@ fun PlayerScreen(
                                                 modifier = backgroundModifier,
                                             )
                                         }
+                                    } else if (renderStaticStageCover) {
+                                        { backgroundModifier ->
+                                            StageStaticCover(url = stageStaticCoverUrl, modifier = backgroundModifier)
+                                        }
                                     } else {
                                         null
                                     },
-                                motionBackgroundReady = stageCoverReady,
+                                motionBackgroundReady = stageCoverReady || renderStaticStageCover,
                                 onShowAutoMixEditor = { showAutoMixEditor = true },
                                 modifier = Modifier.fillMaxSize(),
                             )
@@ -3575,3 +3590,27 @@ private fun SongItem.toTransitionSongUiModel(
         canvasState = preloaded?.canvasState ?: CanvasArtworkState.NOT_REQUESTED,
         pendingCanvasSources = preloaded?.pendingCanvasSources.orEmpty(),
     )
+
+/** Static-album-art stand-in for the animated cover: smart-cropped, slowly breathing full-bleed. */
+@Composable
+private fun StageStaticCover(
+    url: String,
+    modifier: Modifier,
+) {
+    val breathing = rememberInfiniteTransition(label = "StageStaticCover")
+    val scale by breathing.animateFloat(
+        initialValue = 1.04f,
+        targetValue = 1.14f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 24000, easing = LinearEasing), RepeatMode.Reverse),
+        label = "StageStaticCoverScale",
+    )
+    AsyncImage(
+        url = url,
+        contentDescription = null,
+        modifier =
+            modifier.graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            },
+    )
+}

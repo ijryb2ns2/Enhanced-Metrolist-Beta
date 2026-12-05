@@ -89,6 +89,7 @@ import com.metrolist.shared.model.ArtistTiny
 import com.metrolist.shared.model.LyricsEntry
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.LocalIsTv
+import com.metrolist.shared.ui.components.FloatingVocalControlPill
 import com.metrolist.shared.ui.components.VintagePlayerControls
 import com.metrolist.shared.ui.components.images.AsyncImage
 import com.metrolist.shared.ui.components.lyrics.rememberCaptionLyricsPositionState
@@ -408,6 +409,15 @@ internal fun LyricsStageScreen(
                 }
             }
         }
+
+        FloatingVocalControlPill(
+            textColor = Color.White,
+            visible = true,
+            modifier =
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 10.dp),
+        )
 
         AnimatedVisibility(
             visible = controlsVisible,
