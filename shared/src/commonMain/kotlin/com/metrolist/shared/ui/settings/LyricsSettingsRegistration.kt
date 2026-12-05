@@ -31,10 +31,26 @@ import com.metrolist.shared.settings.PlayerBackgroundStyle
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.components.lyrics.LyricsOffsetEditor
 import com.metrolist.shared.ui.icons.MetrolistIcons
+import com.metrolist.shared.ui.player.StageStyle
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 import org.koin.mp.KoinPlatform
 import kotlin.math.roundToInt
+
+private fun stageStyleLabel(id: Int): StringResource =
+    when (StageStyle.fromId(id)) {
+        StageStyle.SHIP -> Res.string.stage_style_ship
+        StageStyle.FISHEYE -> Res.string.stage_style_fisheye
+        StageStyle.VISUAL -> Res.string.stage_style_visual
+        StageStyle.FISHEYE_VISUAL -> Res.string.stage_style_fisheye_visual
+        StageStyle.CODESTYLE -> Res.string.stage_style_codestyle
+        StageStyle.CODESTYLE_VISUAL -> Res.string.stage_style_codestyle_visual
+        StageStyle.BRANCHES -> Res.string.stage_style_branches
+        StageStyle.WEB -> Res.string.stage_style_web
+        StageStyle.CONSTELLATION -> Res.string.stage_style_constellation
+        StageStyle.NATIVE_DESIGN -> Res.string.stage_style_native_design
+    }
 
 private fun isDirectLyricsTranslationProvider(provider: String): Boolean = provider == "DeepL (keyless)" || provider == "Google Translate"
 
@@ -217,6 +233,15 @@ internal fun SettingsUiRegistryBuilder.registerLyricsSettings(host: SharedSettin
                 description = stringResource(Res.string.lyrics_stage_desc),
                 checked = settings.lyricsStageEnabled,
             ) { settings.lyricsStageEnabled = it }
+            choice(
+                id = "lyricsStageStyle",
+                title = stringResource(Res.string.lyrics_stage_style),
+                description = stringResource(Res.string.lyrics_stage_style_desc),
+                valueLabel = stringResource(stageStyleLabel(settings.lyricsStageStyle)),
+                choices = StageStyle.entries.map { SettingsChoice(it.name, stringResource(stageStyleLabel(it.id))) },
+                selectedChoiceId = StageStyle.fromId(settings.lyricsStageStyle).name,
+                enabled = settings.lyricsStageEnabled,
+            ) { settings.lyricsStageStyle = StageStyle.valueOf(it).id }
             switch(
                 id = "lyricsStageMotionBackground",
                 title = stringResource(Res.string.lyrics_stage_motion_background),

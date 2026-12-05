@@ -66,17 +66,13 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.metrolist.shared.api.lyrics.LyricsUtils
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.album_art
@@ -84,10 +80,12 @@ import com.metrolist.shared.generated.resources.automix
 import com.metrolist.shared.generated.resources.close
 import com.metrolist.shared.generated.resources.lyrics
 import com.metrolist.shared.generated.resources.lyrics_not_found
+import com.metrolist.shared.generated.resources.lyrics_stage_style
 import com.metrolist.shared.generated.resources.more_options
 import com.metrolist.shared.generated.resources.unknown
 import com.metrolist.shared.model.ArtistTiny
 import com.metrolist.shared.model.LyricsEntry
+import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.LocalIsTv
 import com.metrolist.shared.ui.components.VintagePlayerControls
 import com.metrolist.shared.ui.components.images.AsyncImage
@@ -97,26 +95,6 @@ import com.metrolist.shared.viewmodels.PlayerViewModel
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.abs
-
-private enum class StageWordState { FUTURE, CURRENT, PAST }
-
-private data class StageWord(
-    val text: String,
-    val startMs: Long,
-    val endMs: Long,
-)
-
-private data class StageRow(
-    val words: List<StageWord>,
-    val widthPx: Float,
-)
-
-private data class StageLayout(
-    val rows: List<StageRow>,
-    val fontSize: TextUnit,
-    val rowGap: Dp,
-    val wordGap: Dp,
-)
 
 /**
  * Full-screen lyric stage: the current line fills the screen as a stack of large words that
@@ -183,6 +161,7 @@ internal fun LyricsStageScreen(
     val accent = remember(accentColor) { stageAccentColor(accentColor) }
     val stageTextColor = remember(accent) { lerp(accent, Color.White, 0.62f) }
     val onAccentColor = if (accent.luminance() > 0.55f) Color.Black else Color.White
+    val stageStyle = StageStyle.fromId(Settings.shared.lyricsStageStyle)
     // The scrim stays dark until the animated cover has a frame, then lets it show through.
     val scrimAlpha by animateFloatAsState(
         targetValue = if (motionBackgroundReady) 0.42f else 0.74f,
@@ -263,7 +242,8 @@ internal fun LyricsStageScreen(
                 }
 
                 else -> {
-                    StageLyrics(
+                    StageStyleContent(
+                        style = stageStyle,
                         lyrics = lyrics,
                         positionState = positionState,
                         textColor = stageTextColor,
@@ -305,6 +285,20 @@ internal fun LyricsStageScreen(
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = {
+                            Settings.shared.lyricsStageStyle = (stageStyle.id + 1) % StageStyle.entries.size
+                        },
+                        shapes = IconButtonDefaults.shapes(shape = CircleShape),
+                        modifier = Modifier.focusedPlayerBorder(CircleShape),
+                    ) {
+                        Icon(
+                            imageVector = MetrolistIcons.Outlined.Palette,
+                            contentDescription = stringResource(Res.string.lyrics_stage_style),
+                            modifier = Modifier.size(24.dp),
+                            tint = accent,
+                        )
+                    }
                     if (onShowAutoMixEditor != null) {
                         IconButton(
                             onClick = onShowAutoMixEditor,
@@ -729,157 +723,6 @@ private fun stageWordKey(
     }
     if (wordIndex < 0) return (lineIndex + 1) * WORD_KEY_STRIDE
     return (lineIndex + 1) * WORD_KEY_STRIDE + wordIndex + 1
-}
-
-private fun stageIsSingable(entry: LyricsEntry?): Boolean = entry != null && !entry.isBackground && entry.text.isNotBlank()
-
-/** The line being sung, or the next one to come when the current slot is blank or a backing vocal. */
-private fun stageMainIndex(
-    lyrics: List<LyricsEntry>,
-    positionMs: Long,
-): Int {
-    if (lyrics.isEmpty()) return -1
-    val current = LyricsUtils.findCurrentLineIndex(lyrics, positionMs)
-    if (stageIsSingable(lyrics.getOrNull(current))) return current
-    for (index in (current + 1).coerceAtLeast(0) until lyrics.size) {
-        if (stageIsSingable(lyrics[index])) return index
-    }
-    for (index in (current - 1).coerceAtLeast(0) downTo 0) {
-        if (stageIsSingable(lyrics[index])) return index
-    }
-    return -1
-}
-
-private fun stageNextIndex(
-    lyrics: List<LyricsEntry>,
-    mainIndex: Int,
-): Int {
-    for (index in (mainIndex + 1).coerceAtLeast(0) until lyrics.size) {
-        if (stageIsSingable(lyrics[index])) return index
-    }
-    return -1
-}
-
-/** Word timings when the provider has them, otherwise an even spread across the line. */
-private fun stageWords(
-    entry: LyricsEntry,
-    followingEntry: LyricsEntry?,
-): List<StageWord> {
-    val timed =
-        entry.words
-            ?.filter { !it.isBackground && !it.isLineTimed && it.endTime > it.startTime }
-            ?.takeIf { it.isNotEmpty() }
-    if (timed != null) {
-        return timed
-            .map { word ->
-                StageWord(
-                    text = word.text.trim(),
-                    startMs = (word.startTime * 1000).toLong(),
-                    endMs = (word.endTime * 1000).toLong(),
-                )
-            }.filter { it.text.isNotEmpty() }
-    }
-    val tokens =
-        entry.text
-            .split(' ')
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-    if (tokens.isEmpty()) return emptyList()
-    val lineEnd = LyricsUtils.getLineEndTime(entry, followingEntry, LyricsUtils.FINAL_DYNAMIC_LINE_DURATION_MS)
-    val span = (lineEnd - entry.time).coerceIn(300L, 8000L)
-    val totalChars = tokens.sumOf { it.length }.coerceAtLeast(1)
-    var elapsedChars = 0
-    return tokens.map { token ->
-        val start = entry.time + span * elapsedChars / totalChars
-        elapsedChars += token.length
-        val end = entry.time + span * elapsedChars / totalChars
-        StageWord(text = token, startMs = start, endMs = end)
-    }
-}
-
-private fun stageWordState(
-    word: StageWord,
-    positionMs: Long,
-): StageWordState =
-    when {
-        positionMs >= word.endMs -> StageWordState.PAST
-        positionMs >= word.startMs -> StageWordState.CURRENT
-        else -> StageWordState.FUTURE
-    }
-
-private fun stageWordStyle(
-    fontSize: TextUnit,
-    shadow: Shadow? = null,
-): TextStyle =
-    TextStyle(
-        fontSize = fontSize,
-        fontWeight = FontWeight.Black,
-        letterSpacing = (-0.02).sp,
-        shadow = shadow,
-    )
-
-/** Largest font size at which the words fit the stage, wrapped into rows. */
-private fun buildStageLayout(
-    words: List<StageWord>,
-    maxWidthPx: Float,
-    maxHeightPx: Float,
-    textMeasurer: TextMeasurer,
-    density: Density,
-): StageLayout {
-    if (words.isEmpty()) return StageLayout(emptyList(), 48.sp, 0.dp, 0.dp)
-    val maxFontPx = minOf(maxWidthPx / 4.4f, maxHeightPx / 3.4f, with(density) { 132.sp.toPx() })
-    val minFontPx = with(density) { 28.sp.toPx() }
-    var fontPx = maxFontPx.coerceAtLeast(minFontPx)
-    var rows = wrapStageWords(words, fontPx, maxWidthPx, textMeasurer, density)
-    while (fontPx > minFontPx && !stageLayoutFits(rows, fontPx, maxWidthPx, maxHeightPx)) {
-        fontPx = (fontPx * 0.9f).coerceAtLeast(minFontPx)
-        rows = wrapStageWords(words, fontPx, maxWidthPx, textMeasurer, density)
-    }
-    return StageLayout(
-        rows = rows,
-        fontSize = with(density) { fontPx.toSp() },
-        rowGap = with(density) { (fontPx * 0.06f).toDp() },
-        wordGap = with(density) { (fontPx * 0.26f).toDp() },
-    )
-}
-
-private fun stageLayoutFits(
-    rows: List<StageRow>,
-    fontPx: Float,
-    maxWidthPx: Float,
-    maxHeightPx: Float,
-): Boolean = rows.all { it.widthPx <= maxWidthPx } && rows.size * fontPx * 1.12f <= maxHeightPx
-
-private fun wrapStageWords(
-    words: List<StageWord>,
-    fontPx: Float,
-    maxWidthPx: Float,
-    textMeasurer: TextMeasurer,
-    density: Density,
-): List<StageRow> {
-    val style = stageWordStyle(with(density) { fontPx.toSp() })
-    val gapPx = fontPx * 0.26f
-    val rows = mutableListOf<StageRow>()
-    var current = mutableListOf<StageWord>()
-    var width = 0f
-    words.forEach { word ->
-        val wordWidth =
-            textMeasurer
-                .measure(text = word.text, style = style, maxLines = 1, softWrap = false)
-                .size.width
-                .toFloat()
-        val nextWidth = if (current.isEmpty()) wordWidth else width + gapPx + wordWidth
-        if (current.isNotEmpty() && nextWidth > maxWidthPx) {
-            rows += StageRow(current, width)
-            current = mutableListOf(word)
-            width = wordWidth
-        } else {
-            current.add(word)
-            width = nextWidth
-        }
-    }
-    if (current.isNotEmpty()) rows += StageRow(current, width)
-    return rows
 }
 
 /** Lifts the artwork colour into a vivid accent; near-grey artwork keeps a neutral tone. */
