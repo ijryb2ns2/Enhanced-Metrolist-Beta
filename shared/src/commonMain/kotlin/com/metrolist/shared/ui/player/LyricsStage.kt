@@ -397,9 +397,10 @@ private fun StageLyrics(
         AnimatedContent(
             targetState = mainIndex,
             transitionSpec = {
-                (fadeIn(animationSpec = tween(durationMillis = 260)) +
-                    slideInVertically(animationSpec = tween(durationMillis = 320)) { it / 6 })
-                    .togetherWith(fadeOut(animationSpec = tween(durationMillis = 160)))
+                (
+                    fadeIn(animationSpec = tween(durationMillis = 260)) +
+                        slideInVertically(animationSpec = tween(durationMillis = 320)) { it / 6 }
+                ).togetherWith(fadeOut(animationSpec = tween(durationMillis = 160)))
             },
             label = "StageMainLine",
         ) { index ->
@@ -769,15 +770,20 @@ private fun stageWords(
             ?.filter { !it.isBackground && !it.isLineTimed && it.endTime > it.startTime }
             ?.takeIf { it.isNotEmpty() }
     if (timed != null) {
-        return timed.map { word ->
-            StageWord(
-                text = word.text.trim(),
-                startMs = (word.startTime * 1000).toLong(),
-                endMs = (word.endTime * 1000).toLong(),
-            )
-        }.filter { it.text.isNotEmpty() }
+        return timed
+            .map { word ->
+                StageWord(
+                    text = word.text.trim(),
+                    startMs = (word.startTime * 1000).toLong(),
+                    endMs = (word.endTime * 1000).toLong(),
+                )
+            }.filter { it.text.isNotEmpty() }
     }
-    val tokens = entry.text.split(' ').map { it.trim() }.filter { it.isNotEmpty() }
+    val tokens =
+        entry.text
+            .split(' ')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
     if (tokens.isEmpty()) return emptyList()
     val lineEnd = LyricsUtils.getLineEndTime(entry, followingEntry, LyricsUtils.FINAL_DYNAMIC_LINE_DURATION_MS)
     val span = (lineEnd - entry.time).coerceIn(300L, 8000L)

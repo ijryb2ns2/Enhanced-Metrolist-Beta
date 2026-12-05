@@ -59,9 +59,6 @@ internal fun List<SettingsGroupRegistration>.prioritized(page: SettingsPageId): 
                         "materialYou",
                         "themeColor",
                         "dynamicTheme",
-                        "blurredAppBackground",
-                        "blurredAppBackgroundTransparency",
-                        "blurredAppBackgroundBlur",
                         "paletteStyle",
                         "fonts",
                         "appIcon",
@@ -137,9 +134,6 @@ internal fun List<SettingsGroupRegistration>.prioritized(page: SettingsPageId): 
 
                 SettingsPageId.LYRICS to "display" -> {
                     listOf(
-                        "lyricsFrostedArtworkBackground",
-                        "lyricsFrostedArtworkTransparency",
-                        "lyricsFrostedArtworkBlur",
                         "artworkAutoCenter",
                         "lyricsTextSize",
                         "lyricsColor",

@@ -41,13 +41,13 @@ import com.metrolist.shared.playback.interpolatePlaybackPosition
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.settings.SliderStyle
 import com.metrolist.shared.ui.components.LiveBadge
-import com.metrolist.shared.ui.components.LocalAppDeviceType
 import com.metrolist.shared.ui.components.sliders.PlaybackProgressSlider
 import com.metrolist.shared.ui.components.sliders.collectPlaybackDisplayState
 import com.metrolist.shared.ui.components.sliders.progressAtPixel
 import com.metrolist.shared.ui.components.sliders.rememberPendingSeekPosition
 import com.metrolist.shared.ui.haptics.HapticEvent
 import com.metrolist.shared.ui.haptics.rememberMetrolistHaptics
+import com.metrolist.shared.ui.utils.LocalAppDeviceType
 import com.metrolist.shared.ui.utils.isAppleMobile
 import com.metrolist.shared.utils.Logger
 import com.metrolist.shared.utils.formatDuration

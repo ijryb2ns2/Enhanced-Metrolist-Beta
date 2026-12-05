@@ -95,9 +95,6 @@ import com.metrolist.shared.constants.WideNavigationRailExpandedWidth
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.drag_to_reorder_x
 import com.metrolist.shared.generated.resources.expand_sidebar
-import com.metrolist.shared.ui.components.LocalAppArtworkBackdropActive
-import com.metrolist.shared.ui.components.appBackdropNavigationContainerColor
-import com.metrolist.shared.ui.components.appBackdropSurfaceColor
 import com.metrolist.shared.ui.haptics.HapticEvent
 import com.metrolist.shared.ui.haptics.rememberMetrolistHaptics
 import com.metrolist.shared.ui.icons.MetrolistIcons
@@ -306,17 +303,7 @@ fun <T> AdaptiveNavigationScaffold(
     onFloatingNavigationHeightChanged: (Dp) -> Unit = {},
     onFloatingNavigationOccupiedHeightChanged: (Dp) -> Unit = {},
     navigationSuiteType: NavigationSuiteType = layout.navigationSuiteType,
-    navigationSuiteColors: NavigationSuiteColors =
-        if (LocalAppArtworkBackdropActive.current) {
-            val navContainer = appBackdropNavigationContainerColor()
-            NavigationSuiteDefaults.colors(
-                navigationBarContainerColor = navContainer,
-                navigationRailContainerColor = navContainer,
-                wideNavigationRailColors = WideNavigationRailDefaults.colors(containerColor = navContainer),
-            )
-        } else {
-            NavigationSuiteDefaults.colors()
-        },
+    navigationSuiteColors: NavigationSuiteColors = NavigationSuiteDefaults.colors(),
     containerColor: Color = Color.Transparent,
     navigationItemVerticalArrangement: Arrangement.Vertical = Arrangement.Top,
     itemModifier: @Composable (T) -> Modifier = { Modifier },
@@ -415,7 +402,7 @@ fun <T> AdaptiveNavigationScaffold(
                         .fillMaxWidth()
                         .then(
                             if (desktopRail) {
-                                Modifier.background(appBackdropSurfaceColor(MaterialTheme.colorScheme.surfaceContainer))
+                                Modifier.background(MaterialTheme.colorScheme.surfaceContainer)
                             } else {
                                 Modifier
                             },
@@ -451,12 +438,7 @@ fun <T> AdaptiveNavigationScaffold(
                         selectedKey = selectedKey,
                         onSelect = onSelect,
                         navigationVisible = navigationVisible,
-                        containerColor =
-                            if (LocalAppArtworkBackdropActive.current) {
-                                appBackdropNavigationContainerColor()
-                            } else {
-                                containerColor
-                            },
+                        containerColor = containerColor,
                         itemModifier = itemModifier,
                         navigationSuiteType = navigationSuiteType,
                     )
@@ -504,7 +486,7 @@ private fun <T> DesktopWideNavigationRail(
                 Modifier
                     .width(animatedWidth)
                     .fillMaxHeight(),
-            color = appBackdropNavigationContainerColor(),
+            color = MaterialTheme.colorScheme.surfaceContainer,
         ) {
             Column(
                 modifier = Modifier.fillMaxSize(),

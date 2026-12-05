@@ -116,8 +116,6 @@ import com.metrolist.shared.ui.components.LocalVisualWorkActive
 import com.metrolist.shared.ui.components.PopupContent
 import com.metrolist.shared.ui.components.PopupVisibility
 import com.metrolist.shared.ui.components.RefreshIndicator
-import com.metrolist.shared.ui.components.appBackdropScrolledTopBarContainerColor
-import com.metrolist.shared.ui.components.appBackdropTopBarContainerColor
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.menu.SongSelectionMenuSheet
 import com.metrolist.shared.ui.menu.historySelectionMenuModel
@@ -273,8 +271,8 @@ fun HistoryContent(
                 actions = { headerActions() },
                 colors =
                     TopAppBarDefaults.topAppBarColors(
-                        containerColor = appBackdropTopBarContainerColor(MaterialTheme.colorScheme.surface),
-                        scrolledContainerColor = appBackdropScrolledTopBarContainerColor(MaterialTheme.colorScheme.surfaceContainer),
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                     ),
                 scrollBehavior = scrollBehavior,
             )

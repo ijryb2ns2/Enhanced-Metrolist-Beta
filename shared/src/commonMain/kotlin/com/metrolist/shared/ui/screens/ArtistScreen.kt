@@ -177,8 +177,6 @@ import com.metrolist.shared.ui.components.SubscribeConfetti
 import com.metrolist.shared.ui.components.VideoShelf
 import com.metrolist.shared.ui.components.YTGridItem
 import com.metrolist.shared.ui.components.YTListItem
-import com.metrolist.shared.ui.components.LocalAppDeviceType
-import com.metrolist.shared.ui.components.appBackdropSurfaceColor
 import com.metrolist.shared.ui.utils.AppDeviceType
 import com.metrolist.shared.ui.components.animateCurrentSongColors
 import com.metrolist.shared.ui.components.animatedCurrentSongArtworkShape
@@ -201,6 +199,7 @@ import com.metrolist.shared.ui.navigation.navigationPopupSource
 import com.metrolist.shared.ui.navigation.widthBreakpoint
 import com.metrolist.shared.ui.theme.uiEnhanced
 import com.metrolist.shared.ui.utils.DragScrollableColumn
+import com.metrolist.shared.ui.utils.LocalAppDeviceType
 import com.metrolist.shared.ui.utils.carouselScroll
 import com.metrolist.shared.ui.utils.desktopArrowScroll
 import com.metrolist.shared.ui.utils.rememberGalleryFlingBehavior
@@ -459,7 +458,7 @@ private fun ArtistScreenContent(
     val contentFocusRequester = remember { FocusRequester() }
     val contentFocus = if (isTv) Modifier.focusRequester(contentFocusRequester).focusGroup() else Modifier
     BoxWithConstraints(
-        modifier = modifier.fillMaxSize().background(appBackdropSurfaceColor()),
+        modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface),
         contentAlignment = Alignment.TopCenter,
     ) {
         val widthBreakpoint = maxWidth.widthBreakpoint

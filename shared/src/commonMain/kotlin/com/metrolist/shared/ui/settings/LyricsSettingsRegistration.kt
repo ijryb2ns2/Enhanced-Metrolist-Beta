@@ -29,10 +29,8 @@ import com.metrolist.shared.repository.LyricsRepository
 import com.metrolist.shared.settings.LyricsTextSizeRange
 import com.metrolist.shared.settings.PlayerBackgroundStyle
 import com.metrolist.shared.settings.Settings
-import com.metrolist.shared.ui.components.LocalAppDeviceType
 import com.metrolist.shared.ui.components.lyrics.LyricsOffsetEditor
 import com.metrolist.shared.ui.icons.MetrolistIcons
-import com.metrolist.shared.ui.utils.AppDeviceType
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import org.koin.mp.KoinPlatform
@@ -152,43 +150,6 @@ internal fun SettingsUiRegistryBuilder.registerLyricsSettings(host: SharedSettin
             ) { settings.lyricsHideStatusBarInFullscreen = it }
         }
         group("display", stringResource(Res.string.lyrics_display)) {
-            val lyricsDeviceProfileLabel =
-                stringResource(
-                    when (LocalAppDeviceType.current) {
-                        AppDeviceType.IPAD -> Res.string.lyrics_device_profile_ipad
-                        AppDeviceType.IPHONE -> Res.string.lyrics_device_profile_iphone
-                        AppDeviceType.ANDROID -> Res.string.lyrics_device_profile_android
-                        AppDeviceType.DESKTOP -> Res.string.lyrics_device_profile_desktop
-                    },
-                )
-            switch(
-                id = "lyricsFrostedArtworkBackground",
-                title = stringResource(Res.string.lyrics_frosted_artwork_background),
-                description = stringResource(Res.string.lyrics_frosted_artwork_background_desc, lyricsDeviceProfileLabel),
-                checked = settings.lyricsFrostedArtworkBackground,
-            ) { settings.lyricsFrostedArtworkBackground = it }
-            inlineSlider(
-                id = "lyricsFrostedArtworkTransparency",
-                title = stringResource(Res.string.lyrics_frosted_artwork_transparency),
-                description = stringResource(Res.string.lyrics_frosted_artwork_transparency_desc),
-                valueLabel = "${(settings.lyricsFrostedArtworkTransparency * 100f).roundToInt()}%",
-                value = settings.lyricsFrostedArtworkTransparency,
-                defaultValue = settings.defaultValue(settings::lyricsFrostedArtworkTransparency),
-                range = 0f..1f,
-                steps = 19,
-                enabled = settings.lyricsFrostedArtworkBackground,
-            ) { settings.lyricsFrostedArtworkTransparency = it.coerceIn(0f, 1f) }
-            inlineSlider(
-                id = "lyricsFrostedArtworkBlur",
-                title = stringResource(Res.string.lyrics_frosted_artwork_blur),
-                description = stringResource(Res.string.lyrics_frosted_artwork_blur_desc),
-                valueLabel = "${(settings.lyricsFrostedArtworkBlur * 100f).roundToInt()}%",
-                value = settings.lyricsFrostedArtworkBlur,
-                defaultValue = settings.defaultValue(settings::lyricsFrostedArtworkBlur),
-                range = 0f..1f,
-                steps = 19,
-                enabled = settings.lyricsFrostedArtworkBackground,
-            ) { settings.lyricsFrostedArtworkBlur = it.coerceIn(0f, 1f) }
             switch(
                 id = "artworkAutoCenter",
                 title = stringResource(Res.string.artwork_auto_center),

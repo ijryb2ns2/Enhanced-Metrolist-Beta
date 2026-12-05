@@ -115,9 +115,6 @@ import com.metrolist.shared.ui.components.ExpandableSearchBar
 import com.metrolist.shared.ui.components.ExpandableText
 import com.metrolist.shared.ui.components.ModalBottomSheet
 import com.metrolist.shared.ui.components.SongThumbnailPlayingIndicator
-import com.metrolist.shared.ui.components.appBackdropScrolledTopBarContainerColor
-import com.metrolist.shared.ui.components.appBackdropSurfaceColor
-import com.metrolist.shared.ui.components.appBackdropTopBarContainerColor
 import com.metrolist.shared.ui.components.episodeProgressFraction
 import com.metrolist.shared.ui.components.images.AsyncImage
 import com.metrolist.shared.ui.components.loadingShimmer
@@ -216,7 +213,7 @@ fun PodcastContent(
     val contentFocus = if (isTv) Modifier.focusRequester(contentFocusRequester).focusGroup() else Modifier
     Scaffold(
         modifier = modifier,
-        containerColor = appBackdropSurfaceColor(),
+        containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             TopAppBar(
                 title = {
@@ -241,8 +238,8 @@ fun PodcastContent(
                 },
                 colors =
                     TopAppBarDefaults.topAppBarColors(
-                        containerColor = appBackdropTopBarContainerColor(MaterialTheme.colorScheme.surface),
-                        scrolledContainerColor = appBackdropScrolledTopBarContainerColor(MaterialTheme.colorScheme.surface),
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surface,
                     ),
             )
         },

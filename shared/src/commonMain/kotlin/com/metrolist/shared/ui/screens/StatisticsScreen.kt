@@ -146,9 +146,6 @@ import com.metrolist.shared.ui.components.HeaderPlaybackButtons
 import com.metrolist.shared.ui.components.LoadingScreen
 import com.metrolist.shared.ui.components.RefreshIndicator
 import com.metrolist.shared.ui.components.ScrollingFabState
-import com.metrolist.shared.ui.components.appBackdropCardContainerColor
-import com.metrolist.shared.ui.components.appBackdropScrolledTopBarContainerColor
-import com.metrolist.shared.ui.components.appBackdropTopBarContainerColor
 import com.metrolist.shared.ui.components.images.AsyncImage
 import com.metrolist.shared.ui.components.rememberScrollingFabState
 import com.metrolist.shared.ui.components.withStaticCorners
@@ -361,9 +358,9 @@ fun StatisticsScreen(
                                 },
                                 colors =
                                     TopAppBarDefaults.topAppBarColors(
-                                        containerColor = appBackdropTopBarContainerColor(MaterialTheme.colorScheme.surface),
+                                        containerColor = MaterialTheme.colorScheme.surface,
                                         scrolledContainerColor =
-                                            appBackdropScrolledTopBarContainerColor(MaterialTheme.colorScheme.surfaceContainer),
+                                            MaterialTheme.colorScheme.surfaceContainer,
                                     ),
                                 scrollBehavior = scrollBehavior,
                             )
@@ -678,7 +675,7 @@ private fun StatisticsCard(
         )
         Card(
             shape = ComponentShapes.CardShape,
-            colors = CardDefaults.cardColors(containerColor = appBackdropCardContainerColor(MaterialTheme.colorScheme.surfaceContainer)),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         ) {
             Column(Modifier.padding(16.dp)) { content() }
         }

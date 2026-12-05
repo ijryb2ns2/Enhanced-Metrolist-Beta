@@ -160,7 +160,6 @@ import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.LocalIsTv
 import com.metrolist.shared.ui.components.CrossfadeArtwork
 import com.metrolist.shared.ui.components.FloatingVocalControlPill
-import com.metrolist.shared.ui.components.LocalAppDeviceType
 import com.metrolist.shared.ui.components.PlayerConnectedButtonGroup
 import com.metrolist.shared.ui.components.PlayerLikeShareButtons
 import com.metrolist.shared.ui.components.PlayerPrimaryControls
@@ -192,6 +191,7 @@ import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.navigation.navigationPopupSource
 import com.metrolist.shared.ui.theme.ComponentShapes
 import com.metrolist.shared.ui.tv.tvFocusHighlight
+import com.metrolist.shared.ui.utils.LocalAppDeviceType
 import com.metrolist.shared.ui.utils.isAppleMobile
 import com.metrolist.shared.ui.utils.verticalScrollWithDrag
 import com.metrolist.shared.utils.Logger
@@ -206,6 +206,7 @@ private val TabletPlayerMinArtworkSize = 160.dp
 private val TabletPlayerMinContentWidth = 320.dp
 private val TabletPlayerContentSidePadding = 24.dp
 private val TabletPlayerArtworkCornerRadius = 16.dp
+
 // The scroll container clips its bounds, so the artwork keeps room for the shadow above it.
 private val TabletPlayerArtworkShadowInset = 12.dp
 private val TabletPlayerTopBarHeight = 48.dp

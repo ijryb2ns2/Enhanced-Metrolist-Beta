@@ -437,7 +437,10 @@ fun QueueScreen(
     val nextEntryKey =
         remember(state.tracks, state.currentEntryKey) {
             val currentIndex = state.tracks.indexOfFirst { it.entryKey == state.currentEntryKey }
-            state.tracks.getOrNull(currentIndex + 1).takeIf { currentIndex >= 0 }?.entryKey
+            state.tracks
+                .getOrNull(currentIndex + 1)
+                .takeIf { currentIndex >= 0 }
+                ?.entryKey
         }
     val queueSelectionActions =
         if (hasSelection) {

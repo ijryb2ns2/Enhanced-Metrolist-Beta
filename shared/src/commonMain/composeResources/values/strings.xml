@@ -1012,10 +1012,6 @@
     <string name="song_artwork_colors">Colors from song artwork</string>
     <!-- Translators: Supporting text beneath the song artwork colors option in the settings. -->
     <string name="song_artwork_colors_description">Override app colors with the current song artwork when available</string>
-    <!-- Translators: Switch title in Appearance settings for displaying a frosted, blurred backdrop of the playing song's album art across app screens. -->
-    <string name="blurred_app_background">Blurred album background</string>
-    <!-- Translators: Supporting text beneath the blurred album background switch in Appearance settings. %1$s is the detected device type (e.g. iPad, iPhone, Android, Desktop). -->
-    <string name="blurred_app_background_description">Show a frosted, blurred backdrop of the currently playing song\u0027s artwork on Home, Settings, and other screens (Device: %1$s)</string>
     <!-- Translators: Detected device type label for iPad. -->
     <string name="device_type_ipad">iPad</string>
     <!-- Translators: Detected device type label for iPhone. -->
@@ -1024,18 +1020,6 @@
     <string name="device_type_android">Android</string>
     <!-- Translators: Detected device type label for Desktop. -->
     <string name="device_type_desktop">Desktop</string>
-    <!-- Translators: Switch title enabling a translucent frosted-glass album artwork background while lyrics are open. -->
-    <string name="lyrics_frosted_artwork_background">Frosted artwork lyrics background</string>
-    <!-- Translators: Supporting description beneath the frosted artwork lyrics background switch. %1$s is the detected device and orientation profile. -->
-    <string name="lyrics_frosted_artwork_background_desc">Replace solid lyrics backgrounds with translucent frosted-glass album artwork, tuned automatically for your device (%1$s)</string>
-    <!-- Translators: Device profile label shown for iPad landscape mode in lyrics background settings. -->
-    <string name="lyrics_device_profile_ipad">iPad landscape</string>
-    <!-- Translators: Device profile label shown for iPhone portrait mode in lyrics background settings. -->
-    <string name="lyrics_device_profile_iphone">iPhone portrait</string>
-    <!-- Translators: Device profile label shown for Android devices in lyrics background settings. -->
-    <string name="lyrics_device_profile_android">Android</string>
-    <!-- Translators: Device profile label shown for Desktop devices in lyrics background settings. -->
-    <string name="lyrics_device_profile_desktop">Desktop</string>
     <!-- Translators: Switch label in the desktop Appearance settings. Matugen is the name of a program and should not be translated. -->
     <string name="matugen_colors">Matugen colors</string>
     <!-- Translators: Supporting text beneath the Matugen colors switch. Keep the file path unchanged. -->
@@ -5942,14 +5926,6 @@
     <string name="diagnostics_unavailable" translatable="false">unavailable</string>
     <string name="diagnostics_android" translatable="false">Android</string>
     <string name="linux_audio_legacy_fallback">Metrolist uses PipeWire for audio on Linux. PipeWire is unavailable, so playback is using the legacy audio output. PulseAudio users can keep listening or switch to PipeWire.</string>
-    <string name="blurred_app_background_transparency">App glass transparency</string>
-    <string name="blurred_app_background_transparency_desc">Adjust how clearly the blurred album artwork shows through home and settings</string>
-    <string name="blurred_app_background_blur">App frosted glass blur</string>
-    <string name="blurred_app_background_blur_desc">Adjust the frosted glass blur intensity for app backgrounds</string>
-    <string name="lyrics_frosted_artwork_transparency">Lyrics glass transparency</string>
-    <string name="lyrics_frosted_artwork_transparency_desc">Adjust how bright and clear the album artwork appears behind lyrics</string>
-    <string name="lyrics_frosted_artwork_blur">Lyrics frosted glass blur</string>
-    <string name="lyrics_frosted_artwork_blur_desc">Adjust the frosted glass blur intensity behind lyrics</string>
     <string name="automix_preview_loading">Preparing mix preview…</string>
     <string name="automix_preview_no_next">Queue a next song to preview the transition</string>
     <string name="mv_theater_loading">Loading music video…</string>

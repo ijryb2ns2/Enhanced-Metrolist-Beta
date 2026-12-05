@@ -228,11 +228,9 @@ import com.metrolist.shared.state.applyContentRegion
 import com.metrolist.shared.state.coreModule
 import com.metrolist.shared.ui.YouTubeSyncSnackbar
 import com.metrolist.shared.ui.components.AlertDialog
-import com.metrolist.shared.ui.components.AppArtworkBackdrop
 import com.metrolist.shared.ui.components.Dialog
 import com.metrolist.shared.ui.components.HomeLoadingPlaceholder
 import com.metrolist.shared.ui.components.LoadingScreen
-import com.metrolist.shared.ui.components.LocalAppArtworkBackdropActive
 import com.metrolist.shared.ui.components.LocalDownloadedSongIds
 import com.metrolist.shared.ui.components.LocalVisualWorkActive
 import com.metrolist.shared.ui.components.PopupVisibility
@@ -312,14 +310,11 @@ fun DesktopWindowScope.App(
     val playbackController = remember { DesktopPlaybackController(AppState.scope) }
     val downloadStates = LibraryState.downloadStates
     val downloadedSongIds = remember(downloadStates) { downloadStates.filterValues { it == DownloadState.DOWNLOADED }.keys }
-    val appBackdropActive =
-        PlayerState.currentTrack?.thumbnail?.takeIf { Settings.shared.blurredAppBackground && it.isNotBlank() } != null
     NavigationContentProvider(
         LocalNavigator provides navigator,
         LocalNavigationContainerState provides navigator.state.containers,
         LocalPlaybackController provides playbackController,
         LocalDownloadedSongIds provides downloadedSongIds,
-        LocalAppArtworkBackdropActive provides appBackdropActive,
         LocalMouseScrollFactors provides desktopMouseScrollFactors(LocalDensity.current),
         desktopScrollConfig(),
     ) {
@@ -648,12 +643,6 @@ private fun DesktopWindowScope.AppContent(
                             .clip(RoundedCornerShape(windowCornerRadius))
                             .background(colorScheme.background),
                 ) {
-                    if (LocalAppArtworkBackdropActive.current) {
-                        AppArtworkBackdrop(
-                            thumbnailUrl = PlayerState.currentTrack?.thumbnail,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
                     Box(
                         modifier = Modifier.fillMaxSize(),
                     ) {

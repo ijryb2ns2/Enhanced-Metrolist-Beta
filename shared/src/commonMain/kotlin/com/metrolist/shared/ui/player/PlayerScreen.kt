@@ -230,7 +230,6 @@ import com.metrolist.shared.ui.components.EXPANDED_ANCHOR
 import com.metrolist.shared.ui.components.FloatingVocalControlPill
 import com.metrolist.shared.ui.components.LiquidBackground
 import com.metrolist.shared.ui.components.LoadingScreen
-import com.metrolist.shared.ui.components.LocalAppDeviceType
 import com.metrolist.shared.ui.components.LocalPlayerArtworkPrefetchUrls
 import com.metrolist.shared.ui.components.LocalPlayerControlBlendMode
 import com.metrolist.shared.ui.components.PlayerMenuAction
@@ -266,6 +265,7 @@ import com.metrolist.shared.ui.navigation.NavigationBackHandler
 import com.metrolist.shared.ui.navigation.blockInput
 import com.metrolist.shared.ui.theme.ComponentShapes
 import com.metrolist.shared.ui.utils.AppDeviceType
+import com.metrolist.shared.ui.utils.LocalAppDeviceType
 import com.metrolist.shared.ui.utils.isAppleMobile
 import com.metrolist.shared.ui.utils.supportsNativeBlur
 import com.metrolist.shared.utils.Logger
@@ -1016,12 +1016,30 @@ fun PlayerScreen(
                 showVideoTheater = false
                 playerConnection?.setVideoMode(false)
             }
-            showLyricsOffsetEditor -> showLyricsOffsetEditor = false
-            lyricsStageRequested -> viewModel.setLyricsVisible(false)
-            uiState.isLyricsExpanded -> viewModel.setLyricsExpanded(false)
-            uiState.isQueueVisible -> viewModel.setQueueVisible(false)
-            isFullscreen && !uiState.isLyricsVisible -> viewModel.toggleFullscreen()
-            else -> onClose()
+
+            showLyricsOffsetEditor -> {
+                showLyricsOffsetEditor = false
+            }
+
+            lyricsStageRequested -> {
+                viewModel.setLyricsVisible(false)
+            }
+
+            uiState.isLyricsExpanded -> {
+                viewModel.setLyricsExpanded(false)
+            }
+
+            uiState.isQueueVisible -> {
+                viewModel.setQueueVisible(false)
+            }
+
+            isFullscreen && !uiState.isLyricsVisible -> {
+                viewModel.toggleFullscreen()
+            }
+
+            else -> {
+                onClose()
+            }
         }
     }
 
@@ -1126,10 +1144,6 @@ fun PlayerScreen(
         canvasLayers.failed = canvasLayers.failed.filterNot { it.first == CanvasContentSource.APPLE_MUSIC.name }.toSet()
     }
     val playerBackground = Settings.shared.playerBackgroundStyle
-    val useLyricsFrostedArtwork =
-        uiState.isLyricsVisible &&
-            Settings.shared.lyricsFrostedArtworkBackground &&
-            currentSong?.displayThumbnail != null
     val useRoundedRectPlayButton = Settings.shared.useRoundedRectPlayButton
     val playPauseFocusRequester = remember { FocusRequester() }
     val glowPulseActive =
@@ -1188,7 +1202,6 @@ fun PlayerScreen(
     val textBackgroundColor by animateColorAsState(
         targetValue =
             if (
-                useLyricsFrostedArtwork ||
                 isCanvasBackdropVisible ||
                 (
                     usesFullscreenThumbnail && currentSong?.displayThumbnail != null && !uiState.isLyricsVisible &&
@@ -1654,15 +1667,7 @@ fun PlayerScreen(
 
                     if (isPlayerContentVisible && !isInPipMode && !isFullscreen) {
                         Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (queueCoversPlayer) 0f else 1f }) {
-                            if (useLyricsFrostedArtwork && currentSong?.displayThumbnail != null) {
-                                PlayerBackgroundArtwork(currentSong.displayThumbnail!!, artworkCrossfade) { backgroundUrl ->
-                                    LyricsFrostedArtworkBackground(
-                                        thumbnailUrl = backgroundUrl,
-                                        isLandscape = useLandscapeLayout,
-                                        alpha = 1f,
-                                    )
-                                }
-                            } else if (playerBackground == PlayerBackgroundStyle.BLURRED_ARTWORK && currentSong?.displayThumbnail != null) {
+                            if (playerBackground == PlayerBackgroundStyle.BLURRED_ARTWORK && currentSong?.displayThumbnail != null) {
                                 PlayerBackgroundArtwork(currentSong.displayThumbnail!!, artworkCrossfade) { backgroundUrl ->
                                     PlayerBlurredArtworkBackground(
                                         thumbnailUrl = backgroundUrl,
@@ -1688,7 +1693,7 @@ fun PlayerScreen(
                                     artworkCrossfade = artworkCrossfade,
                                 )
                             }
-                            if (!useLyricsFrostedArtwork && playerBackground != PlayerBackgroundStyle.SOLID) {
+                            if (playerBackground != PlayerBackgroundStyle.SOLID) {
                                 val hasArtwork =
                                     playerBackground == PlayerBackgroundStyle.BLURRED_ARTWORK ||
                                         playerBackground == PlayerBackgroundStyle.LIQUID
