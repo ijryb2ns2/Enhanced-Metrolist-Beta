@@ -144,7 +144,7 @@ private class AnimatedCoverHostView(
         CATransaction.setDisableActions(true)
         coverLayer.frame = bounds
         if (maskView === maskImageView) {
-            maskImageView.frame = bounds
+            maskImageView.setFrame(bounds)
         }
         CATransaction.commit()
     }
@@ -158,7 +158,7 @@ private class AnimatedCoverHostView(
             return
         }
         maskImageView.image = buildAnimatedCoverMaskImage(mask)
-        maskImageView.frame = bounds
+        maskImageView.setFrame(bounds)
         maskView = maskImageView
     }
 
@@ -168,7 +168,7 @@ private class AnimatedCoverHostView(
         CATransaction.setDisableActions(true)
         coverLayer.frame = bounds
         if (maskView === maskImageView) {
-            maskImageView.frame = bounds
+            maskImageView.setFrame(bounds)
         }
         CATransaction.commit()
     }
