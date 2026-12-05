@@ -10,6 +10,7 @@ package com.metrolist.shared.ui.player
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -207,6 +208,7 @@ internal fun LyricsStageScreen(
                     onClick = { controlsVisible = !controlsVisible },
                 ),
     ) {
+        val density = LocalDensity.current
         if (motionBackground != null) {
             val driftXPx = with(density) { 10.dp.toPx() }
             val driftYPx = with(density) { 6.dp.toPx() }
@@ -277,9 +279,8 @@ internal fun LyricsStageScreen(
                         }
                     },
         )
-        val density = LocalDensity.current
-        val safeTop = WindowInsets.safeDrawing.getTop(density)
-        val safeBottom = WindowInsets.safeDrawing.getBottom(density)
+        val safeTop = with(density) { WindowInsets.safeDrawing.getTop(density).toDp() }
+        val safeBottom = with(density) { WindowInsets.safeDrawing.getBottom(density).toDp() }
         val compactControls = maxHeight < 480.dp
         val horizontalPadding = if (maxWidth < 600.dp) 20.dp else 48.dp
         val topReserve = 64.dp
@@ -415,7 +416,7 @@ private fun StageControlCluster(
                 )
             }
             StageCircleButton(
-                icon = MetrolistIcons.Filled.SkipPrevious,
+                icon = MetrolistIcons.Rounded.SkipPrevious,
                 contentDescription = stringResource(Res.string.previous),
                 size = circle,
                 iconSize = glyph,
@@ -444,7 +445,7 @@ private fun StageControlCluster(
                 }
             }
             StageCircleButton(
-                icon = MetrolistIcons.Filled.SkipNext,
+                icon = MetrolistIcons.Rounded.SkipNext,
                 contentDescription = stringResource(Res.string.next),
                 size = circle,
                 iconSize = glyph,
