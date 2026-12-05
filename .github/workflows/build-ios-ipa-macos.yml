@@ -6,12 +6,11 @@ on:
       runner:
         description: Primary macOS runner pool to try first
         required: false
-        default: macos-15
+        default: macos-26
         type: choice
         options:
-          - macos-15
           - macos-26
-          - macos-15-intel
+          - macos-15
           - macos-latest
   push:
     branches:
@@ -23,8 +22,8 @@ concurrency:
 
 jobs:
   attempt-1:
-    name: Build iOS IPA (Apple Silicon - macos-15)
-    runs-on: ${{ inputs.runner || 'macos-15' }}
+    name: Build iOS IPA (Apple Silicon - macos-26 / Xcode 26+)
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 60
     outputs:
       failure_kind: ${{ steps.classify.outputs.failure_kind }}
@@ -33,6 +32,31 @@ jobs:
       ORG_GRADLE_PROJECT_metrolist.verifyPackaging: "false"
       ORG_GRADLE_PROJECT_org.gradle.workers.max: "2"
     steps:
+      - name: Select Xcode 26+ (iOS 26 SDK)
+        id: select_xcode
+        run: |
+          set -euo pipefail
+          ls -d /Applications/Xcode*.app || true
+          BEST_XCODE=""
+          BEST_SDK=0
+          for app in /Applications/Xcode*.app; do
+            [ -d "$app/Contents/Developer" ] || continue
+            sdk_ver="$(DEVELOPER_DIR="$app/Contents/Developer" xcrun --sdk iphoneos --show-sdk-version 2>/dev/null || echo "0")"
+            sdk_major="${sdk_ver%%.*}"
+            echo "Found $app -> iOS SDK $sdk_ver"
+            if [[ "$sdk_major" =~ ^[0-9]+$ ]] && [ "$sdk_major" -gt "$BEST_SDK" ]; then
+              BEST_SDK="$sdk_major"
+              BEST_XCODE="$app"
+            fi
+          done
+          if [ -z "$BEST_XCODE" ] || [ "$BEST_SDK" -lt 26 ]; then
+            echo "ERROR: No Xcode with iOS 26+ SDK found (best was iOS $BEST_SDK); falling back to next runner." >&2
+            exit 1
+          fi
+          sudo xcode-select -s "$BEST_XCODE/Contents/Developer"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
       - name: Check out repository
         uses: actions/checkout@v4
         with:
@@ -41,7 +65,7 @@ jobs:
       - name: Prepare CI Gradle (JDK 25.0.5.1+ & cache)
         uses: ./.github/actions/prepare-ci-gradle
         with:
-          cache-scope: ios-package-arm64-1
+          cache-scope: ios-package-arm64-26-1
           persist-configuration-cache: 'false'
 
       - name: Configure fast Gradle & Kotlin/Native memory
@@ -79,8 +103,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.konan
-          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/*.gradle.kts', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'shared/src/iosMain/cinterop/**') }}
+          key: konan-${{ runner.os }}-${{ runner.arch }}-xcode26-${{ hashFiles('**/*.gradle.kts', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'shared/src/iosMain/cinterop/**') }}
           restore-keys: |
+            konan-${{ runner.os }}-${{ runner.arch }}-xcode26-
             konan-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Validate resources and iOS build scripts
@@ -127,10 +152,10 @@ jobs:
           retention-days: 14
 
   attempt-2-fallback:
-    name: Auto-Retry IPA (Apple Silicon - macos-26)
+    name: Auto-Retry IPA (Apple Silicon - macos-15 / Xcode 26+)
     needs: attempt-1
     if: ${{ always() && needs.attempt-1.result != 'success' && needs.attempt-1.outputs.failure_kind != 'code' }}
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 60
     outputs:
       failure_kind: ${{ steps.classify.outputs.failure_kind }}
@@ -139,6 +164,31 @@ jobs:
       ORG_GRADLE_PROJECT_metrolist.verifyPackaging: "false"
       ORG_GRADLE_PROJECT_org.gradle.workers.max: "2"
     steps:
+      - name: Select Xcode 26+ (iOS 26 SDK)
+        id: select_xcode
+        run: |
+          set -euo pipefail
+          ls -d /Applications/Xcode*.app || true
+          BEST_XCODE=""
+          BEST_SDK=0
+          for app in /Applications/Xcode*.app; do
+            [ -d "$app/Contents/Developer" ] || continue
+            sdk_ver="$(DEVELOPER_DIR="$app/Contents/Developer" xcrun --sdk iphoneos --show-sdk-version 2>/dev/null || echo "0")"
+            sdk_major="${sdk_ver%%.*}"
+            echo "Found $app -> iOS SDK $sdk_ver"
+            if [[ "$sdk_major" =~ ^[0-9]+$ ]] && [ "$sdk_major" -gt "$BEST_SDK" ]; then
+              BEST_SDK="$sdk_major"
+              BEST_XCODE="$app"
+            fi
+          done
+          if [ -z "$BEST_XCODE" ] || [ "$BEST_SDK" -lt 26 ]; then
+            echo "ERROR: No Xcode with iOS 26+ SDK found (best was iOS $BEST_SDK); falling back to next runner." >&2
+            exit 1
+          fi
+          sudo xcode-select -s "$BEST_XCODE/Contents/Developer"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
       - name: Check out repository
         uses: actions/checkout@v4
         with:
@@ -147,7 +197,7 @@ jobs:
       - name: Prepare CI Gradle (JDK 25.0.5.1+ & cache)
         uses: ./.github/actions/prepare-ci-gradle
         with:
-          cache-scope: ios-package-arm64-2
+          cache-scope: ios-package-arm64-15-2
           persist-configuration-cache: 'false'
 
       - name: Configure fast Gradle & Kotlin/Native memory
@@ -185,8 +235,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.konan
-          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/*.gradle.kts', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'shared/src/iosMain/cinterop/**') }}
+          key: konan-${{ runner.os }}-${{ runner.arch }}-xcode26-${{ hashFiles('**/*.gradle.kts', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'shared/src/iosMain/cinterop/**') }}
           restore-keys: |
+            konan-${{ runner.os }}-${{ runner.arch }}-xcode26-
             konan-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Validate resources and iOS build scripts
@@ -233,16 +284,40 @@ jobs:
           retention-days: 14
 
   attempt-3-fallback:
-    name: Auto-Retry IPA (Fallback - macos-15-intel)
+    name: Auto-Retry IPA (Fallback - macos-latest / Xcode 26+)
     needs: [attempt-1, attempt-2-fallback]
     if: ${{ always() && needs.attempt-1.result != 'success' && needs.attempt-2-fallback.result != 'success' && needs.attempt-1.outputs.failure_kind != 'code' && needs.attempt-2-fallback.outputs.failure_kind != 'code' }}
-    runs-on: macos-15-intel
-    timeout-minutes: 90
+    runs-on: macos-latest
+    timeout-minutes: 60
     env:
       CONFIGURATION: Release
       ORG_GRADLE_PROJECT_metrolist.verifyPackaging: "false"
       ORG_GRADLE_PROJECT_org.gradle.workers.max: "2"
     steps:
+      - name: Select Xcode 26+ (iOS 26 SDK)
+        run: |
+          set -euo pipefail
+          ls -d /Applications/Xcode*.app || true
+          BEST_XCODE=""
+          BEST_SDK=0
+          for app in /Applications/Xcode*.app; do
+            [ -d "$app/Contents/Developer" ] || continue
+            sdk_ver="$(DEVELOPER_DIR="$app/Contents/Developer" xcrun --sdk iphoneos --show-sdk-version 2>/dev/null || echo "0")"
+            sdk_major="${sdk_ver%%.*}"
+            echo "Found $app -> iOS SDK $sdk_ver"
+            if [[ "$sdk_major" =~ ^[0-9]+$ ]] && [ "$sdk_major" -gt "$BEST_SDK" ]; then
+              BEST_SDK="$sdk_major"
+              BEST_XCODE="$app"
+            fi
+          done
+          if [ -z "$BEST_XCODE" ] || [ "$BEST_SDK" -lt 26 ]; then
+            echo "ERROR: No Xcode with iOS 26+ SDK found (best was iOS $BEST_SDK)." >&2
+            exit 1
+          fi
+          sudo xcode-select -s "$BEST_XCODE/Contents/Developer"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
       - name: Check out repository
         uses: actions/checkout@v4
         with:
@@ -251,7 +326,7 @@ jobs:
       - name: Prepare CI Gradle (JDK 25.0.5.1+ & cache)
         uses: ./.github/actions/prepare-ci-gradle
         with:
-          cache-scope: ios-package-macos-intel-3
+          cache-scope: ios-package-fallback-3
           persist-configuration-cache: 'false'
 
       - name: Configure fast Gradle & Kotlin/Native memory
@@ -283,15 +358,6 @@ jobs:
           kotlin.native.binary.enableReleaseBinaryCache=true
           kotlin.internal.native.enableReleaseBinaryCache=true
           EOF
-          cat "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
-
-      - name: Cache Kotlin Native
-        uses: actions/cache@v4
-        with:
-          path: ~/.konan
-          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/*.gradle.kts', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'shared/src/iosMain/cinterop/**') }}
-          restore-keys: |
-            konan-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Validate resources and iOS build scripts
         run: |
