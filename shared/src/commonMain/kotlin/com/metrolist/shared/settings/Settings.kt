@@ -541,7 +541,7 @@ class Settings(
     var crossfadeDuration by preference(10f)
     var crossfadeGapless by preference(true)
     var vocalControlEnabled by preference(true)
-    var vocalControlDefaultLevel by preference(0.15f)
+    var vocalControlDefaultLevel by preference(0.0f)
     var autoMixEnabled by preference(AutoMixEnabledKey, false)
     var autoMixPreset by preference(AutoMixPresetKey, "AUTO")
     var autoMixBars by preference(AutoMixBarsKey, 4)
