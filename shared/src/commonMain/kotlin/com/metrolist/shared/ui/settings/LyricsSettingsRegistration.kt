@@ -189,6 +189,12 @@ internal fun SettingsUiRegistryBuilder.registerLyricsSettings(host: SharedSettin
                 steps = 19,
                 enabled = settings.lyricsFrostedArtworkBackground,
             ) { settings.lyricsFrostedArtworkBlur = it.coerceIn(0f, 1f) }
+            switch(
+                id = "artworkAutoCenter",
+                title = stringResource(Res.string.artwork_auto_center),
+                description = stringResource(Res.string.artwork_auto_center_desc),
+                checked = settings.artworkAutoCenter,
+            ) { settings.artworkAutoCenter = it }
             val colorChoices =
                 listOf(
                     SettingsChoice("Theme", stringResource(Res.string.lyrics_color_follow_theme)),

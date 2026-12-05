@@ -138,6 +138,7 @@ internal fun List<SettingsGroupRegistration>.prioritized(page: SettingsPageId): 
                         "lyricsFrostedArtworkBackground",
                         "lyricsFrostedArtworkTransparency",
                         "lyricsFrostedArtworkBlur",
+                        "artworkAutoCenter",
                         "lyricsTextSize",
                         "lyricsColor",
                         "lyricsAnimation",

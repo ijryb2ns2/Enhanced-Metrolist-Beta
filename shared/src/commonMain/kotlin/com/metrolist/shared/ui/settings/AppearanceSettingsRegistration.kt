@@ -813,6 +813,12 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                     steps = 19,
                     enabled = settings.lyricsFrostedArtworkBackground,
                 ) { settings.lyricsFrostedArtworkBlur = it.coerceIn(0f, 1f) }
+                switch(
+                    id = "artworkAutoCenter",
+                    title = stringResource(Res.string.artwork_auto_center),
+                    description = stringResource(Res.string.artwork_auto_center_desc),
+                    checked = settings.artworkAutoCenter,
+                ) { settings.artworkAutoCenter = it }
             }
             group("progress", stringResource(Res.string.progress_bar)) {
                 choice(

@@ -178,48 +178,86 @@ internal fun CrispGlassArtworkImage(
     crossfade: Boolean = true,
     alignment: Alignment = Alignment.Center,
     saturation: Float = 1f,
+    smartMetrics: ArtworkSmartMetrics? = null,
+    autoCenter: Boolean = Settings.shared.artworkAutoCenter,
 ) {
     val resolvedUrl = highResArtworkUrl(thumbnailUrl)
+    val useAutoCenter = autoCenter && smartMetrics != null
+    val animatedFocalX by animateFloatAsState(
+        targetValue = if (useAutoCenter) smartMetrics.focalX else 0.5f,
+        animationSpec = tween(340),
+        label = "glassArtworkFocalX",
+    )
+    val animatedFocalY by animateFloatAsState(
+        targetValue = if (useAutoCenter) smartMetrics.focalY else 0.5f,
+        animationSpec = tween(340),
+        label = "glassArtworkFocalY",
+    )
     if (supportsNativeBlur()) {
         val applyBlur = blurRadiusPx > 0.5f
         val blurOverscanScale = if (applyBlur) (1f + (blurRadiusPx / 900f).coerceIn(0.01f, 0.05f)) else 1f
-        val drawLayer: @Composable (String?) -> Unit = { url ->
-            if (!url.isNullOrBlank()) {
-                AsyncImage(
-                    url = url,
-                    previewUrl = thumbnailUrl.takeIf { it != url },
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    alignment = alignment,
-                    saturation = saturation,
-                    modifier =
-                        Modifier
-                            .fillMaxSize()
-                            .then(
-                                if (applyBlur) {
-                                    Modifier
-                                        .graphicsLayer {
-                                            scaleX = blurOverscanScale
-                                            scaleY = blurOverscanScale
-                                        }.nativeBlurCompat(blurRadiusPx, enabled = true)
-                                } else {
-                                    Modifier
-                                },
-                            ),
+        BoxWithConstraints(modifier = modifier.clipToBounds()) {
+            val transform =
+                computeArtworkAutoCenterTransform(
+                    focalX = animatedFocalX,
+                    focalY = animatedFocalY,
+                    imageAspectRatio = smartMetrics?.aspectRatio ?: 1f,
+                    viewWidth = constraints.maxWidth.toFloat(),
+                    viewHeight = constraints.maxHeight.toFloat(),
+                    enabled = useAutoCenter,
                 )
+            val resolvedAlignment =
+                if (useAutoCenter) {
+                    BiasAlignment(transform.biasX, transform.biasY)
+                } else {
+                    alignment
+                }
+            val totalScale = transform.zoom * blurOverscanScale
+            val needsLayerTransform = applyBlur || totalScale > 1.001f || transform.panFractionX != 0f || transform.panFractionY != 0f
+            val drawLayer: @Composable (String?) -> Unit = { url ->
+                if (!url.isNullOrBlank()) {
+                    AsyncImage(
+                        url = url,
+                        previewUrl = thumbnailUrl.takeIf { it != url },
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        alignment = resolvedAlignment,
+                        saturation = saturation,
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .then(
+                                    if (needsLayerTransform) {
+                                        Modifier
+                                            .graphicsLayer {
+                                                scaleX = totalScale
+                                                scaleY = totalScale
+                                                translationX = transform.panFractionX * size.width
+                                                translationY = transform.panFractionY * size.height
+                                            }.then(
+                                                if (applyBlur) {
+                                                    Modifier.nativeBlurCompat(blurRadiusPx, enabled = true)
+                                                } else {
+                                                    Modifier
+                                                },
+                                            )
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
+                    )
+                }
             }
-        }
-        if (crossfade) {
-            Crossfade(
-                targetState = resolvedUrl,
-                modifier = modifier.clipToBounds(),
-                animationSpec = tween(260),
-                label = "glassArtworkCrossfade",
-            ) { url ->
-                drawLayer(url)
-            }
-        } else {
-            Box(modifier = modifier.clipToBounds()) {
+            if (crossfade) {
+                Crossfade(
+                    targetState = resolvedUrl,
+                    modifier = Modifier.fillMaxSize(),
+                    animationSpec = tween(260),
+                    label = "glassArtworkCrossfade",
+                ) { url ->
+                    drawLayer(url)
+                }
+            } else {
                 drawLayer(resolvedUrl)
             }
         }
@@ -278,27 +316,15 @@ fun AppArtworkBackdrop(
         )
 
     val metrics = rememberArtworkSmartMetrics(thumbnailUrl)
-    val animatedVerticalBias by animateFloatAsState(
-        targetValue = metrics.landscapeVerticalBias,
-        animationSpec = tween(320),
-        label = "appBackdropVerticalBias",
-    )
 
-    BoxWithConstraints(modifier = modifier.background(surface)) {
-        val isWide = maxWidth > maxHeight
-        val smartAlignment =
-            if (isWide) {
-                BiasAlignment(0f, animatedVerticalBias)
-            } else {
-                BiasAlignment(0f, -0.15f)
-            }
+    Box(modifier = modifier.background(surface)) {
         CrispGlassArtworkImage(
             thumbnailUrl = thumbnailUrl,
             blurRadiusPx = blurRadiusPx,
             modifier = Modifier.fillMaxSize(),
             crossfade = true,
-            alignment = smartAlignment,
             saturation = 1.06f,
+            smartMetrics = metrics,
         )
         Box(
             modifier =
@@ -374,27 +400,15 @@ fun AlbumArtworkBackdrop(
             1f to Color.White.copy(alpha = sheen * 0.65f),
         )
     val metrics = rememberArtworkSmartMetrics(thumbnailUrl)
-    val animatedVerticalBias by animateFloatAsState(
-        targetValue = metrics.landscapeVerticalBias,
-        animationSpec = tween(320),
-        label = "albumBackdropVerticalBias",
-    )
 
-    BoxWithConstraints(modifier = modifier.background(surface)) {
-        val isWide = maxWidth > maxHeight
-        val smartAlignment =
-            if (isWide) {
-                BiasAlignment(0f, animatedVerticalBias)
-            } else {
-                BiasAlignment(0f, -0.15f)
-            }
+    Box(modifier = modifier.background(surface)) {
         CrispGlassArtworkImage(
             thumbnailUrl = thumbnailUrl,
             blurRadiusPx = blurRadiusPx,
             modifier = Modifier.fillMaxSize(),
             crossfade = true,
-            alignment = smartAlignment,
             saturation = 1.08f,
+            smartMetrics = metrics,
         )
         Box(
             modifier =

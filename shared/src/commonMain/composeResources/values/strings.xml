@@ -5963,4 +5963,6 @@
     <string name="vocal_control_karaoke">Karaoke</string>
     <string name="vocal_control_original">Original</string>
     <string name="vocal_control_percent">Vocals %1$d%</string>
+    <string name="artwork_auto_center">Auto-center background subject</string>
+    <string name="artwork_auto_center_desc">Automatically detect faces or main subjects on album artwork and align them to the center</string>
 </resources>

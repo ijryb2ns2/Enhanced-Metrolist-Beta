@@ -399,6 +399,7 @@ class Settings(
     var lyricsFrostedArtworkBackground by preference(LyricsFrostedArtworkBackgroundKey, true)
     var lyricsFrostedArtworkTransparency by preference(LyricsFrostedArtworkTransparencyKey, 0.62f)
     var lyricsFrostedArtworkBlur by preference(LyricsFrostedArtworkBlurKey, 0.30f)
+    var artworkAutoCenter by preference(true)
     var themeMode by preference(ThemeMode.AUTO)
     var autoPureBlack by preference(AutoPureBlackKey, false)
     var selectedThemeColor by preference(0L)
