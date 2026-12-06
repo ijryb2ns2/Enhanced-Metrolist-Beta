@@ -676,6 +676,14 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                         steps = 14,
                         enabled = settings.artistHeroVideoPreview,
                     ) { settings.artistHeroMvSeconds = it.roundToInt().coerceIn(5, 20) }
+                    custom(
+                        id = "artistHeroPick",
+                        title = stringResource(Res.string.artist_hero_pick_row),
+                        description = stringResource(Res.string.artist_hero_pick_row_desc),
+                        enabled = settings.artistHeroVideoPreview,
+                    ) {
+                        ArtistHeroPreviewPicker()
+                    }
                 }
                 if (host.platform != SettingsPlatform.DESKTOP) {
                     switch(
