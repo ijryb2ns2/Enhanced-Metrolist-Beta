@@ -1512,7 +1512,7 @@ fun PlayerScreen(
                                 ),
                             )
                         }
-                        if (currentSong != null) {
+                        if (currentSong != null && Settings.shared.autoMixEnabled) {
                             add(
                                 PlayerMenuAction(
                                     icon = MetrolistIcons.Outlined.AutoAwesome,
@@ -3540,7 +3540,9 @@ fun PlayerScreen(
                         platform.SongDetailsSheet(viewModel = viewModel, onDismiss = { showSongDetails = false })
                     }
 
-                    PopupVisibility(visible = showAutoMixEditor && currentSong != null) {
+                    // The dual-waveform transition deck belongs to AutoMix; keep it unmounted
+                    // while the feature is off so no waveform UI can surface.
+                    PopupVisibility(visible = showAutoMixEditor && currentSong != null && Settings.shared.autoMixEnabled) {
                         currentSong?.let { outgoing ->
                             val previewProgress = playerConnection?.autoMixPreviewProgress?.collectAsState()?.value
                             val previewLoading = playerConnection?.autoMixPreviewLoading?.collectAsState()?.value ?: false

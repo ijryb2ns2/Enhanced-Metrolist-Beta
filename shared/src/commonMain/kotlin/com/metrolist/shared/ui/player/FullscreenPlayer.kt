@@ -1042,7 +1042,7 @@ private fun AppleStyleSplitControls(
             Modifier.align(Alignment.TopEnd).padding(top = 14.dp, end = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (onShowAutoMixEditor != null) {
+            if (onShowAutoMixEditor != null && Settings.shared.autoMixEnabled) {
                 PlayerCircleButton(onClick = onShowAutoMixEditor, background = chipBackground) {
                     Icon(
                         MetrolistIcons.Outlined.AutoAwesome,

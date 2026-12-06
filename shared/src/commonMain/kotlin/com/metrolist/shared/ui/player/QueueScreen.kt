@@ -1571,7 +1571,7 @@ private fun TrackItem(
                 }
             }
 
-            if (showAutoMixMarker && onAutoMixClick != null) {
+            if (showAutoMixMarker && onAutoMixClick != null && Settings.shared.autoMixEnabled) {
                 AutoMixMarkerPill(onClick = onAutoMixClick)
                 Spacer(modifier = Modifier.width(2.dp))
             }

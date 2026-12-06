@@ -454,6 +454,14 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                     description = stringResource(Res.string.appearance_floating_bottom_nav_description),
                     checked = settings.floatingNavBar,
                 ) { settings.floatingNavBar = it }
+                // The pill bar auto-hides on phones and tablets alike, so the switch must not be
+                // Android-only; its description documents the top-edge tap that brings the bar back.
+                switch(
+                    id = "hideTopPillBar",
+                    title = stringResource(Res.string.hide_top_pill_bar),
+                    description = stringResource(Res.string.hide_top_pill_bar_desc),
+                    checked = settings.hideTopPillBar,
+                ) { settings.hideTopPillBar = it }
                 if (host.platform == SettingsPlatform.ANDROID) {
                     switch(
                         id = "floatingTopBar",
@@ -461,12 +469,6 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                         description = stringResource(Res.string.appearance_floating_top_bar_description),
                         checked = settings.floatingTopBar,
                     ) { settings.floatingTopBar = it }
-                    switch(
-                        id = "hideTopPillBar",
-                        title = stringResource(Res.string.hide_top_pill_bar),
-                        description = stringResource(Res.string.hide_top_pill_bar_desc),
-                        checked = settings.hideTopPillBar,
-                    ) { settings.hideTopPillBar = it }
                 }
                 if (host.platform == SettingsPlatform.ANDROID) {
                     switch(

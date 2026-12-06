@@ -61,6 +61,7 @@ import com.metrolist.shared.generated.resources.volume
 import com.metrolist.shared.model.RepeatMode
 import com.metrolist.shared.playback.LocalPlayerSession
 import com.metrolist.shared.playback.SleepTimerState
+import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.LocalIsTv
 import com.metrolist.shared.ui.components.PlayerConnectedButtonGroup
 import com.metrolist.shared.ui.components.focusOutline
@@ -293,7 +294,8 @@ internal fun PlayerBottomControls(
                     }
                 }
 
-                if (onAutoMixClick != null) {
+                // AutoMix chrome stays out of the way while the feature is switched off.
+                if (onAutoMixClick != null && Settings.shared.autoMixEnabled) {
                     IconButton(
                         onClick = {
                             hapticManager.perform(HapticEvent.PRESS)

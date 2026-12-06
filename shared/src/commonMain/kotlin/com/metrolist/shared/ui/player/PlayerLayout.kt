@@ -785,7 +785,7 @@ internal fun TabletPlayerContent(
                             iconTint = controlColor,
                         )
 
-                        if (onShowAutoMixEditor != null) {
+                        if (onShowAutoMixEditor != null && Settings.shared.autoMixEnabled) {
                             IconButton(
                                 onClick = {
                                     hapticManager.perform(HapticEvent.PRESS)
@@ -1479,7 +1479,7 @@ internal fun LandscapePlayerContent(
                         )
 
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (onShowAutoMixEditor != null) {
+                            if (onShowAutoMixEditor != null && Settings.shared.autoMixEnabled) {
                                 IconButton(
                                     onClick = {
                                         hapticManager.perform(HapticEvent.PRESS)
