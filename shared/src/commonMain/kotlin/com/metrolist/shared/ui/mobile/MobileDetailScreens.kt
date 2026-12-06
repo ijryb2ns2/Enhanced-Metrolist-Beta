@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -90,6 +91,7 @@ import com.metrolist.shared.model.sortedForPlaylist
 import com.metrolist.shared.model.toSongItem
 import com.metrolist.shared.model.withDownloadsPlayable
 import com.metrolist.shared.playback.LocalPlayerSession
+import com.metrolist.shared.playback.PlayerSession
 import com.metrolist.shared.playback.fullArtistShelfQueue
 import com.metrolist.shared.playlist.PlaylistChanges
 import com.metrolist.shared.playlist.addSongToStoredPlaylist
@@ -121,6 +123,7 @@ import com.metrolist.shared.ui.navigation.AdaptiveWidthBreakpoint
 import com.metrolist.shared.ui.navigation.navigationPopupSource
 import com.metrolist.shared.ui.navigation.widthBreakpoint
 import com.metrolist.shared.ui.playback.PlaybackController
+import com.metrolist.shared.ui.playback.PlaybackUiState
 import com.metrolist.shared.ui.playback.listState
 import com.metrolist.shared.ui.player.AnimatedCoverVideo
 import com.metrolist.shared.ui.screens.AboutArtistContent
@@ -421,41 +424,93 @@ internal fun MobileArtistScreen(
             animationSpec = tween(600),
             label = "heroCanvasAlpha",
         )
+    var heroMvActive by remember(artistId) { mutableStateOf(false) }
+    var heroMvEnding by remember(artistId) { mutableStateOf(false) }
+    val heroMvAlpha by
+        animateFloatAsState(
+            if (heroMvActive && !heroMvEnding) 1f else 0f,
+            animationSpec = tween(600),
+            label = "heroMvAlpha",
+        )
+    val heroSkipSignals = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
+    val heroPreviewSession = LocalPlayerSession.current
+    val heroCanvasUrlNow = heroCanvasUrl
     val latestPage = rememberUpdatedState(page)
     LaunchedEffect(artistId, heroPreviewEnabled) {
         heroCanvasUrl = null
         heroCanvasReady = false
         heroCanvasFailed = false
+        heroMvActive = false
+        heroMvEnding = false
         if (!heroPreviewEnabled) return@LaunchedEffect
         val artistName = artist?.title ?: fallbackTitle ?: return@LaunchedEffect
-        withTimeoutOrNull(15_000) {
-            var songs: List<SongItem> = emptyList()
-            while (songs.isEmpty()) {
-                songs =
-                    latestPage.value
-                        ?.sections
-                        ?.values
-                        ?.flatten()
-                        ?.filterIsInstance<SongItem>()
-                        ?.distinctBy { it.id }
-                        .orEmpty()
-                if (songs.isEmpty()) delay(300)
-            }
-            for (song in songs.take(10)) {
-                val result =
-                    heroCanvasService.fetchAnimatedCover(
-                        title = song.title,
-                        artist = artistName,
-                        album = song.album?.name,
-                        explicit = song.isExplicit,
-                        resolution = AnimatedCoverResolution.ORIGINAL,
-                    )
-                val url = result?.url?.takeIf(String::isNotBlank)
-                if (url != null) {
-                    heroCanvasUrl = url
-                    return@withTimeoutOrNull
+        val songs =
+            withTimeoutOrNull(15_000) {
+                var list: List<SongItem> = emptyList()
+                while (list.isEmpty()) {
+                    list =
+                        latestPage.value
+                            ?.sections
+                            ?.values
+                            ?.flatten()
+                            ?.filterIsInstance<SongItem>()
+                            ?.distinctBy { it.id }
+                            .orEmpty()
+                    if (list.isEmpty()) delay(300)
                 }
+                list
+            } ?: return@LaunchedEffect
+        for (song in songs.take(10)) {
+            val result =
+                heroCanvasService.fetchAnimatedCover(
+                    title = song.title,
+                    artist = artistName,
+                    album = song.album?.name,
+                    explicit = song.isExplicit,
+                    resolution = AnimatedCoverResolution.ORIGINAL,
+                )
+            val url = result?.url?.takeIf(String::isNotBlank)
+            if (url != null) {
+                // Spotify Canvas wins: it simply loops in the hero, no skip control, no timer.
+                heroCanvasUrl = url
+                return@LaunchedEffect
             }
+        }
+        // No canvas anywhere: highlight the chorus of the artist's most popular MV for 10-15s.
+        val session = heroPreviewSession ?: return@LaunchedEffect
+        val mv = songs.firstOrNull { it.isOfficialMusicVideo } ?: songs.firstOrNull { it.isVideoSong }
+        if (mv == null) return@LaunchedEffect
+        val before = playbackController.state.value
+        playbackController.play(mv, listOf(mv))
+        session.setVideoMode(true)
+        val started =
+            withTimeoutOrNull(8_000) {
+                var ok = false
+                while (!ok) {
+                    ok = session.isPlaying.value && session.currentSong.value?.id == mv.id
+                    if (!ok) delay(200)
+                }
+                true
+            } != null
+        if (!started) {
+            session.setVideoMode(false)
+            restoreHeroPreviewPlayback(playbackController, session, before)
+            return@LaunchedEffect
+        }
+        val durationSec = mv.duration ?: (session.duration.value / 1000).takeIf { it > 0 } ?: 0L
+        val chorusMs = (durationSec * 35 / 100).coerceIn(20, 75) * 1000
+        session.seekTo(chorusMs)
+        heroMvActive = true
+        try {
+            // 12s sits inside the requested 10-15s window; the skip button ends it earlier.
+            withTimeoutOrNull(12_000) { heroSkipSignals.first() }
+            heroMvEnding = true
+            delay(650)
+        } finally {
+            heroMvActive = false
+            heroMvEnding = false
+            session.setVideoMode(false)
+            restoreHeroPreviewPlayback(playbackController, session, before)
         }
     }
 
@@ -543,23 +598,72 @@ internal fun MobileArtistScreen(
                 allSongs.firstOrNull { !it.isUnavailable }?.let { playbackController.startRadio(it) }
             },
             headerVideoLayer =
-                heroCanvasUrl
-                    ?.takeUnless { heroCanvasFailed }
-                    ?.let { url ->
-                        { heroModifier: Modifier ->
-                            AnimatedCoverVideo(
-                                url = url,
-                                playing = true,
-                                onReadyChanged = { heroCanvasReady = it },
-                                onError = { heroCanvasFailed = true },
-                                modifier = heroModifier.graphicsLayer { alpha = heroCanvasAlpha },
+                when {
+                    heroMvActive || heroMvAlpha > 0.01f -> { heroModifier: Modifier ->
+                        Box(modifier = heroModifier.graphicsLayer { alpha = heroMvAlpha }) {
+                            MobileMusicVideoSurface(
+                                modifier = Modifier.fillMaxSize(),
+                                cornerRadius = 0.dp,
+                                fillContainer = true,
+                                showControls = false,
+                                onFullscreenClick = null,
                             )
+                            if (heroMvActive) {
+                                IconButton(
+                                    onClick = { heroSkipSignals.tryEmit(Unit) },
+                                    modifier =
+                                        Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(10.dp)
+                                            .size(40.dp)
+                                            .background(Color.Black.copy(alpha = 0.35f), CircleShape),
+                                    shapes = IconButtonDefaults.shapes(),
+                                ) {
+                                    Icon(
+                                        imageVector = MetrolistIcons.Rounded.SkipNext,
+                                        contentDescription = stringResource(Res.string.skip),
+                                        tint = Color.White,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
+                            }
                         }
-                    },
+                    }
+
+                    heroCanvasUrlNow != null && !heroCanvasFailed -> { heroModifier: Modifier ->
+                        AnimatedCoverVideo(
+                            url = heroCanvasUrlNow,
+                            playing = true,
+                            onReadyChanged = { heroCanvasReady = it },
+                            onError = { heroCanvasFailed = true },
+                            modifier = heroModifier.graphicsLayer { alpha = heroCanvasAlpha },
+                        )
+                    }
+
+                    else -> null
+                },
             contentPadding = PaddingValues(bottom = 88.dp),
             modifier = modifier.fillMaxSize(),
         )
     }
+}
+
+// The MV highlight borrows the session, so hand the previous song, queue, shuffle state and
+// position back exactly as they were once the highlight ends or the page goes away.
+private fun restoreHeroPreviewPlayback(
+    controller: PlaybackController,
+    session: PlayerSession,
+    before: PlaybackUiState,
+) {
+    val prev = before.currentSong
+    if (prev == null) {
+        if (controller.state.value.isPlaying) session.togglePlayPause()
+        return
+    }
+    controller.play(prev, before.queue.ifEmpty { listOf(prev) })
+    if (before.isShuffled != controller.state.value.isShuffled) controller.toggleShuffle()
+    session.seekTo(before.positionMs)
+    if (!before.isPlaying && controller.state.value.isPlaying) session.togglePlayPause()
 }
 
 @Composable
