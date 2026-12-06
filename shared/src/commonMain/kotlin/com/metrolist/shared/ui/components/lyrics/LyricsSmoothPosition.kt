@@ -89,6 +89,18 @@ fun rememberSmoothLyricsPositionState(
             songId = songId,
         ).collect { smoothPosition.longValue = it }
     }
+    // Watchdog: mirrors the deadline-path watchdog; a stranded clock resyncs from the live
+    // reader instead of leaving the words frozen until the next track.
+    LaunchedEffect(enabled, isPlaying, isBuffering, songId, hasLiveReader) {
+        if (!enabled || !isPlaying || isBuffering || !hasLiveReader) return@LaunchedEffect
+        while (true) {
+            delay(LYRICS_POSITION_WATCHDOG_INTERVAL_MS)
+            val live = readPosition?.invoke()?.coerceAtLeast(0L) ?: continue
+            if (abs(live - smoothPosition.longValue) > LYRICS_POSITION_WATCHDOG_DRIFT_MS) {
+                smoothPosition.longValue = live
+            }
+        }
+    }
     return smoothPosition
 }
 
@@ -258,6 +270,8 @@ internal fun advanceSmoothPlaybackPosition(
         .coerceIn(0.0, maxPosition.coerceAtLeast(0L).toDouble())
 
 internal const val DEFAULT_PLAYBACK_DISCONTINUITY_TOLERANCE_MS = 300L
+internal const val LYRICS_POSITION_WATCHDOG_INTERVAL_MS = 250L
+internal const val LYRICS_POSITION_WATCHDOG_DRIFT_MS = 700L
 internal const val CAST_PLAYBACK_DISCONTINUITY_TOLERANCE_MS = 1_500L
 
 internal fun isPlaybackPositionDiscontinuity(

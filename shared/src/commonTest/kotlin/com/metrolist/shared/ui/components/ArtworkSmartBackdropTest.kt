@@ -1,10 +1,7 @@
 package com.metrolist.shared.ui.components
 
-import com.metrolist.shared.ui.utils.AppDeviceType
-import com.metrolist.shared.ui.utils.isAppleMobile
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ArtworkSmartBackdropTest {
@@ -140,18 +137,6 @@ class ArtworkSmartBackdropTest {
 
         assertTrue(transform.zoom > 1.1f)
         assertEquals(0.5f, focalXAfterLayerTransform, absoluteTolerance = 0.005f)
-    }
-
-    @Test
-    fun appleMobileAppBackdropUsesALighterBlurAtTheDefaultSetting() {
-        val iphone = backdropProfileFor(AppDeviceType.IPHONE, transparency = 0.8f, blurStrength = 0.2f)
-        val ipad = backdropProfileFor(AppDeviceType.IPAD, transparency = 0.8f, blurStrength = 0.2f)
-
-        assertTrue(AppDeviceType.IPHONE.isAppleMobile)
-        assertTrue(AppDeviceType.IPAD.isAppleMobile)
-        assertFalse(AppDeviceType.ANDROID.isAppleMobile)
-        assertTrue(iphone.blurRadius.value < 2f)
-        assertEquals(iphone.blurRadius, ipad.blurRadius)
     }
 
     @Test

@@ -9,6 +9,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -18,30 +19,51 @@ fun GroupedListItem(
     modifier: Modifier = Modifier,
     isSelected: Boolean = false,
     isCurrent: Boolean = false,
+    cardStyle: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val topRadius = if (index == 0) 16.dp else 4.dp
     val bottomRadius = if (index == count - 1) 16.dp else 4.dp
+    val cardShape = RoundedCornerShape(14.dp)
 
     val colors =
         animateCurrentSongColors(
             isCurrent = isCurrent,
-            container = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+            container =
+                when {
+                    isSelected -> MaterialTheme.colorScheme.primaryContainer
+                    cardStyle -> MaterialTheme.colorScheme.surfaceContainerLow
+                    else -> MaterialTheme.colorScheme.surfaceContainer
+                },
         )
 
-    Box(modifier.padding(bottom = if (index < count - 1) 3.dp else 0.dp)) {
+    val gap =
+        when {
+            cardStyle -> 8.dp
+            index < count - 1 -> 3.dp
+            else -> 0.dp
+        }
+    Box(modifier.padding(bottom = gap)) {
         Surface(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = if (cardStyle) Modifier.fillMaxWidth().shadow(1.5.dp, cardShape) else Modifier.fillMaxWidth(),
             shape =
-                if (isCurrent) {
-                    CircleShape
-                } else {
-                    RoundedCornerShape(
-                        topStart = topRadius,
-                        topEnd = topRadius,
-                        bottomStart = bottomRadius,
-                        bottomEnd = bottomRadius,
-                    )
+                when {
+                    cardStyle -> {
+                        cardShape
+                    }
+
+                    isCurrent -> {
+                        CircleShape
+                    }
+
+                    else -> {
+                        RoundedCornerShape(
+                            topStart = topRadius,
+                            topEnd = topRadius,
+                            bottomStart = bottomRadius,
+                            bottomEnd = bottomRadius,
+                        )
+                    }
                 },
             color = colors.container,
             content = content,

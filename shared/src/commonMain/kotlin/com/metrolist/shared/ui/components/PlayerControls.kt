@@ -9,6 +9,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -150,6 +151,8 @@ fun PlayerPrimaryControls(
     centerButtonContentColor: Color = MaterialTheme.colorScheme.onPrimary,
     useRoundedRect: Boolean = false,
     playPauseFocusRequester: FocusRequester? = null,
+    // Apple Music / Spotify style: bare transport glyphs, no tonal pills and no labels.
+    plainGlyphs: Boolean = false,
     previousText: String = stringResource(Res.string.previous),
     nextText: String = stringResource(Res.string.next),
     showLoadingIndicator: Boolean = true,
@@ -231,6 +234,81 @@ fun PlayerPrimaryControls(
     val iconSize = if (isCompact) 20.dp else 24.dp
     val loadingText = stringResource(Res.string.loading)
 
+    if (plainGlyphs && !LocalIsTv.current) {
+        val plainCompact = buttonHeight < 48.dp
+        val sideBox = if (plainCompact) 40.dp else 52.dp
+        val sideGlyph = if (plainCompact) 26.dp else 34.dp
+        val playBox = if (plainCompact) 52.dp else 68.dp
+        val playGlyph = if (plainCompact) 30.dp else 44.dp
+        Row(
+            modifier = modifier.wrapContentWidth(Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (plainCompact) 24.dp else 40.dp),
+        ) {
+            Box(
+                modifier =
+                    Modifier
+                        .size(sideBox)
+                        .clickable(enabled = onSkipPrevious != null) { onSkipPrevious?.invoke() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = MetrolistIcons.Outlined.FastForward,
+                    contentDescription = previousText,
+                    modifier =
+                        Modifier
+                            .size(sideGlyph)
+                            .graphicsLayer { scaleX = -1f },
+                )
+            }
+            Box(
+                modifier =
+                    Modifier
+                        .size(playBox)
+                        .then(
+                            if (playPauseFocusRequester != null) {
+                                Modifier.focusRequester(playPauseFocusRequester)
+                            } else {
+                                Modifier
+                            },
+                        ).clickable {
+                            haptics.toggle(!isPlaying)
+                            onTogglePlay()
+                        },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (isLoading && showLoadingIndicator) {
+                    LoadingIndicator(
+                        modifier =
+                            Modifier.size(if (plainCompact) 22.dp else 30.dp).semantics {
+                                contentDescription = loadingText
+                            },
+                        color = LocalContentColor.current,
+                    )
+                } else {
+                    Icon(
+                        if (isPlaying) MetrolistIcons.Filled.Pause else MetrolistIcons.Filled.PlayArrow,
+                        if (isPlaying) pauseText else playText,
+                        modifier = Modifier.size(playGlyph),
+                    )
+                }
+            }
+            Box(
+                modifier =
+                    Modifier
+                        .size(sideBox)
+                        .clickable(enabled = onSkipNext != null) { onSkipNext?.invoke() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = MetrolistIcons.Outlined.FastForward,
+                    contentDescription = nextText,
+                    modifier = Modifier.size(sideGlyph),
+                )
+            }
+        }
+        return
+    }
     Row(
         modifier = modifier.wrapContentWidth(Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,

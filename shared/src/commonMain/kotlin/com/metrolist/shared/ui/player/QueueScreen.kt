@@ -18,6 +18,7 @@ import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -118,6 +119,8 @@ import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.action_download
 import com.metrolist.shared.generated.resources.action_like
 import com.metrolist.shared.generated.resources.add_to_playlist
+import com.metrolist.shared.generated.resources.automix_badge
+import com.metrolist.shared.generated.resources.automix_edit_transition
 import com.metrolist.shared.generated.resources.clear_selection
 import com.metrolist.shared.generated.resources.collapse
 import com.metrolist.shared.generated.resources.delete
@@ -393,6 +396,7 @@ fun QueueScreen(
     session: QueueSession? = null,
     isDesktopPanel: Boolean = false,
     headerActions: @Composable RowScope.() -> Unit = {},
+    onAutoMixClick: (() -> Unit)? = null,
 ) {
     val lazyListState = session?.listState ?: rememberLazyListState()
     val hapticManager = rememberMetrolistHaptics()
@@ -429,6 +433,15 @@ fun QueueScreen(
     val showReorderHandleSpace = !isTv && isUnlocked && canControlPlayback
     val navigationBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val allTracks = remember(state.tracks, state.suggestedTracks) { state.tracks + state.suggestedTracks }
+    // The row right after the current one is where the AutoMix transition into the next track starts.
+    val nextEntryKey =
+        remember(state.tracks, state.currentEntryKey) {
+            val currentIndex = state.tracks.indexOfFirst { it.entryKey == state.currentEntryKey }
+            state.tracks
+                .getOrNull(currentIndex + 1)
+                .takeIf { currentIndex >= 0 }
+                ?.entryKey
+        }
     val queueSelectionActions =
         if (hasSelection) {
             listOfNotNull(
@@ -739,6 +752,8 @@ fun QueueScreen(
                                         showReorderHandleSpace = showReorderHandleSpace,
                                         isMoving = grabbed,
                                         movementMode = isTv && tvMovement.enabled,
+                                        showAutoMixMarker = onAutoMixClick != null && track.entryKey == nextEntryKey,
+                                        onAutoMixClick = onAutoMixClick,
                                         modifier =
                                             Modifier
                                                 .focusRequester(rowFocusRequester)
@@ -1343,6 +1358,8 @@ private fun TrackItem(
     onMoveDown: (() -> Unit)? = null,
     onMoveToTop: (() -> Unit)? = null,
     onMoveToBottom: (() -> Unit)? = null,
+    showAutoMixMarker: Boolean = false,
+    onAutoMixClick: (() -> Unit)? = null,
 ) {
     val hapticManager = rememberMetrolistHaptics()
     val interactionSource = remember { MutableInteractionSource() }
@@ -1554,6 +1571,11 @@ private fun TrackItem(
                 }
             }
 
+            if (showAutoMixMarker && onAutoMixClick != null && Settings.shared.autoMixEnabled) {
+                AutoMixMarkerPill(onClick = onAutoMixClick)
+                Spacer(modifier = Modifier.width(2.dp))
+            }
+
             if (showSelectionCheckbox || isSelected) {
                 Box(
                     modifier = Modifier.size(40.dp),
@@ -1580,6 +1602,43 @@ private fun TrackItem(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun AutoMixMarkerPill(onClick: () -> Unit) {
+    val hapticManager = rememberMetrolistHaptics()
+    val isEnabled = Settings.shared.autoMixEnabled
+    val containerColor =
+        if (isEnabled) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest
+    val contentColor =
+        if (isEnabled) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+    val description = stringResource(Res.string.automix_edit_transition)
+    Row(
+        modifier =
+            Modifier
+                .clip(CircleShape)
+                .background(containerColor)
+                .clickable {
+                    hapticManager.perform(HapticEvent.PRESS)
+                    onClick()
+                }.semantics { contentDescription = description }
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(
+            imageVector = MetrolistIcons.Outlined.AutoAwesome,
+            contentDescription = null,
+            tint = contentColor,
+            modifier = Modifier.size(14.dp),
+        )
+        Text(
+            text = stringResource(Res.string.automix_badge),
+            style = MaterialTheme.typography.labelSmall,
+            color = contentColor,
+            maxLines = 1,
+        )
     }
 }
 
@@ -1671,6 +1730,7 @@ fun QueueScreen(
     nestedScrollConnection: NestedScrollConnection? = null,
     backHandlerEnabled: Boolean = true,
     handleDismissalBack: Boolean = true,
+    onAutoMixClick: (() -> Unit)? = null,
 ) {
     val uiState by viewModel.uiState.collectAsState()
     var selectedEntryKeys by session::selectedEntryKeys
@@ -1959,6 +2019,7 @@ fun QueueScreen(
         handleDismissalBack = handleDismissalBack,
         reorderEnabled = !awaitingReorder,
         snackbarHostState = snackbarHostState,
+        onAutoMixClick = onAutoMixClick,
     )
 
     val menuEntryKey = trackMenuEntryKey

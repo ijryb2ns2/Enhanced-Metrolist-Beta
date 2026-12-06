@@ -15,6 +15,7 @@ import com.metrolist.shared.api.artwork.AnimatedArtworkDownloadPlan
 import com.metrolist.shared.api.artwork.MAX_ANIMATED_ARTWORK_VIDEO_BYTES
 import com.metrolist.shared.api.artwork.isSupportedMp4SegmentUrl
 import com.metrolist.shared.api.artwork.isTrustedAnimatedArtworkUrl
+import com.metrolist.shared.api.artwork.isTrustedCanvasVideoUrl
 import com.metrolist.shared.api.artwork.isValidAnimatedArtworkRangeResponse
 import com.metrolist.shared.api.artwork.parseAnimatedArtworkMediaPlaylist
 import com.metrolist.shared.network.readTextLimited
@@ -200,6 +201,9 @@ internal object IosNowPlayingAnimatedArtworkCache {
                 activeIds.forEach { id ->
                     add(fileNameForArtworkId(id))
                     add(remuxedFileNameForArtworkId(id))
+                    val stem = fileNameForArtworkId(id).removeSuffix(".mp4")
+                    add("$stem.1x1.crop.mp4")
+                    add("$stem.3x4.crop.mp4")
                 }
             }
     }
@@ -227,7 +231,7 @@ internal object IosNowPlayingAnimatedArtworkCache {
         sourceUrl: String,
         httpClient: HttpClient = GlobalYouTube.client,
     ): String? {
-        if (!isTrustedAnimatedArtworkUrl(sourceUrl)) return null
+        if (!isDownloadableArtworkVideoUrl(sourceUrl)) return null
         val fileName = fileNameForArtworkId(artworkId)
         val destination = "$directory/$fileName"
 
@@ -378,7 +382,9 @@ internal object IosNowPlayingAnimatedArtworkCache {
         sourceUrl: String,
         httpClient: HttpClient,
     ): AnimatedArtworkDownloadPlan? {
-        if (!isTrustedAnimatedArtworkUrl(sourceUrl)) return null
+        if (!isDownloadableArtworkVideoUrl(sourceUrl)) return null
+        // Spotify Canvas videos are progressive MP4s on scdn.co: single GET, no media playlist.
+        if (isTrustedCanvasVideoUrl(sourceUrl)) return AnimatedArtworkDownloadPlan.SingleFile(sourceUrl)
         val path =
             try {
                 URLBuilder()
@@ -407,7 +413,7 @@ internal object IosNowPlayingAnimatedArtworkCache {
         file: NSFileHandle,
         maxBytes: Long,
     ): Long {
-        if (!isTrustedAnimatedArtworkUrl(url)) return -1L
+        if (!isDownloadableArtworkVideoUrl(url)) return -1L
         return httpClient
             .prepareGet(url) {
                 expectedRange?.let { header(HttpHeaders.Range, it.httpRangeHeader) }
@@ -508,6 +514,8 @@ internal object IosNowPlayingAnimatedArtworkCache {
             }
         }
     }
+
+    private fun isDownloadableArtworkVideoUrl(url: String): Boolean = isTrustedAnimatedArtworkUrl(url) || isTrustedCanvasVideoUrl(url)
 
     private fun fileSizeBytes(
         fileManager: NSFileManager,

@@ -2,16 +2,26 @@
 
 package com.metrolist.shared.ui.mobile
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -25,29 +35,43 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.metrolist.shared.api.PlaylistNotFoundException
+import com.metrolist.shared.api.artwork.AnimatedArtworkService
+import com.metrolist.shared.api.artwork.SpotifyCanvasResolver
 import com.metrolist.shared.api.playlistSongs
 import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.db.cacheRemotePlaylist
 import com.metrolist.shared.db.cachedRemotePlaylistSections
 import com.metrolist.shared.db.entities.toSongItem
 import com.metrolist.shared.generated.resources.Res
+import com.metrolist.shared.generated.resources.close
 import com.metrolist.shared.generated.resources.error
 import com.metrolist.shared.generated.resources.error_occurred
 import com.metrolist.shared.generated.resources.more_options
+import com.metrolist.shared.generated.resources.mute
 import com.metrolist.shared.generated.resources.playlist_removed_from_youtube
 import com.metrolist.shared.generated.resources.retry
 import com.metrolist.shared.generated.resources.unable_to_load_podcast
 import com.metrolist.shared.generated.resources.unable_to_update_podcast
+import com.metrolist.shared.generated.resources.unmute
 import com.metrolist.shared.model.AlbumItem
 import com.metrolist.shared.model.AlbumPage
 import com.metrolist.shared.model.ArtistItem
@@ -61,7 +85,11 @@ import com.metrolist.shared.model.YTItem
 import com.metrolist.shared.model.canEdit
 import com.metrolist.shared.model.filterForPlaylistSearch
 import com.metrolist.shared.model.indexOfPlaylistOccurrence
+import com.metrolist.shared.model.isLive
+import com.metrolist.shared.model.isOfficialMusicVideo
 import com.metrolist.shared.model.isReordering
+import com.metrolist.shared.model.isVideoShelf
+import com.metrolist.shared.model.isVideoSong
 import com.metrolist.shared.model.playlistOccurrenceKey
 import com.metrolist.shared.model.playlistSearchIndices
 import com.metrolist.shared.model.sortedForPlaylist
@@ -72,17 +100,22 @@ import com.metrolist.shared.playlist.PlaylistChanges
 import com.metrolist.shared.playlist.addSongToStoredPlaylist
 import com.metrolist.shared.playlist.moveSongInStoredPlaylist
 import com.metrolist.shared.playlist.removeSongsFromStoredPlaylist
+import com.metrolist.shared.settings.AnimatedCoverResolution
 import com.metrolist.shared.settings.BlockedContent
+import com.metrolist.shared.settings.HeroPickKind
 import com.metrolist.shared.settings.SavedPlaylistSongSorting
 import com.metrolist.shared.settings.Settings
+import com.metrolist.shared.settings.heroPickFor
 import com.metrolist.shared.state.AlbumLikeState
 import com.metrolist.shared.state.AlbumLikeToggleAlreadyInProgressException
+import com.metrolist.shared.state.GlobalYouTube
 import com.metrolist.shared.state.GlobalYouTubeRepository
 import com.metrolist.shared.state.PodcastLibrary
 import com.metrolist.shared.state.SongLikeState
 import com.metrolist.shared.state.SongMetadataState
 import com.metrolist.shared.state.setArtistSubscribed
 import com.metrolist.shared.ui.components.AddSongSheetContent
+import com.metrolist.shared.ui.components.BlurredArtworkBackground
 import com.metrolist.shared.ui.components.CollectionPreviews
 import com.metrolist.shared.ui.components.ContainedLoadingIndicator
 import com.metrolist.shared.ui.components.LoadingScreen
@@ -92,7 +125,9 @@ import com.metrolist.shared.ui.components.PopupVisibility
 import com.metrolist.shared.ui.components.SongSelectionControls
 import com.metrolist.shared.ui.components.SongSwipeActions
 import com.metrolist.shared.ui.icons.MetrolistIcons
+import com.metrolist.shared.ui.navigation.AdaptiveWidthBreakpoint
 import com.metrolist.shared.ui.navigation.navigationPopupSource
+import com.metrolist.shared.ui.navigation.widthBreakpoint
 import com.metrolist.shared.ui.playback.PlaybackController
 import com.metrolist.shared.ui.playback.listState
 import com.metrolist.shared.ui.screens.AboutArtistContent
@@ -113,13 +148,19 @@ import com.metrolist.shared.viewmodels.artistCatalogTitles
 import com.metrolist.shared.youtube.playback.PlaybackNetworkStateStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.stringResource
+import org.koin.mp.KoinPlatform
 import kotlin.time.TimeSource
+
+private const val DETAIL_LOADING_SPINNER_DELAY_MS = 400L
 
 @Composable
 internal fun MobileAlbumScreen(
@@ -158,9 +199,24 @@ internal fun MobileAlbumScreen(
         if (loader.failed && albumPage != null) onSwipeFeedback(errorText)
     }
 
+    // A cached page should open straight into the entrance animation; only a genuinely slow
+    // fetch earns the spinner, and only after a short grace period.
+    var slowLoadSpinner by remember { mutableStateOf(false) }
+    LaunchedEffect(isLoading, albumPage == null) {
+        slowLoadSpinner = false
+        if (isLoading && albumPage == null) {
+            delay(DETAIL_LOADING_SPINNER_DELAY_MS)
+            slowLoadSpinner = isLoading && albumPage == null
+        }
+    }
+
     when {
         isLoading && albumPage == null -> {
-            LoadingScreen(modifier.fillMaxSize())
+            if (slowLoadSpinner) {
+                LoadingScreen(modifier.fillMaxSize())
+            } else {
+                Box(modifier.fillMaxSize())
+            }
         }
 
         albumPage == null -> {
@@ -355,6 +411,152 @@ internal fun MobileArtistScreen(
                 .distinctBy { it.id }
         }
 
+    // Artist hero highlight: loop the Spotify Canvas of one of the artist's top tracks inside the
+    // hero picture. Artists without a canvas show nothing at all, and playback is never touched.
+    val heroPreviewEnabled by Settings.shared::artistHeroVideoPreview
+    val heroCanvasService =
+        remember {
+            KoinPlatform.getKoinOrNull()?.getOrNull<AnimatedArtworkService>()
+                ?: AnimatedArtworkService(GlobalYouTube.client)
+        }
+    var heroCanvasUrl by remember(artistId) { mutableStateOf<String?>(null) }
+    var heroCanvasReady by remember(artistId) { mutableStateOf(false) }
+    var heroCanvasFailed by remember(artistId) { mutableStateOf(false) }
+    // The canvas owns the whole screen until the viewer closes it; the MV closes itself on its timer.
+    var heroCanvasDismissed by remember(artistId) { mutableStateOf(false) }
+    val heroCanvasAlpha by
+        animateFloatAsState(
+            if (heroCanvasReady && !heroCanvasDismissed) 1f else 0f,
+            animationSpec = tween(600),
+            label = "heroCanvasAlpha",
+        )
+    var heroMvActive by remember(artistId) { mutableStateOf(false) }
+    var heroMvEnding by remember(artistId) { mutableStateOf(false) }
+    var heroMvReady by remember(artistId) { mutableStateOf(false) }
+    // The preview owns its player: the session only waits (paused) while the clip runs, so the
+    // song, queue, lyrics and progress bar never move during the audition.
+    var heroPreviewStream by remember(artistId) { mutableStateOf<HeroPreviewStream?>(null) }
+    var heroMvStartMs by remember(artistId) { mutableLongStateOf(0L) }
+    val heroMvAlpha by
+        animateFloatAsState(
+            if (heroMvActive && !heroMvEnding && heroMvReady) 1f else 0f,
+            animationSpec = tween(600),
+            label = "heroMvAlpha",
+        )
+    val heroSkipSignals = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
+    val heroCanvasUrlNow = heroCanvasUrl
+    // Choosing a clip in Settings re-runs the preview even when this page is still on the back stack.
+    val heroPicksNow by Settings.shared::artistHeroPicks
+    val latestPage = rememberUpdatedState(page)
+    LaunchedEffect(artistId, heroPreviewEnabled, heroPicksNow) {
+        heroCanvasUrl = null
+        heroCanvasReady = false
+        heroCanvasFailed = false
+        heroCanvasDismissed = false
+        heroMvActive = false
+        heroMvEnding = false
+        heroMvReady = false
+        heroPreviewStream = null
+        if (!heroPreviewEnabled) return@LaunchedEffect
+        val artistName = artist?.title ?: fallbackTitle ?: return@LaunchedEffect
+        val songs =
+            withTimeoutOrNull(15_000) {
+                var list: List<SongItem> = emptyList()
+                while (list.isEmpty()) {
+                    list =
+                        latestPage.value
+                            ?.sections
+                            ?.values
+                            ?.flatten()
+                            ?.filterIsInstance<SongItem>()
+                            ?.distinctBy { it.id }
+                            .orEmpty()
+                    if (list.isEmpty()) delay(300)
+                }
+                list
+            } ?: return@LaunchedEffect
+        val pick = heroPickFor(Settings.shared.artistHeroPicks, artistId)
+        // An explicit MV row is authoritative: skip the canvas probes so the highlight starts at once
+        // instead of waiting for lookups whose result would be thrown away anyway.
+        val pickedMv =
+            pick
+                ?.takeIf { it.kind != HeroPickKind.CANVAS }
+                ?.let { picked -> songs.firstOrNull { it.id == picked.songId && it.isVideoSong } }
+        val skipCanvasProbes = pick?.kind == HeroPickKind.MV && pickedMv != null
+        // Probe canvases with the picked track first: the first usable canvas (or the picked one)
+        // becomes the preview while every hit feeds the picker list.
+        val ordered =
+            if (skipCanvasProbes) {
+                emptyList<SongItem>()
+            } else {
+                buildList {
+                    pick?.let { picked -> songs.firstOrNull { it.id == picked.songId }?.let { add(it) } }
+                    songs.take(6).forEach { song -> if (pick == null || song.id != pick.songId) add(song) }
+                }
+            }
+        val probed = mutableListOf<Pair<SongItem, String>>()
+        var previewUrl: String? = null
+        for (song in ordered) {
+            val url =
+                SpotifyCanvasResolver.resolve(
+                    title = song.title,
+                    artist = artistName,
+                    album = song.album?.name,
+                    durationMs = song.duration?.takeIf { it > 0 }?.times(1000L),
+                    primaryArtist = song.artists.firstOrNull()?.name,
+                )
+                    ?: heroCanvasService
+                        .fetchAnimatedCover(
+                            title = song.title,
+                            artist = artistName,
+                            album = song.album?.name,
+                            explicit = song.isExplicit,
+                            resolution = AnimatedCoverResolution.ORIGINAL,
+                        )?.url
+                        ?.takeIf(String::isNotBlank)
+            if (url != null) {
+                probed += song to url
+                if (previewUrl == null && (pick == null || pick.songId == song.id)) previewUrl = url
+                if (previewUrl != null && (pick != null || probed.size >= 3)) break
+            }
+        }
+        if (previewUrl != null) {
+            // Canvas wins: it simply loops in the hero, no skip control, no timer.
+            heroCanvasUrl = previewUrl
+            return@LaunchedEffect
+        }
+        // No canvas (or the picked track has none): highlight the chorus of the chosen MV in a
+        // standalone preview player. Nothing in the listening session changes: it only waits
+        // (paused) while the audition runs, then resumes exactly where it stopped.
+        val mv =
+            pickedMv
+                ?: songs.firstOrNull { it.isOfficialMusicVideo }
+                ?: songs.firstOrNull { it.isVideoSong }
+        if (mv == null) return@LaunchedEffect
+        val stream = resolveHeroPreviewStream(playbackController, mv) ?: return@LaunchedEffect
+        val wasPlaying = playbackController.state.value.isPlaying
+        if (wasPlaying) playbackController.togglePlayPause()
+        val durationSec = mv.duration ?: 0L
+        val chorusMs = (durationSec * 35 / 100).coerceIn(20, 75) * 1000
+        heroPreviewStream = stream
+        heroMvStartMs = chorusMs
+        heroMvReady = false
+        heroMvActive = true
+        try {
+            val windowMs = Settings.shared.artistHeroMvSeconds.coerceIn(5, 20) * 1000L
+            // Skip tap or a stream failure both end the window; an unseen failure fades nothing.
+            withTimeoutOrNull(windowMs) { heroSkipSignals.first() }
+            heroMvEnding = true
+            delay(650)
+        } finally {
+            heroMvActive = false
+            heroMvEnding = false
+            heroMvReady = false
+            heroPreviewStream = null
+            if (wasPlaying && !playbackController.state.value.isPlaying) playbackController.togglePlayPause()
+        }
+    }
+
     fun playArtistSongs(shuffle: Boolean) {
         scope.launch {
             val songs = GlobalYouTubeRepository.instance.getArtistSongs(artistId, page) { operationError = errorText }
@@ -374,72 +576,166 @@ internal fun MobileArtistScreen(
             SongLikeState.likedSongsForDisplay.mapTo(hashSetOf()) { it.id }
         },
     )
-    ArtistScreen(
-        currentSongId = playbackState.currentSongId,
-        isPlaying = playbackState.isPlaying,
-        artist = artist,
-        artistId = artistId,
-        initialArtistName = fallbackTitle,
-        sections = sections,
-        sectionBrowseIds = page?.sectionBrowseIds.orEmpty(),
-        isLoading = isLoading,
-        errorMessage = loadError,
-        onRefresh = {
-            operationError = null
-            loader.load()
-        },
-        onItemClick = { sectionTitle, item ->
-            if (item is SongItem) {
-                scope.launch {
-                    val songs = fullArtistShelfQueue(item, sectionTitle, sections, page?.sectionBrowseIds.orEmpty())
-                    playbackController.play(songs.first { it.id == item.id }, songs)
-                }
-            } else {
-                onItemClick(item)
-            }
-        },
-        onItemLongClick = onSongMenu,
-        onSectionClick =
-            onBrowse?.let { browse ->
-                { browseId, params, title ->
-                    browse(MobileBrowseDestination(browseId, params, title, artistId))
+    Box(Modifier.fillMaxSize()) {
+        ArtistScreen(
+            currentSongId = playbackState.currentSongId,
+            isPlaying = playbackState.isPlaying,
+            artist = artist,
+            artistId = artistId,
+            initialArtistName = fallbackTitle,
+            sections = sections,
+            sectionBrowseIds = page?.sectionBrowseIds.orEmpty(),
+            isLoading = isLoading,
+            errorMessage = loadError,
+            onRefresh = {
+                operationError = null
+                loader.load()
+            },
+            onItemClick = { sectionTitle, item ->
+                if (item is SongItem) {
+                    scope.launch {
+                        val songs = fullArtistShelfQueue(item, sectionTitle, sections, page?.sectionBrowseIds.orEmpty())
+                        playbackController.play(songs.first { it.id == item.id }, songs)
+                    }
+                } else {
+                    onItemClick(item)
                 }
             },
-        isSubscribed = subscription.isSubscribed,
-        subscribeSuccessCount = subscription.subscribeSuccessCount,
-        showSubscribe = true,
-        onSubscribeClick = {
-            subscription.toggle(
-                scope,
-                request = {
-                    database.setArtistSubscribed(
-                        GlobalYouTubeRepository.instance,
-                        artistId,
-                        artist?.title ?: fallbackTitle.orEmpty(),
-                        it,
-                        artist?.thumbnail,
-                    )
+            onItemLongClick = onSongMenu,
+            onSectionClick =
+                onBrowse?.let { browse ->
+                    { browseId, params, title ->
+                        browse(MobileBrowseDestination(browseId, params, title, artistId))
+                    }
                 },
-                onError = { onError(errorText) },
-            )
-        },
-        isSongLiked = { songId -> songId.isNotBlank() && songId in likedSongIds },
-        onLikeSong = { SongLikeState.toggleLike(it) },
-        onBackClick = onBack,
-        onAboutClick = { artist?.let { onAbout(it, artistCatalogTitles(artistPage?.sections.orEmpty())) } },
-        description = artist?.description,
-        aboutImageUrl = artist?.banner ?: artist?.thumbnail,
-        onMenuClick = {
-            onSongMenu(artist ?: CollectionPreviews.artist(artistId) ?: ArtistItem(artistId, fallbackTitle.orEmpty(), null))
-        },
-        onPlayAllClick = { playArtistSongs(false) },
-        onShuffleClick = { playArtistSongs(true) },
-        onMixClick = {
-            allSongs.firstOrNull { !it.isUnavailable }?.let { playbackController.startRadio(it) }
-        },
-        contentPadding = PaddingValues(bottom = 88.dp),
-        modifier = modifier.fillMaxSize(),
-    )
+            isSubscribed = subscription.isSubscribed,
+            subscribeSuccessCount = subscription.subscribeSuccessCount,
+            showSubscribe = true,
+            onSubscribeClick = {
+                subscription.toggle(
+                    scope,
+                    request = {
+                        database.setArtistSubscribed(
+                            GlobalYouTubeRepository.instance,
+                            artistId,
+                            artist?.title ?: fallbackTitle.orEmpty(),
+                            it,
+                            artist?.thumbnail,
+                        )
+                    },
+                    onError = { onError(errorText) },
+                )
+            },
+            isSongLiked = { songId -> songId.isNotBlank() && songId in likedSongIds },
+            onLikeSong = { SongLikeState.toggleLike(it) },
+            onBackClick = onBack,
+            onAboutClick = { artist?.let { onAbout(it, artistCatalogTitles(artistPage?.sections.orEmpty())) } },
+            description = artist?.description,
+            aboutImageUrl = artist?.banner ?: artist?.thumbnail,
+            onMenuClick = {
+                onSongMenu(artist ?: CollectionPreviews.artist(artistId) ?: ArtistItem(artistId, fallbackTitle.orEmpty(), null))
+            },
+            onPlayAllClick = { playArtistSongs(false) },
+            onShuffleClick = { playArtistSongs(true) },
+            onMixClick = {
+                allSongs.firstOrNull { !it.isUnavailable }?.let { playbackController.startRadio(it) }
+            },
+            contentPadding = PaddingValues(bottom = 88.dp),
+            modifier = modifier.fillMaxSize(),
+        )
+        val heroMvOverlay = heroMvActive || heroMvAlpha > 0.01f
+        // Compose the canvas layer as soon as the URL is known (it fades in when the decoder reports
+        // ready, and stays composed while it fades out after a close), otherwise it never loads.
+        val heroCanvasOverlay =
+            !heroMvOverlay &&
+                heroCanvasUrlNow != null &&
+                !heroCanvasFailed &&
+                (!heroCanvasDismissed || heroCanvasAlpha > 0.01f)
+        if (heroMvOverlay || heroCanvasOverlay) {
+            // Reference: the preview owns the entire screen, not just the hero picture. It only
+            // appears once the video is actually rolling, so there is never a black flash.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .graphicsLayer { alpha = if (heroMvOverlay) heroMvAlpha else heroCanvasAlpha }
+                    .clickable(interactionSource = null, indication = null) {
+                        if (heroMvOverlay) heroSkipSignals.tryEmit(Unit) else heroCanvasDismissed = true
+                    },
+            ) {
+                if (heroMvOverlay) {
+                    val previewStream = heroPreviewStream
+                    if (previewStream != null) {
+                        // Positional on purpose: stream, start, playing, modifier, onReady, onFailed.
+                        MobileHeroPreviewVideo(
+                            previewStream,
+                            heroMvStartMs,
+                            !heroMvEnding,
+                            Modifier.fillMaxSize(),
+                            { heroMvReady = it },
+                            { heroSkipSignals.tryEmit(Unit) },
+                        )
+                    }
+                } else if (heroCanvasUrlNow != null) {
+                    // Call the mobile expect/actual directly: this page lives outside the player
+                    // sheet subtree, where LocalPlayerPlatform is never provided. Going through the
+                    // player wrapper threw "No PlayerPlatform provided" during composition and took
+                    // the whole process down the moment a canvas resolved.
+                    MobileAnimatedCoverVideo(
+                        url = heroCanvasUrlNow,
+                        headers = emptyMap(),
+                        playing = !heroCanvasDismissed,
+                        onError = { heroCanvasFailed = true },
+                        onReadyChanged = { heroCanvasReady = it },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                // Drawn after the native video view: Compose layers ordered after a UIKitView paint
+                // above it, so this cover is what actually fades the preview in and out. Until the
+                // decoder's first frame lands it hides the opaque native host with the artist's
+                // blurred artwork (never a black screen), then crossfades to the video.
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            alpha = (1f - (if (heroMvOverlay) heroMvAlpha else heroCanvasAlpha)).coerceIn(0f, 1f)
+                        },
+                ) {
+                    BlurredArtworkBackground(
+                        url = artist?.banner ?: artist?.thumbnail,
+                        modifier = Modifier.fillMaxSize(),
+                        blurRadiusPx = with(LocalDensity.current) { 48.dp.toPx() },
+                        scrimAlpha = 0.45f,
+                    )
+                }
+                Row(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .windowInsetsPadding(WindowInsets.statusBars)
+                        .padding(top = 6.dp, end = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    IconButton(
+                        onClick = {
+                            if (heroMvOverlay) heroSkipSignals.tryEmit(Unit) else heroCanvasDismissed = true
+                        },
+                        modifier =
+                            Modifier
+                                .size(40.dp)
+                                .background(Color.Black.copy(alpha = 0.35f), CircleShape),
+                        shapes = IconButtonDefaults.shapes(),
+                    ) {
+                        Icon(
+                            imageVector = MetrolistIcons.Default.Close,
+                            contentDescription = stringResource(Res.string.close),
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -611,9 +907,24 @@ internal fun MobilePlaylistScreen(
         if (selectionQuery.isNotBlank()) loadRemaining()
     }
 
+    // A cached playlist should open straight into the entrance animation; the spinner only
+    // appears once a fetch proves genuinely slow, and reloads never blank the page.
+    var slowLoadSpinner by remember { mutableStateOf(false) }
+    LaunchedEffect(isLoading, playlistData == null) {
+        slowLoadSpinner = false
+        if (isLoading && playlistData == null) {
+            delay(DETAIL_LOADING_SPINNER_DELAY_MS)
+            slowLoadSpinner = isLoading && playlistData == null
+        }
+    }
+
     when {
-        isLoading -> {
-            LoadingScreen(modifier.fillMaxSize())
+        isLoading && playlistData == null -> {
+            if (slowLoadSpinner) {
+                LoadingScreen(modifier.fillMaxSize())
+            } else {
+                Box(modifier.fillMaxSize())
+            }
         }
 
         loadError != null || playlistData == null -> {

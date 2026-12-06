@@ -81,9 +81,7 @@ import com.metrolist.shared.api.artwork.YouTubeCanvasClip
 import com.metrolist.shared.settings.PlayerBackgroundStyle
 import com.metrolist.shared.ui.components.ArtworkSmartMetrics
 import com.metrolist.shared.ui.components.BlurredArtworkBackground
-import com.metrolist.shared.ui.components.CrispGlassArtworkImage
 import com.metrolist.shared.ui.components.LiquidBackground
-import com.metrolist.shared.ui.components.LocalAppDeviceType
 import com.metrolist.shared.ui.components.LocalVisualWorkActive
 import com.metrolist.shared.ui.components.PrefetchPlayerArtwork
 import com.metrolist.shared.ui.components.computeArtworkSmartCropOffset
@@ -91,7 +89,6 @@ import com.metrolist.shared.ui.components.images.AsyncImage
 import com.metrolist.shared.ui.components.playbackAnimationDelayMillis
 import com.metrolist.shared.ui.components.playbackAnimationOrigin
 import com.metrolist.shared.ui.components.rememberArtworkSmartMetrics
-import com.metrolist.shared.ui.utils.AppDeviceType
 import com.metrolist.shared.ui.utils.animatedCoverUsesNativePlatformView
 import com.metrolist.shared.ui.utils.artworkHorizontalProgressiveBlur
 import com.metrolist.shared.ui.utils.supportsNativeBlur
@@ -252,117 +249,6 @@ internal fun PlayerBlurredArtworkBackground(
         lyricsGradient = isLyricsVisible,
         pendingScrimAlpha = 0.5f,
     )
-}
-
-/**
- * Smart auto-adaptive frosted-glass album artwork background for the open-lyrics player state.
- * - Automatically detects upper-third portrait subjects (e.g. artist heads/faces) so landscape
- *   displays never crop heads off the top edge.
- * - Calibrates GPU blur to skip the awkward 3-6dp "out-of-focus photo" zone: 0% renders a sharp
- *   full-resolution cover while >0% transitions smoothly into silky Apple Music-style frosted bokeh
- *   with subtle vibrancy lift.
- * - Dynamically measures lyrics-zone luminance so bright covers automatically gain localized dark
- *   contrast protection behind the lyrics while dark covers remain rich and open.
- */
-@Composable
-internal fun LyricsFrostedArtworkBackground(
-    thumbnailUrl: String,
-    isLandscape: Boolean,
-    deviceType: AppDeviceType = LocalAppDeviceType.current,
-    alpha: Float = 1f,
-) {
-    val density = LocalDensity.current
-    val transparency = com.metrolist.shared.settings.Settings.shared.lyricsFrostedArtworkTransparency.coerceIn(0f, 1f)
-    val blurSetting = com.metrolist.shared.settings.Settings.shared.lyricsFrostedArtworkBlur.coerceIn(0f, 1f)
-    val metrics = rememberArtworkSmartMetrics(thumbnailUrl)
-    val targetLyricsLuminance = if (isLandscape) metrics.landscapeLyricsLuminance else metrics.portraitLyricsLuminance
-    val animatedLyricsLuminance by animateFloatAsState(
-        targetValue = targetLyricsLuminance,
-        animationSpec = tween(320),
-        label = "lyricsArtworkLuminance",
-    )
-
-    val deviceBlurScale =
-        when (deviceType) {
-            AppDeviceType.IPAD -> if (isLandscape) 1.0f else 0.92f
-            AppDeviceType.IPHONE -> 0.88f
-            AppDeviceType.ANDROID -> 0.94f
-            AppDeviceType.DESKTOP -> 1.05f
-        }
-    // 0% = 0dp crystal sharp original cover; >0% skips the muddy 3-6dp "out-of-focus" zone and enters
-    // smooth frosted-glass bokeh (14dp..46dp) so faces/textures melt cleanly behind lyrics.
-    val blurDp =
-        if (blurSetting <= 0.02f) {
-            0.dp
-        } else {
-            val t = ((blurSetting - 0.02f) / 0.98f).coerceIn(0f, 1f)
-            (lerp(14f, 46f, t) * deviceBlurScale).coerceIn(12f, 52f).dp
-        }
-    val blurRadiusPx = with(density) { blurDp.toPx() }
-    val vibrancySaturation = if (blurDp > 0.dp) 1.16f else 1.04f
-
-    // Auto-adaptive luminance boost: bright covers (e.g. white/pastel shirts or skies) gain localized
-    // dark readability protection over the lyrics pane; dark covers stay rich without muddying.
-    val brightCoverFactor = ((animatedLyricsLuminance - 0.22f) / 0.56f).coerceIn(0f, 1f)
-    val autoLyricsBoost = brightCoverFactor * 0.36f
-    val autoControlsBoost = brightCoverFactor * 0.20f
-
-    val baseLyricsTint = lerp(0.62f, 0.20f, transparency)
-    val baseMidTint = lerp(0.50f, 0.14f, transparency)
-    val baseControlsTint = lerp(0.38f, 0.10f, transparency)
-
-    val tintAlphaHigh = (baseLyricsTint + autoLyricsBoost).coerceIn(0.18f, 0.78f)
-    val tintAlphaMid = (baseMidTint + autoLyricsBoost * 0.65f).coerceIn(0.12f, 0.66f)
-    val tintAlphaLow = (baseControlsTint + autoControlsBoost).coerceIn(0.08f, 0.52f)
-
-    Box(modifier = Modifier.fillMaxSize().alpha(alpha)) {
-        CrispGlassArtworkImage(
-            thumbnailUrl = thumbnailUrl,
-            blurRadiusPx = blurRadiusPx,
-            modifier = Modifier.fillMaxSize(),
-            crossfade = true,
-            saturation = vibrancySaturation,
-            smartMetrics = metrics,
-        )
-
-        // Adaptive directional dark frosted scrim: focuses readability contrast under the lyrics pane
-        // while keeping the album artwork luminous and clean.
-        val tintBrush =
-            if (isLandscape) {
-                Brush.horizontalGradient(
-                    0.00f to Color.Black.copy(alpha = tintAlphaHigh),
-                    0.46f to Color.Black.copy(alpha = tintAlphaHigh * 0.92f),
-                    0.64f to Color.Black.copy(alpha = tintAlphaMid),
-                    1.00f to Color.Black.copy(alpha = tintAlphaLow),
-                )
-            } else {
-                Brush.verticalGradient(
-                    0.00f to Color.Black.copy(alpha = tintAlphaMid),
-                    0.22f to Color.Black.copy(alpha = tintAlphaHigh),
-                    0.78f to Color.Black.copy(alpha = tintAlphaHigh),
-                    1.00f to Color.Black.copy(alpha = tintAlphaHigh * 1.05f),
-                )
-            }
-        Box(modifier = Modifier.fillMaxSize().background(tintBrush))
-
-        // Subtle glass specular highlight (attenuated automatically on bright covers to avoid washout)
-        val sheenPeak = lerp(0.09f, 0.04f, transparency) * (1f - brightCoverFactor * 0.65f)
-        val glassSheen =
-            if (isLandscape) {
-                Brush.linearGradient(
-                    0f to Color.White.copy(alpha = sheenPeak * 0.45f),
-                    0.50f to Color.White.copy(alpha = sheenPeak),
-                    1f to Color.White.copy(alpha = sheenPeak * 0.35f),
-                )
-            } else {
-                Brush.verticalGradient(
-                    0f to Color.White.copy(alpha = sheenPeak),
-                    0.45f to Color.White.copy(alpha = sheenPeak * 0.30f),
-                    1f to Color.White.copy(alpha = sheenPeak * 0.55f),
-                )
-            }
-        Box(modifier = Modifier.fillMaxSize().background(glassSheen))
-    }
 }
 
 @Composable
@@ -1156,7 +1042,7 @@ private fun LandscapeFullscreenThumbnailBackground(
                         Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                alpha = videoAlpha
+                                this.alpha = videoAlpha
                                 compositingStrategy = CompositingStrategy.Offscreen
                             }.drawWithContent {
                                 drawContent()

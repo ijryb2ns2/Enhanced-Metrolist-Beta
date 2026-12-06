@@ -498,6 +498,8 @@
     <string name="audio_quality_high">High</string>
     <!-- Translators: Option or section label for audio quality low in the settings. -->
     <string name="audio_quality_low">Low</string>
+    <!-- Translators: Badge shown next to the progress bar while the highest audio quality plays. -->
+    <string name="player_quality_lossless">Lossless</string>
     <!-- Translators: Name of the player’s upcoming-track queue. -->
     <string name="queue">Queue</string>
     <!-- Translators: Small header above the queue title at the top of the classic player. -->
@@ -1012,10 +1014,6 @@
     <string name="song_artwork_colors">Colors from song artwork</string>
     <!-- Translators: Supporting text beneath the song artwork colors option in the settings. -->
     <string name="song_artwork_colors_description">Override app colors with the current song artwork when available</string>
-    <!-- Translators: Switch title in Appearance settings for displaying a frosted, blurred backdrop of the playing song's album art across app screens. -->
-    <string name="blurred_app_background">Blurred album background</string>
-    <!-- Translators: Supporting text beneath the blurred album background switch in Appearance settings. %1$s is the detected device type (e.g. iPad, iPhone, Android, Desktop). -->
-    <string name="blurred_app_background_description">Show a frosted, blurred backdrop of the currently playing song\u0027s artwork on Home, Settings, and other screens (Device: %1$s)</string>
     <!-- Translators: Detected device type label for iPad. -->
     <string name="device_type_ipad">iPad</string>
     <!-- Translators: Detected device type label for iPhone. -->
@@ -1024,18 +1022,6 @@
     <string name="device_type_android">Android</string>
     <!-- Translators: Detected device type label for Desktop. -->
     <string name="device_type_desktop">Desktop</string>
-    <!-- Translators: Switch title enabling a translucent frosted-glass album artwork background while lyrics are open. -->
-    <string name="lyrics_frosted_artwork_background">Frosted artwork lyrics background</string>
-    <!-- Translators: Supporting description beneath the frosted artwork lyrics background switch. %1$s is the detected device and orientation profile. -->
-    <string name="lyrics_frosted_artwork_background_desc">Replace solid lyrics backgrounds with translucent frosted-glass album artwork, tuned automatically for your device (%1$s)</string>
-    <!-- Translators: Device profile label shown for iPad landscape mode in lyrics background settings. -->
-    <string name="lyrics_device_profile_ipad">iPad landscape</string>
-    <!-- Translators: Device profile label shown for iPhone portrait mode in lyrics background settings. -->
-    <string name="lyrics_device_profile_iphone">iPhone portrait</string>
-    <!-- Translators: Device profile label shown for Android devices in lyrics background settings. -->
-    <string name="lyrics_device_profile_android">Android</string>
-    <!-- Translators: Device profile label shown for Desktop devices in lyrics background settings. -->
-    <string name="lyrics_device_profile_desktop">Desktop</string>
     <!-- Translators: Switch label in the desktop Appearance settings. Matugen is the name of a program and should not be translated. -->
     <string name="matugen_colors">Matugen colors</string>
     <!-- Translators: Supporting text beneath the Matugen colors switch. Keep the file path unchanged. -->
@@ -3161,9 +3147,30 @@
     <!-- Translators: Imperative action label for crossfade gapless in the settings. -->
     <string name="crossfade_gapless">Disable for gapless albums</string>
     <!-- Translators: Supporting text beneath the crossfade gapless option in the settings. -->
-    <string name="crossfade_gapless_desc">Don\u0027t crossfade if the album is gapless</string>
+    <string name="crossfade_gapless_desc">Plain crossfade skips gapless albums. AutoMix still mixes every transition, even inside one album.</string>
     <!-- Translators: Switch label for DJ-style automatic song mixing in Playback > Sound settings. -->
     <string name="automix">AutoMix</string>
+    <string name="mixing">Mixing</string>
+    <string name="artist_hero_preview">Artist MV preview</string>
+    <string name="mono_white">White</string>
+    <string name="artist_hero_preview_desc">Opening an artist page plays the Spotify Canvas of one of their top tracks fullscreen (looping, close with the X at the top right); without a canvas it plays the chorus of an official music video instead</string>
+    <string name="artist_hero_mv_seconds">MV highlight length</string>
+    <string name="artist_hero_pick_auto">Automatic (first available)</string>
+    <string name="artist_hero_pick_row">Artist and clip</string>
+    <string name="artist_hero_pick_row_desc">Choose an artist, then pick which music video or Spotify Canvas plays fullscreen when their page opens</string>
+    <string name="artist_hero_pick_summary_count">Chosen for %1$d artists</string>
+    <string name="artist_hero_pick_sheet_title">Choose an artist</string>
+    <string name="artist_hero_pick_search_hint">Search artists</string>
+    <string name="artist_hero_pick_search_results">Search results</string>
+    <string name="artist_hero_pick_bookmarked">Saved artists</string>
+    <string name="artist_hero_pick_recent">Recently played artists</string>
+    <string name="artist_hero_pick_clips_title">Choose the clip</string>
+    <string name="artist_hero_pick_none">No music video or canvas found for this artist</string>
+    <string name="artist_hero_pick_back">Choose another artist</string>
+    <string name="artist_hero_pick_auto_desc">Picks the first available canvas, otherwise an official music video</string>
+    <string name="artist_hero_mv_official">Official music video</string>
+    <string name="artist_hero_mv_live">Live version</string>
+    <string name="artist_hero_mv_video">Video</string>
     <!-- Translators: Supporting text beneath the AutoMix switch in Playback > Sound settings. -->
     <string name="automix_desc">Beat-aware DJ transitions with automatic mix zone detection, volume curves, bass swap EQ, and filter effects</string>
     <!-- Translators: Label for the default AutoMix preset style option. -->
@@ -5942,14 +5949,6 @@
     <string name="diagnostics_unavailable" translatable="false">unavailable</string>
     <string name="diagnostics_android" translatable="false">Android</string>
     <string name="linux_audio_legacy_fallback">Metrolist uses PipeWire for audio on Linux. PipeWire is unavailable, so playback is using the legacy audio output. PulseAudio users can keep listening or switch to PipeWire.</string>
-    <string name="blurred_app_background_transparency">App glass transparency</string>
-    <string name="blurred_app_background_transparency_desc">Adjust how clearly the blurred album artwork shows through home and settings</string>
-    <string name="blurred_app_background_blur">App frosted glass blur</string>
-    <string name="blurred_app_background_blur_desc">Adjust the frosted glass blur intensity for app backgrounds</string>
-    <string name="lyrics_frosted_artwork_transparency">Lyrics glass transparency</string>
-    <string name="lyrics_frosted_artwork_transparency_desc">Adjust how bright and clear the album artwork appears behind lyrics</string>
-    <string name="lyrics_frosted_artwork_blur">Lyrics frosted glass blur</string>
-    <string name="lyrics_frosted_artwork_blur_desc">Adjust the frosted glass blur intensity behind lyrics</string>
     <string name="automix_preview_loading">Preparing mix preview…</string>
     <string name="automix_preview_no_next">Queue a next song to preview the transition</string>
     <string name="mv_theater_loading">Loading music video…</string>
@@ -6000,4 +5999,37 @@
     <string name="ai_assistant_plays_count">%1$d plays</string>
     <string name="audio_queue_exclude_videos">Keep audio-only auto-play queue</string>
     <string name="audio_queue_exclude_videos_desc">When you start playback from an audio-only song, exclude music videos and video versions from auto-loaded radio queues</string>
+    <string name="lyrics_stage">Lyrics stage</string>
+    <string name="lyrics_stage_desc">Show lyrics as large word-by-word text across the whole player</string>
+    <string name="lyrics_stage_motion_background">Animated cover background</string>
+    <string name="lyrics_stage_motion_background_desc">Play the Apple Music animated cover behind the stage. Turn on Animated covers in Appearance &gt; Artwork first.</string>
+    <string name="lyrics_stage_style">Lyric style</string>
+    <string name="lyrics_stage_style_desc">How the words arrive on the lyric stage</string>
+    <string name="stage_style_ship">Ship</string>
+    <string name="stage_style_fisheye">Fisheye</string>
+    <string name="stage_style_visual">Visual</string>
+    <string name="stage_style_fisheye_visual">Fisheye Visual</string>
+    <string name="stage_style_codestyle">Codestyle</string>
+    <string name="stage_style_codestyle_visual">Codestyle Visual</string>
+    <string name="stage_style_branches">Branches</string>
+    <string name="stage_style_web">Web</string>
+    <string name="stage_style_constellation">Constellation</string>
+    <string name="stage_style_native_design">Native Design</string>
+    <string name="ambient_glow">Ambient glow</string>
+    <string name="ambient_glow_desc">Soft light around the screen edges that takes its colours from the artwork</string>
+    <string name="ambient_glow_intensity">Glow intensity</string>
+    <string name="ambient_glow_thickness">Glow thickness</string>
+    <string name="ambient_glow_pulse">Pulse with lyrics</string>
+    <string name="ambient_glow_pulse_desc">Flash the glow whenever a new word starts</string>
+    <string name="home_greeting_morning">Good morning</string>
+    <string name="home_greeting_afternoon">Good afternoon</string>
+    <string name="home_greeting_evening">Good evening</string>
+    <string name="home_greeting_night">Up late</string>
+    <string name="skip_back_15">Back 15 seconds</string>
+    <string name="skip_forward_15">Forward 15 seconds</string>
+    <string name="album_unfold_enter">Collection unfold entrance</string>
+    <string name="album_unfold_enter_desc">Opening an album, playlist or artist grows its picture to the centre, then unfolds the page out of it</string>
+    <string name="apple_music_mode">Apple Music mode</string>
+    <string name="hide_top_pill_bar">Hide top navigation bar</string>
+    <string name="hide_top_pill_bar_desc">Frees the top of the screen for artwork. Tap the top edge to bring the Home, Search and Library bar back.</string>
 </resources>

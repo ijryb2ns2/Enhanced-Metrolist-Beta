@@ -11,10 +11,12 @@ import coil3.size.Precision
 import coil3.size.Size
 import com.metrolist.shared.api.artwork.AnimatedArtworkService
 import com.metrolist.shared.api.artwork.CanvasContentSource
+import com.metrolist.shared.api.artwork.SpotifyCanvasResolver
 import com.metrolist.shared.api.artwork.isEnabled
 import com.metrolist.shared.listentogether.PlaybackReadiness
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.artworkExplicitness
+import com.metrolist.shared.settings.AnimatedCoverResolution
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.state.GlobalYouTube
 import com.metrolist.shared.state.GlobalYouTubeRepository
@@ -187,6 +189,7 @@ internal sealed interface IosPlaybackOverlapEvent {
 private const val AUTOMIX_PREVIEW_LEAD_IN_MS = 1_500L
 private const val AUTOMIX_PREVIEW_LEAD_OUT_MS = 1_500L
 private const val AUTOMIX_PREVIEW_ZONE_LEFT = 0.14f
+private const val AUTOMIX_MIN_OUTGOING_MS = 20_000L
 private const val AUTOMIX_PREVIEW_ZONE_RIGHT = 0.86f
 
 @OptIn(ExperimentalForeignApi::class)
@@ -319,7 +322,19 @@ class MusicPlayer internal constructor(
     private var audioTapInstalled = false
     private var audioTapGain = MutableStateFlow(1f)
     private var audioTapAutoMixDsp = MutableStateFlow(AutoMixDeckDspState.BYPASS)
+    private val _autoMixTransitioning = MutableStateFlow(false)
+    internal val autoMixTransitioning: StateFlow<Boolean> = _autoMixTransitioning.asStateFlow()
+
+    // Published while a plan exists so the UI can mark the mix zone on the progress bar.
+    private val _autoMixWindow = MutableStateFlow<AutoMixWindow?>(null)
+    val autoMixWindow: StateFlow<AutoMixWindow?> = _autoMixWindow.asStateFlow()
     private var activeAutoMixPlan: AutoMixPlan? = null
+        set(value) {
+            field = value
+            _autoMixTransitioning.value = value != null
+        }
+    private var cachedAutoMixPlanKey: String? = null
+    private var cachedAutoMixPlan: AutoMixPlan? = null
     private var previewAutoMixConfig: AutoMixTransitionConfig? = null
     private var previewPlan: AutoMixPlan? = null
     private var previewLeadInMs: Long = 0L
@@ -534,6 +549,7 @@ class MusicPlayer internal constructor(
                     if (!Settings.shared.crossfadeEnabled && !Settings.shared.autoMixEnabled && !isAutoMixPreviewActive) {
                         cancelActiveCrossfade()
                     }
+                    invalidateAutoMixPlanCache()
                     sampleChanges.trySend(Unit)
                 }
         }
@@ -647,9 +663,14 @@ class MusicPlayer internal constructor(
                         }
                         _bufferedPosition.value = loadedPlaybackBufferEndMs(currentMs, durationMs, loadedRanges)
                         if (currentSec != null && !isResourceReloadSeekPending && !isPositionSeekPending) {
-                            _currentPosition.value = currentMs.coerceAtMost(_duration.value.takeIf { it > 0L } ?: Long.MAX_VALUE)
-                            skipDetectedSilence(currentMs)
-                            if (!isPositionSeekPending) updatePreparedPlayback(currentMs, nativeEndMs.takeIf { it > 0L } ?: durationMs)
+                            // The dual-deck AutoMix audition is pure listening: the visible position,
+                            // lyrics, progress bar and play history stay frozen where the user left
+                            // them, while the preview ticker drives its own waveform clock.
+                            if (!isAutoMixPreviewActive) {
+                                _currentPosition.value = currentMs.coerceAtMost(_duration.value.takeIf { it > 0L } ?: Long.MAX_VALUE)
+                                skipDetectedSilence(currentMs)
+                                if (!isPositionSeekPending) updatePreparedPlayback(currentMs, nativeEndMs.takeIf { it > 0L } ?: durationMs)
+                            }
                             if (player == activePlayer && nativeEndMs != actualDurMs && currentMs >= nativeEndMs) {
                                 notifyPlaybackEnded()
                             }
@@ -1687,6 +1708,7 @@ class MusicPlayer internal constructor(
         crossfadeEndMs = null
         crossfadeAwaitingIncoming = false
         activeAutoMixPlan = null
+        invalidateAutoMixPlanCache()
         audioTapAutoMixDsp.value = AutoMixDeckDspState.BYPASS
         applyPlaybackVolume()
         sampleChanges.trySend(Unit)
@@ -1698,13 +1720,11 @@ class MusicPlayer internal constructor(
     ): AutoMixPlan? {
         val previewOverride = previewAutoMixConfig
         val outgoingSong = _currentSong.value ?: return null
-        if (previewOverride == null) {
-            if (!Settings.shared.autoMixEnabled) return null
-            val hasExplicitOverride = AutoMixTransitionStore.getOverride(outgoingSong.id, prepared.song.id) != null
-            if (!hasExplicitOverride && Settings.shared.crossfadeGapless && songsShareAlbum(outgoingSong, prepared.song)) {
-                return null
-            }
-        }
+        // AutoMix outranks same-album gapless: the gapless toggle only applies to plain crossfade mode,
+        // otherwise playing a single album would silently disable every mix during normal playback.
+        if (previewOverride == null && !Settings.shared.autoMixEnabled) return null
+        // A track shorter than the mix window would spend its whole life fading; hand off cleanly instead.
+        if (previewOverride == null && durationMs in 1L until AUTOMIX_MIN_OUTGOING_MS) return null
         val incomingDuration = CMTimeGetSeconds(prepared.item.duration)
         val knownIncomingDurationMs =
             if (!incomingDuration.isFinite() || incomingDuration <= 0.0) {
@@ -1712,13 +1732,28 @@ class MusicPlayer internal constructor(
             } else {
                 (incomingDuration * 1000).toLong()
             }
-        return AutoMixTransitionStore.planTransition(
-            outgoing = outgoingSong,
-            incoming = prepared.song,
-            outgoingDurationMs = durationMs,
-            incomingDurationMs = knownIncomingDurationMs,
-            overrideConfig = previewOverride,
-        )
+        // The plan is re-evaluated on every fade tick (20 ms while mixing), so identical inputs reuse the
+        // cached plan instead of re-running key/tempo/loudness analysis and reallocating it mid-transition.
+        val planKey =
+            "${outgoingSong.id}|${prepared.song.id}|$durationMs|$knownIncomingDurationMs|" +
+                (previewOverride?.hashCode() ?: 0)
+        if (planKey == cachedAutoMixPlanKey) return cachedAutoMixPlan
+        return AutoMixTransitionStore
+            .planTransition(
+                outgoing = outgoingSong,
+                incoming = prepared.song,
+                outgoingDurationMs = durationMs,
+                incomingDurationMs = knownIncomingDurationMs,
+                overrideConfig = previewOverride,
+            ).also {
+                cachedAutoMixPlanKey = planKey
+                cachedAutoMixPlan = it
+            }
+    }
+
+    private fun invalidateAutoMixPlanCache() {
+        cachedAutoMixPlanKey = null
+        cachedAutoMixPlan = null
     }
 
     internal fun isPreparedPlaybackReady(songId: String): Boolean {
@@ -1775,6 +1810,7 @@ class MusicPlayer internal constructor(
 
         var deckAReady = false
         var deckBReady = false
+
         fun launchIfBothCued() {
             if (!deckAReady || !deckBReady) return
             if (seekGeneration != resourceReloadGeneration || seekPlaybackInstanceId != playbackInstanceId) return
@@ -1823,7 +1859,8 @@ class MusicPlayer internal constructor(
                 launchIfBothCued()
             }
         }
-        _currentPosition.value = leadInMs
+        // Keep the frozen UI position at the audition's return point, not at the deck's lead-in.
+        _currentPosition.value = previewReturnPositionMs ?: leadInMs
         updatePlaybackObservation()
         sampleChanges.trySend(Unit)
         return true
@@ -1914,6 +1951,14 @@ class MusicPlayer internal constructor(
             autoMixPlan?.let { (endMs - it.outgoingStartMs).coerceAtLeast(it.fadeDurationMs) }
                 ?: preparedPlayback?.let { preparedFadeDurationMs(it, endMs) }
                 ?: 0L
+        _autoMixWindow.value =
+            if (Settings.shared.autoMixEnabled || isAutoMixPreviewActive) {
+                autoMixPlan?.let {
+                    AutoMixWindow(it.outgoingStartMs, (it.outgoingStartMs + it.fadeDurationMs).coerceAtMost(endMs))
+                }
+            } else {
+                null
+            }
         val boundary =
             if (wantsPlayback && !isPositionSeekPending && !isResourceReloadSeekPending) {
                 nextIosPlaybackBoundaryMs(
@@ -2013,7 +2058,8 @@ class MusicPlayer internal constructor(
                     preparedAutoMixPlan(prepared, durationMs)
                 }
             val fadeDuration = autoMixPlan?.fadeDurationMs ?: preparedFadeDurationMs(prepared, durationMs)
-            val triggerPositionMs = autoMixPlan?.outgoingStartMs ?: (durationMs - fadeDuration).coerceAtLeast(0L)
+            val triggerPositionMs =
+                (autoMixPlan?.outgoingStartMs ?: (durationMs - fadeDuration)).coerceIn(0L, (durationMs - 1_200L).coerceAtLeast(0L))
             if (isAutoMixPreviewActive && autoMixPlan != null) {
                 if (positionMs < triggerPositionMs) {
                     val leadSpan = (triggerPositionMs - previewLeadInMs).coerceAtLeast(1L)
@@ -2808,7 +2854,7 @@ class MusicPlayer internal constructor(
         val rawArtworkUrl = song.thumbnail ?: return
         val artworkUrl =
             if (rawArtworkUrl.contains("googleusercontent.com") || rawArtworkUrl.contains("ggpht.com")) {
-                rawArtworkUrl.replace(Regex("=w\\d+-h\\d+"), "=w1200-h1200")
+                rawArtworkUrl.replace(Regex("=w\\d+-h\\d+"), "=w2048-h2048")
             } else {
                 rawArtworkUrl
             }
@@ -2819,8 +2865,8 @@ class MusicPlayer internal constructor(
                     ImageRequest
                         .Builder(context)
                         .data(artworkUrl)
-                        .size(1200, 1200)
-                        .maxBitmapSize(Size(1200, 1200))
+                        .size(2048, 2048)
+                        .maxBitmapSize(Size(2048, 2048))
                         .precision(Precision.INEXACT)
                         .build()
                 val bitmap =
@@ -2838,7 +2884,7 @@ class MusicPlayer internal constructor(
                     } ?: return@launch
                 if (_currentSong.value?.id != song.id) return@launch
                 nowPlayingArtworkImage = image
-                nowPlayingArtwork = MPMediaItemArtwork(CGSizeMake(1200.0, 1200.0)) { image }
+                nowPlayingArtwork = MPMediaItemArtwork(CGSizeMake(2048.0, 2048.0)) { image }
                 updateNowPlayingInfo()
             }
     }
@@ -2869,12 +2915,26 @@ class MusicPlayer internal constructor(
         if (updateInfo && hadEntries) updateNowPlayingInfo()
     }
 
+    private fun isNowPlayingCanvasArtworkEnabled(): Boolean {
+        val enabledSources = CanvasContentSource.parseEnabled(Settings.shared.canvasEnabledSources)
+        return Settings.shared.isAnimatedArtworkAllowedOnNetwork() &&
+            CanvasContentSource.SPOTIFY_CANVAS in enabledSources &&
+            CanvasContentSource.SPOTIFY_CANVAS.isEnabled(
+                Settings.shared.isCanvasEnabled,
+                Settings.shared.enableAnimatedCovers,
+            )
+    }
+
+    private fun isNowPlayingArtworkSourceEnabled(): Boolean = isNowPlayingAnimatedArtworkEnabled() || isNowPlayingCanvasArtworkEnabled()
+
     private fun loadNowPlayingAnimatedArtwork(
         song: SongItem,
         forceReload: Boolean = false,
     ) {
         if (!IosNowPlayingAnimatedArtworkBridge.isSupported) return
-        if (!isNowPlayingAnimatedArtworkEnabled()) {
+        val appleEnabled = isNowPlayingAnimatedArtworkEnabled()
+        val canvasEnabled = isNowPlayingCanvasArtworkEnabled()
+        if (!appleEnabled && !canvasEnabled) {
             clearNowPlayingAnimatedArtwork(updateInfo = true)
             return
         }
@@ -2897,28 +2957,20 @@ class MusicPlayer internal constructor(
         animatedArtworkSettingsKey = settingsKey
         animatedArtworkJob =
             scope.launch {
-                val result =
-                    try {
-                        withContext(Dispatchers.IO) {
-                            animatedArtworkService.fetchAnimatedCover(
-                                title = song.title,
-                                artist = artist,
-                                album = song.album?.name,
-                                explicit = song.artworkExplicitness,
-                            )
-                        }
-                    } catch (error: CancellationException) {
-                        throw error
-                    } catch (_: Exception) {
-                        null
-                    }
-                if (!hasActiveNowPlayingSession || _currentSong.value?.id != song.id || !isNowPlayingAnimatedArtworkEnabled()) return@launch
-                if (result == null) {
+                val source =
+                    resolveNowPlayingArtworkSource(
+                        song = song,
+                        artist = artist,
+                        appleEnabled = appleEnabled,
+                        canvasEnabled = canvasEnabled,
+                    )
+                if (!hasActiveNowPlayingSession || _currentSong.value?.id != song.id) return@launch
+                if (source == null) {
                     clearNowPlayingAnimatedArtwork(updateInfo = true)
                     return@launch
                 }
-                val squareUrl = result.url.takeUnless { result.squareIsTallFallback }
-                val tallUrl = result.tallUrl
+                val squareUrl = source.squareUrl
+                val tallUrl = source.tallUrl
                 val squareId = squareUrl?.let { "1x1:${it.encodeUtf8().sha256().hex()}" }
                 val tallId = tallUrl?.let { "3x4:${it.encodeUtf8().sha256().hex()}" }
                 val newActiveIds = setOfNotNull(squareId, tallId)
@@ -2940,13 +2992,13 @@ class MusicPlayer internal constructor(
                                 withTimeoutOrNull(6_000L) {
                                     coroutineScope {
                                         val squareDeferred =
-                                            result.previewImageUrl?.takeIf { squareUrl != null }?.let { url ->
+                                            source.previewImageUrl?.takeIf { squareUrl != null }?.let { url ->
                                                 async(Dispatchers.IO) {
                                                     runCatching { preloadIosAnimatedArtworkPreviewImage(url, 1536, 1536) }.getOrNull()
                                                 }
                                             }
                                         val tallDeferred =
-                                            result.tallPreviewImageUrl?.takeIf { tallUrl != null }?.let { url ->
+                                            source.tallPreviewImageUrl?.takeIf { tallUrl != null }?.let { url ->
                                                 async(Dispatchers.IO) {
                                                     runCatching { preloadIosAnimatedArtworkPreviewImage(url, 1536, 2048) }.getOrNull()
                                                 }
@@ -2987,7 +3039,12 @@ class MusicPlayer internal constructor(
                     }
                 val (squarePreview, tallPreview) = previews
                 val (squareLocalPath, tallLocalPath) = localVideos
-                if (!hasActiveNowPlayingSession || _currentSong.value?.id != song.id || !isNowPlayingAnimatedArtworkEnabled()) return@launch
+                if (!hasActiveNowPlayingSession ||
+                    _currentSong.value?.id != song.id ||
+                    !isNowPlayingArtworkSourceEnabled()
+                ) {
+                    return@launch
+                }
                 val readySquareId = squareId?.takeIf { !squareLocalPath.isNullOrBlank() }
                 val readyTallId = tallId?.takeIf { !tallLocalPath.isNullOrBlank() }
                 val readyActiveIds = setOfNotNull(readySquareId, readyTallId)
@@ -3000,12 +3057,12 @@ class MusicPlayer internal constructor(
                         squareArtworkId = readySquareId,
                         squareVideoUrl = squareUrl.takeIf { readySquareId != null },
                         squareLocalVideoPath = squareLocalPath.takeIf { readySquareId != null },
-                        squarePreviewImageUrl = result.previewImageUrl.takeIf { readySquareId != null },
+                        squarePreviewImageUrl = source.previewImageUrl.takeIf { readySquareId != null },
                         squarePreviewImage = squarePreview.takeIf { readySquareId != null },
                         tallArtworkId = readyTallId,
                         tallVideoUrl = tallUrl.takeIf { readyTallId != null },
                         tallLocalVideoPath = tallLocalPath.takeIf { readyTallId != null },
-                        tallPreviewImageUrl = result.tallPreviewImageUrl.takeIf { readyTallId != null },
+                        tallPreviewImageUrl = source.tallPreviewImageUrl.takeIf { readyTallId != null },
                         tallPreviewImage = tallPreview.takeIf { readyTallId != null },
                     )
                 val entries = IosNowPlayingAnimatedArtworkBridge.createEntries(spec, nowPlayingArtworkImage)
@@ -3020,6 +3077,80 @@ class MusicPlayer internal constructor(
                 updateNowPlayingInfo()
             }
     }
+
+    /**
+     * Lock Screen motion artwork source: Apple Music first, and a Spotify Canvas whenever Apple has
+     * nothing for the track (or the Apple source is switched off while Canvas is on). Both go out at
+     * the top available quality; the Canvas master is a single vertical MP4 that SpringBoard's
+     * artwork host center-crops to the 1x1 and 3x4 slots.
+     */
+    private suspend fun resolveNowPlayingArtworkSource(
+        song: SongItem,
+        artist: String,
+        appleEnabled: Boolean,
+        canvasEnabled: Boolean,
+    ): NowPlayingArtworkSource? {
+        if (appleEnabled) {
+            val result =
+                try {
+                    withContext(Dispatchers.IO) {
+                        animatedArtworkService.fetchAnimatedCover(
+                            title = song.title,
+                            artist = artist,
+                            album = song.album?.name,
+                            explicit = song.artworkExplicitness,
+                            // The lock screen is the showcase surface: always take the top
+                            // variant even when the player square honors a lower setting.
+                            resolution = AnimatedCoverResolution.ORIGINAL,
+                        )
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    null
+                }
+            if (result != null) {
+                return NowPlayingArtworkSource(
+                    squareUrl = result.url.takeUnless { result.squareIsTallFallback },
+                    tallUrl = result.tallUrl,
+                    previewImageUrl = result.previewImageUrl,
+                    tallPreviewImageUrl = result.tallPreviewImageUrl,
+                )
+            }
+        }
+        if (!canvasEnabled) return null
+        val canvasUrl =
+            try {
+                withContext(Dispatchers.IO) {
+                    SpotifyCanvasResolver.resolve(
+                        title = song.title,
+                        artist = artist,
+                        album = song.album?.name,
+                        durationMs = song.duration?.takeIf { it > 0 }?.times(1000L),
+                        primaryArtist = song.artists.firstOrNull()?.name,
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                null
+            }
+        if (canvasUrl.isNullOrBlank()) return null
+        Logger.d("IosMusicPlayer", "Lock Screen artwork falls back to Spotify Canvas")
+        return NowPlayingArtworkSource(
+            squareUrl = canvasUrl,
+            tallUrl = canvasUrl,
+            previewImageUrl = null,
+            tallPreviewImageUrl = null,
+        )
+    }
+
+    private class NowPlayingArtworkSource(
+        val squareUrl: String?,
+        val tallUrl: String?,
+        val previewImageUrl: String?,
+        val tallPreviewImageUrl: String?,
+    )
 
     private fun emitQueuePlayback(song: SongItem) {
         suspendForQueueTransition()

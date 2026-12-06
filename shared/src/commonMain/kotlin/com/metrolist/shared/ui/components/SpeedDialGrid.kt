@@ -61,6 +61,7 @@ import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -411,6 +412,9 @@ fun SpeedDialGridItem(
     Box(
         modifier =
             modifier
+                .shadow(1.5.dp, shape)
+                .background(MaterialTheme.colorScheme.surfaceContainerLow, shape)
+                .padding(5.dp)
                 .navigationPopupSource(shape)
                 .graphicsLayer { alpha = if (enabled) 1f else 0.38f }
                 .clip(shape)

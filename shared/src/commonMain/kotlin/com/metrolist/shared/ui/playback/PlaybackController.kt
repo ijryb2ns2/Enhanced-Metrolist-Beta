@@ -8,6 +8,7 @@ import com.metrolist.shared.model.RadioQueueChip
 import com.metrolist.shared.model.RepeatMode
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.playback.AutoMixTransitionConfig
+import com.metrolist.shared.playback.AutoMixWindow
 import com.metrolist.shared.playback.PlaybackSeekSource
 import com.metrolist.shared.playback.QueueRemoval
 import com.metrolist.shared.playback.SleepTimerState
@@ -233,6 +234,8 @@ interface PlaybackController {
     fun castTo(device: CastDevice) = Unit
 
     val autoMixPreviewProgress: StateFlow<Float?> get() = NoOpAutoMixPreviewProgress
+    val isAutoMixTransitioning: StateFlow<Boolean> get() = NoOpAutoMixTransitioning
+    val autoMixWindow: StateFlow<AutoMixWindow?> get() = NoOpAutoMixWindow
     val autoMixPreviewLoading: StateFlow<Boolean> get() = NoOpAutoMixPreviewLoading
     val videoModeError: StateFlow<String?> get() = NoOpVideoModeError
 
@@ -244,6 +247,8 @@ interface PlaybackController {
 }
 
 private val NoOpAutoMixPreviewProgress: StateFlow<Float?> = MutableStateFlow(null)
+private val NoOpAutoMixTransitioning: StateFlow<Boolean> = MutableStateFlow(false)
+private val NoOpAutoMixWindow: StateFlow<AutoMixWindow?> = MutableStateFlow(null)
 private val NoOpAutoMixPreviewLoading: StateFlow<Boolean> = MutableStateFlow(false)
 private val NoOpVideoModeError: StateFlow<String?> = MutableStateFlow(null)
 

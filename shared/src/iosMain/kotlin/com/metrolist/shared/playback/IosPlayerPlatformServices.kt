@@ -6,6 +6,7 @@ import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import com.metrolist.innertubex.extraction.ContentHints
+import com.metrolist.shared.api.artwork.SpotifyCanvasResolver
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.ui.settings.IosNativeFiles
 import com.metrolist.shared.ui.theme.ThemeColorExtractor
@@ -52,7 +53,14 @@ internal class IosPlayerPlatformServices(
         album: String?,
         durationMs: Long?,
         primaryArtist: String?,
-    ): String? = null
+    ): String? =
+        SpotifyCanvasResolver.resolve(
+            title = title,
+            artist = artist,
+            album = album,
+            durationMs = durationMs,
+            primaryArtist = primaryArtist,
+        )
 
     override fun musicVideoCanvasHints(song: SongItem): ContentHints = song.toContentHints()
 }

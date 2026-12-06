@@ -1,9 +1,19 @@
 package com.metrolist.shared.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.IntSize
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -11,7 +21,10 @@ import androidx.lifecycle.compose.currentStateAsState
 import coil3.SingletonImageLoader
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
+import com.metrolist.shared.playback.LocalPlayerSession
+import com.metrolist.shared.ui.components.images.AsyncImage
 import com.metrolist.shared.viewmodels.PlayerViewModel.PlayerUiState
+import com.metrolist.shared.viewmodels.PlayerViewModel.QueueItemUiModel
 import kotlinx.coroutines.launch
 
 internal val LocalPlayerArtworkPrefetchUrls = compositionLocalOf { emptyList<String>() }
@@ -38,8 +51,51 @@ internal fun PlayerUiState.hasPreviousTrack(): Boolean = currentQueueIndex in 0 
 // Preview URLs are best-effort; URL deduplication for prefetching lives in artworkPrefetchRequests.
 internal fun PlayerUiState.nextArtworkUrl(): String? = nextQueueIndex()?.let { queueItems[it].thumbnail?.takeIf(String::isNotBlank) }
 
+// The metadata hand-off needs the very same "next track" the artwork overlay glides in.
+internal fun PlayerUiState.autoMixNextMetadata(): QueueItemUiModel? = nextQueueIndex()?.let { queueItems.getOrNull(it) }
+
 internal fun PlayerUiState.previousArtworkUrl(): String? =
     previousQueueIndex()?.let { queueItems[it].thumbnail?.takeIf(String::isNotBlank) }
+
+// AutoMix: as the crossfade window opens, glide the next album cover over the current one so the
+// artwork hands off before the audio does. The overlay is prefetched by PrefetchPlayerArtwork already.
+@Composable
+internal fun AutoMixNextArtworkOverlay(
+    uiState: PlayerUiState,
+    modifier: Modifier = Modifier,
+) {
+    val session = LocalPlayerSession.current
+    val transitioning = session?.isAutoMixTransitioning?.collectAsState()?.value == true
+    val nextUrl = uiState.nextArtworkUrl()
+    var target by remember { mutableStateOf<String?>(null) }
+    var painted by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(transitioning, nextUrl) {
+        if (transitioning && !nextUrl.isNullOrBlank()) {
+            target = nextUrl
+        } else if (!transitioning) {
+            target = null
+        }
+    }
+    // The real swap lands the same image the overlay was showing: drop the overlay seamlessly.
+    LaunchedEffect(uiState.currentSong?.id) { target = null }
+    LaunchedEffect(target) { if (target != null) painted = target }
+    val overlayAlpha by
+        animateFloatAsState(
+            targetValue = if (target != null) 1f else 0f,
+            animationSpec = tween(durationMillis = 1_600),
+            label = "autoMixNextArtwork",
+        )
+    val url = painted
+    if (url != null && overlayAlpha > 0.004f) {
+        AsyncImage(
+            url = url,
+            contentDescription = null,
+            modifier = modifier.graphicsLayer { alpha = overlayAlpha },
+            contentScale = ContentScale.Crop,
+            alignment = Alignment.Center,
+        )
+    }
+}
 
 internal fun artworkPrefetchRequests(
     request: ImageRequest,

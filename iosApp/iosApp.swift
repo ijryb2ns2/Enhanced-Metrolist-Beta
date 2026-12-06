@@ -502,7 +502,9 @@ private final class IosNowPlayingAnimatedArtworkHost: NSObject, IosNowPlayingAni
         }
 
         guard await matchesVideoAspectRatio(fileURL: fileURL, targetAspectRatio: targetAspectRatio) else {
-            return nil
+            // A Spotify Canvas master is vertical 9:16 and Apple's tall variant is 3:4, but SpringBoard
+            // only accepts the slot's own ratio: center-crop and re-encode rather than drop the artwork.
+            return await croppedLockScreenVideo(fileURL: fileURL, targetAspectRatio: targetAspectRatio)
         }
 
         // Passthrough-remux Apple HLS fragmented MP4 (moof/mdat) into a clean fast-start MP4 (moov at front)
@@ -554,6 +556,120 @@ private final class IosNowPlayingAnimatedArtworkHost: NSObject, IosNowPlayingAni
         } catch {
             return false
         }
+    }
+
+    /// Center-crops a video whose aspect ratio differs from the Lock Screen slot and re-encodes it at
+    /// the source's native resolution, so the slot shows real pixels instead of a stretched frame.
+    /// The output is cached next to the download as `<hash>.<slot>.crop.mp4` and reused while pinned.
+    @available(iOS 26.0, *)
+    private static func croppedLockScreenVideo(fileURL: URL, targetAspectRatio: CGFloat) async -> URL? {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: fileURL.path) else { return nil }
+        let slot = targetAspectRatio < 1.0 ? "3x4" : "1x1"
+        let cropURL = fileURL.deletingPathExtension().appendingPathExtension("\(slot).crop.mp4")
+        if fm.fileExists(atPath: cropURL.path),
+           let attrs = try? fm.attributesOfItem(atPath: cropURL.path),
+           let size = attrs[.size] as? NSNumber,
+           size.int64Value > 0 {
+            if await matchesVideoAspectRatio(fileURL: cropURL, targetAspectRatio: targetAspectRatio) {
+                return cropURL
+            }
+            try? fm.removeItem(at: cropURL)
+        }
+
+        let asset = AVURLAsset(url: fileURL)
+        guard (try? await asset.load(.isPlayable)) == true else { return nil }
+        // try? over an async call already yields an optional, so keep .first off that expression:
+        // binding it directly would leave a double optional behind.
+        let videoTracks = (try? await asset.loadTracks(withMediaType: .video)) ?? []
+        guard let sourceTrack = videoTracks.first else { return nil }
+        guard let naturalSize = try? await sourceTrack.load(.naturalSize) else { return nil }
+        let transform = (try? await sourceTrack.load(.preferredTransform)) ?? .identity
+        // Rotated masters would need per-corner math; canvas uploads are upright, so skip anything else.
+        guard transform == .identity else { return nil }
+        let sourceWidth = abs(naturalSize.width)
+        let sourceHeight = abs(naturalSize.height)
+        guard sourceWidth > 1, sourceHeight > 1 else { return nil }
+        let duration = (try? await asset.load(.duration)) ?? .zero
+        guard duration.value > 0 else { return nil }
+        let frameRate = (try? await sourceTrack.load(.nominalFrameRate)) ?? 0
+        let frameTimescale = frameRate > 1 ? Int32(frameRate.rounded()) : 30
+
+        // Largest even-sized center crop in the slot ratio, kept at the source's own pixel density.
+        var cropWidth = sourceWidth
+        var cropHeight = sourceHeight
+        if (sourceWidth / sourceHeight) > targetAspectRatio {
+            cropWidth = (sourceHeight * targetAspectRatio).rounded()
+        } else {
+            cropHeight = (sourceWidth / targetAspectRatio).rounded()
+        }
+        cropWidth = max((cropWidth / 2).rounded() * 2, 2)
+        cropHeight = max((cropHeight / 2).rounded() * 2, 2)
+
+        let timeRange = CMTimeRange(start: .zero, duration: duration)
+        let composition = AVMutableComposition()
+        guard let videoTrack = composition.addMutableTrack(
+            withMediaType: .video,
+            preferredTrackID: kCMPersistentTrackID_Invalid
+        ) else { return nil }
+        do {
+            try videoTrack.insertTimeRange(timeRange, of: sourceTrack, at: .zero)
+        } catch {
+            return nil
+        }
+        let audioTracks = (try? await asset.loadTracks(withMediaType: .audio)) ?? []
+        if let audioTrack = audioTracks.first,
+           let compositionAudio = composition.addMutableTrack(
+               withMediaType: .audio,
+               preferredTrackID: kCMPersistentTrackID_Invalid
+           ) {
+            try? compositionAudio.insertTimeRange(timeRange, of: audioTrack, at: .zero)
+        }
+
+        let videoComposition = AVMutableVideoComposition()
+        videoComposition.renderSize = CGSize(width: cropWidth, height: cropHeight)
+        videoComposition.frameDuration = CMTime(value: 1, timescale: frameTimescale)
+        let instruction = AVMutableVideoCompositionInstruction()
+        instruction.timeRange = CMTimeRange(start: .zero, duration: composition.duration)
+        let layerInstruction = AVMutableVideoCompositionLayerInstruction(assetTrack: videoTrack)
+        layerInstruction.setTransform(
+            CGAffineTransform(
+                translationX: -((sourceWidth - cropWidth) / 2),
+                y: -((sourceHeight - cropHeight) / 2)
+            ),
+            at: .zero
+        )
+        instruction.layerInstructions = [layerInstruction]
+        videoComposition.instructions = [instruction]
+
+        guard let exportSession = AVAssetExportSession(
+            asset: composition,
+            presetName: AVAssetExportPresetHighestQuality
+        ) else { return nil }
+        exportSession.videoComposition = videoComposition
+        // The async export(to:as:) takes the file type; the outputFileType setter is redundant
+        // and deprecated as of the iOS 27 SDK.
+        exportSession.shouldOptimizeForNetworkUse = true
+        let tempURL = fileURL
+            .deletingLastPathComponent()
+            .appendingPathComponent("\(UUID().uuidString).\(slot).crop.tmp.mp4")
+        do {
+            try await exportSession.export(to: tempURL, as: .mp4)
+        } catch {
+            try? fm.removeItem(at: tempURL)
+            return nil
+        }
+        guard fm.fileExists(atPath: tempURL.path) else { return nil }
+        if fm.fileExists(atPath: cropURL.path) {
+            try? fm.removeItem(at: cropURL)
+        }
+        do {
+            try fm.moveItem(at: tempURL, to: cropURL)
+        } catch {
+            try? fm.removeItem(at: tempURL)
+            return nil
+        }
+        return fm.fileExists(atPath: cropURL.path) ? cropURL : nil
     }
 }
 

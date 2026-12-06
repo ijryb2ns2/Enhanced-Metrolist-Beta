@@ -39,7 +39,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,6 +74,8 @@ fun PlaylistHeader(
     mediumArtworkSize: Dp = 176.dp,
     titleModifier: Modifier = Modifier,
     actions: @Composable (() -> Unit)? = null,
+    artworkShadow: Boolean = false,
+    onArtworkPlaced: ((LayoutCoordinates) -> Unit)? = null,
 ) {
     CollectionHeader(
         isWide = isWide,
@@ -83,7 +88,11 @@ fun PlaylistHeader(
                 cover = cover ?: playlist?.let(::libraryCover),
                 previewThumbnail = previewThumbnail,
                 fallbackIcon = fallbackIcon,
-                modifier = artworkModifier.clip(RoundedCornerShape(cornerRadius)),
+                modifier =
+                    artworkModifier
+                        .then(if (artworkShadow) Modifier.shadow(6.dp, RoundedCornerShape(cornerRadius)) else Modifier)
+                        .then(onArtworkPlaced?.let { cb -> Modifier.onGloballyPositioned(cb) } ?: Modifier)
+                        .clip(RoundedCornerShape(cornerRadius)),
             )
         },
         actions = actions,

@@ -27,7 +27,6 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -40,7 +39,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -56,14 +55,12 @@ import com.metrolist.shared.model.filterForPlaylistSearch
 import com.metrolist.shared.model.indexOfPlaylistOccurrence
 import com.metrolist.shared.model.sortedForPlaylist
 import com.metrolist.shared.state.SongMetadataState
-import com.metrolist.shared.ui.components.AlbumArtworkBackdrop
 import com.metrolist.shared.ui.components.AlbumHeader
 import com.metrolist.shared.ui.components.CollectionHeaderHorizontalPadding
 import com.metrolist.shared.ui.components.CollectionHeaderNavigation
 import com.metrolist.shared.ui.components.GroupedListItem
 import com.metrolist.shared.ui.components.InlineSearchRow
 import com.metrolist.shared.ui.components.LazyListScrollbar
-import com.metrolist.shared.ui.components.LocalAppArtworkBackdropActive
 import com.metrolist.shared.ui.components.OtherVersionItem
 import com.metrolist.shared.ui.components.PlaylistHeaderActions
 import com.metrolist.shared.ui.components.PlaylistOrderControls
@@ -192,31 +189,25 @@ fun AlbumContent(
         }
 
     val showPlayback = displayedSongs.isNotEmpty()
-    var titleBottom by remember(album.id) { mutableFloatStateOf(Float.POSITIVE_INFINITY) }
-    var listTop by remember { mutableFloatStateOf(0f) }
     val headerIndex = if (header != null) 1 else 0
     val showCollapsedTitle by remember(album.id, activeListState, headerIndex) {
-        derivedStateOf { activeListState.firstVisibleItemIndex > headerIndex || titleBottom <= listTop }
+        derivedStateOf {
+            val visibleItem = activeListState.firstVisibleItemIndex
+            visibleItem > headerIndex ||
+                (visibleItem == headerIndex && activeListState.firstVisibleItemScrollOffset > 48)
+        }
     }
 
-    val hasAlbumBackdrop = !album.thumbnail.isNullOrBlank()
-    Box(modifier.fillMaxSize()) {
-        if (hasAlbumBackdrop) {
-            AlbumArtworkBackdrop(
-                thumbnailUrl = album.thumbnail,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-        CompositionLocalProvider(
-            LocalAppArtworkBackdropActive provides (LocalAppArtworkBackdropActive.current || hasAlbumBackdrop),
-        ) {
-            Box(Modifier.fillMaxSize().padding(top = topBarPadding)) {
-                // The header row shows its own title, so the top bar hides the collapsed one beside it.
-                var twoPane by remember { mutableStateOf(false) }
-                val hingeSplit = rememberHingeSplitState()
-                CollectionHeaderNavigation(
+    val unfold = rememberCollectionUnfold(album.id)
+
+    Box(modifier.fillMaxSize().padding(top = topBarPadding)) {
+        // The header row shows its own title, so the top bar hides the collapsed one beside it.
+        var twoPane by remember { mutableStateOf(false) }
+        val hingeSplit = rememberHingeSplitState()
+        CollectionHeaderNavigation(
             if (isSearchOpen) toggleSearch else onBackClick,
             onMoreOptions,
+            chromeAutoHide = !isDesktop,
             title = {
                 Box(Modifier.fillMaxWidth()) {
                     AnimatedVisibility(
@@ -270,6 +261,7 @@ fun AlbumContent(
                                 playLabel = text.play,
                                 shuffleLabel = text.shuffle,
                                 buttonHeight = if (isWide) 48.dp else 40.dp,
+                                cardStyle = false,
                                 showPlayback = showPlayback,
                                 isFavorite = isFavorite,
                                 onFavorite = onFavorite,
@@ -311,6 +303,7 @@ fun AlbumContent(
 
                                     AlbumHeader(
                                         modifier = Modifier.onSecondaryClick(onMoreOptions),
+                                        onArtworkPlaced = unfold.onArtworkPlaced,
                                         album = album,
                                         songs = songs,
                                         isWide = true,
@@ -384,6 +377,7 @@ fun AlbumContent(
                                                             count = displayedSongs.size,
                                                             isSelected = isTrackSelected(song),
                                                             isCurrent = playback.isCurrent,
+                                                            cardStyle = true,
                                                         ) {
                                                             SongListItem(
                                                                 song = song,
@@ -459,7 +453,7 @@ fun AlbumContent(
                     Box(modifier = Modifier.fillMaxSize()) {
                         DragScrollableColumn(
                             state = activeListState,
-                            modifier = Modifier.fillMaxSize().onGloballyPositioned { listTop = it.positionInWindow().y },
+                            modifier = Modifier.fillMaxSize(),
                             contentPadding = contentPadding,
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
@@ -486,10 +480,7 @@ fun AlbumContent(
                                 Box(itemModifier) {
                                     AlbumHeader(
                                         modifier = Modifier.onSecondaryClick(onMoreOptions),
-                                        titleModifier =
-                                            Modifier.onGloballyPositioned {
-                                                titleBottom = it.positionInWindow().y + it.size.height
-                                            },
+                                        onArtworkPlaced = unfold.onArtworkPlaced,
                                         album = album,
                                         songs = songs,
                                         isWide = false,
@@ -558,6 +549,7 @@ fun AlbumContent(
                                             count = displayedSongs.size,
                                             modifier = itemModifier.padding(horizontal = CollectionHeaderHorizontalPadding),
                                             isCurrent = playback.isCurrent,
+                                            cardStyle = true,
                                         ) {
                                             SongListItem(
                                                 song = song,
@@ -631,7 +623,15 @@ fun AlbumContent(
                 }
             }
         }
-            }
+
+        if (unfold.active) {
+            CollectionUnfoldOverlay(
+                thumbnail = album.thumbnail,
+                artworkRect = unfold.artworkRectLocal,
+                progress = unfold.progress,
+                surfaceColor = MaterialTheme.colorScheme.surface,
+                modifier = unfold.overlayModifier,
+            )
         }
     }
 }

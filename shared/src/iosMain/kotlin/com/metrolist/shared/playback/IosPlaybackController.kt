@@ -34,6 +34,7 @@ import com.metrolist.shared.model.RepeatMode
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.buildRadioQueueRecommendations
 import com.metrolist.shared.model.canSwitchToMusicVideo
+import com.metrolist.shared.model.isLive
 import com.metrolist.shared.model.isNonMusicalVideo
 import com.metrolist.shared.model.isPodcast
 import com.metrolist.shared.model.isVideoSong
@@ -47,6 +48,7 @@ import com.metrolist.shared.state.GlobalYouTubeRepository
 import com.metrolist.shared.state.PodcastLibrary
 import com.metrolist.shared.state.PodcastPlaybackProgress
 import com.metrolist.shared.storage.IosAudioDownloadManager
+import com.metrolist.shared.ui.mobile.HeroPreviewStream
 import com.metrolist.shared.ui.playback.PlaybackController
 import com.metrolist.shared.ui.playback.PlaybackError
 import com.metrolist.shared.ui.playback.PlaybackUiState
@@ -107,7 +109,6 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
-import kotlin.concurrent.Volatile
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
 import platform.UIKit.UIApplication
@@ -116,6 +117,7 @@ import platform.UIKit.UIApplicationWillTerminateNotification
 import platform.UIKit.UIBackgroundTaskIdentifier
 import platform.UIKit.UIBackgroundTaskInvalid
 import platform.UIKit.UIDevice
+import kotlin.concurrent.Volatile
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeMark
@@ -159,6 +161,8 @@ internal class IosPlaybackController(
     override val supportsVideoPlayback = true
     override val supportsCasting = false
     override val autoMixPreviewProgress: StateFlow<Float?> get() = player.autoMixPreviewProgress
+    override val isAutoMixTransitioning: StateFlow<Boolean> get() = player.autoMixTransitioning
+    override val autoMixWindow: StateFlow<AutoMixWindow?> get() = player.autoMixWindow
     private val _autoMixPreviewLoading = MutableStateFlow(false)
     override val autoMixPreviewLoading: StateFlow<Boolean> get() = _autoMixPreviewLoading
     private val _videoModeError = MutableStateFlow<String?>(null)
@@ -234,6 +238,7 @@ internal class IosPlaybackController(
         _autoMixPreviewLoading.value = false
         player.stopAutoMixPreview()
     }
+
     override val canSkipNext: Boolean
         get() = !guestLocked && state.value.canSkipNext(allowSuggestions = !isFiniteQueue || canAutoLoadMore)
     override val canSkipPrevious: Boolean
@@ -593,8 +598,7 @@ internal class IosPlaybackController(
     private fun interceptDeviceConnect(
         command: DcPlaybackCommand,
         expectedQueue: MusicQueueSnapshot = currentDeviceConnectQueue(),
-    ): Boolean =
-        deviceConnectRemote?.intercept(command, expectedQueue = expectedQueue) == true
+    ): Boolean = deviceConnectRemote?.intercept(command, expectedQueue = expectedQueue) == true
 
     private val deviceConnectPlaybackPort =
         object : DeviceConnectPlaybackPort {
@@ -663,8 +667,10 @@ internal class IosPlaybackController(
                 val trackChanged =
                     song == null || currentResourceId == null || currentResourceId != song.id ||
                         player.currentSong.value?.id != song.id ||
-                        (appliedDeviceConnectSessionId == snapshot.sessionId &&
-                            appliedDeviceConnectTrackRevision != snapshot.trackRevision) ||
+                        (
+                            appliedDeviceConnectSessionId == snapshot.sessionId &&
+                                appliedDeviceConnectTrackRevision != snapshot.trackRevision
+                        ) ||
                         (appliedDeviceConnectSessionId == null && !queueChanged && currentIndexChanged)
                 val explicitRadioRequestGeneration = explicitDeviceConnectRadioRequestGeneration
                 val wasExplicitRadioRequest =
@@ -676,6 +682,7 @@ internal class IosPlaybackController(
                         desired.explicitRadioQueue != radioExplicitFeed ||
                         desired.recommendationsLocked != deviceConnectRecommendationsLocked || wasExplicitRadioRequest
                 val startedAt = TimeSource.Monotonic.markNow()
+
                 fun targetPosition(): Long {
                     val elapsed =
                         if (desired.playing) {
@@ -881,8 +888,11 @@ internal class IosPlaybackController(
             ) {
                 scope.launch(Dispatchers.Main) {
                     if (released) return@launch
-                    val song = externalControllerPlayback.value?.queue?.displayedItems?.getOrNull(externalControllerPlayback.value?.queue?.currentIndex ?: -1)
-                        ?: player.currentSong.value
+                    val song =
+                        externalControllerPlayback.value?.queue?.displayedItems?.getOrNull(
+                            externalControllerPlayback.value?.queue?.currentIndex ?: -1,
+                        )
+                            ?: player.currentSong.value
                     player.setExternalReportingEnabled(enabled)
                     scrobbleManager.setReportingEnabled(enabled, song, player.isPlaying.value, session)
                 }
@@ -1907,6 +1917,21 @@ internal class IosPlaybackController(
         return cached
     }
 
+    /**
+     * Resolves the best available stream for the artist page preview. The preview plays in its own
+     * player, so the listening session keeps its song, queue, lyrics and progress untouched.
+     */
+    suspend fun resolveHeroPreviewStream(song: SongItem): HeroPreviewStream? {
+        val videoSong = if (song.isVideoSong) song else song.copy(musicVideoType = MUSIC_VIDEO_TYPE_OMV)
+        val candidates =
+            runCatching { withContext(videoPlaybackDispatcher) { resolveIosVideoCandidates(videoSong) } }
+                .getOrNull()
+                ?: return null
+        val best = candidates.firstOrNull { !it.videoUrl.isNullOrBlank() } ?: return null
+        val url = best.videoUrl ?: return null
+        return HeroPreviewStream(url, best.headers)
+    }
+
     private suspend fun resolveMusicVideoBundle(song: SongItem): PrewarmedMusicVideo? {
         val resolvedVideo =
             if (song.isVideoSong || song.isPodcast) {
@@ -2092,10 +2117,11 @@ internal class IosPlaybackController(
 
     private fun restoreOriginalAudioAfterVideoMode() {
         val backup = originalAudioBackup ?: return
-        val song = player.currentSong.value?.takeIf { it.id == backup.songId } ?: run {
-            originalAudioBackup = null
-            return
-        }
+        val song =
+            player.currentSong.value?.takeIf { it.id == backup.songId } ?: run {
+                originalAudioBackup = null
+                return
+            }
         originalAudioBackup = null
         videoAudioRestoreJob?.cancel()
         videoAudioRestoreJob =
@@ -2178,13 +2204,14 @@ internal class IosPlaybackController(
                     ?.jsonPrimitive
                     ?.contentOrNull
                     ?.toLongOrNull()
-            val headers = buildMap {
-                put("User-Agent", client.userAgent)
-                if (client.clientName.startsWith("WEB", ignoreCase = true)) {
-                    put("Origin", "https://music.youtube.com")
-                    put("Referer", "https://music.youtube.com/")
+            val headers =
+                buildMap {
+                    put("User-Agent", client.userAgent)
+                    if (client.clientName.startsWith("WEB", ignoreCase = true)) {
+                        put("Origin", "https://music.youtube.com")
+                        put("Referer", "https://music.youtube.com/")
+                    }
                 }
-            }
 
             // 1. Prefer adaptive H.264 MP4 up to 1080p paired with the MV's own adaptive AAC audio/mp4
             // (both from the exact same mvVideoId -> guaranteed 100% lip-sync & full EQ/VocalControl tap).
@@ -2196,7 +2223,12 @@ internal class IosPlaybackController(
             streamingData["adaptiveFormats"]?.jsonArray?.forEach { entry ->
                 val obj = entry as? JsonObject ?: return@forEach
                 val fmtUrl = obj["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("http", ignoreCase = true) } ?: return@forEach
-                val mimeType = obj["mimeType"]?.jsonPrimitive?.contentOrNull?.lowercase().orEmpty()
+                val mimeType =
+                    obj["mimeType"]
+                        ?.jsonPrimitive
+                        ?.contentOrNull
+                        ?.lowercase()
+                        .orEmpty()
                 if (mimeType.startsWith("video/mp4")) {
                     if (mimeType.contains("av01") || mimeType.contains("vp09") || mimeType.contains("vp9")) return@forEach
                     val height = obj["height"]?.jsonPrimitive?.intOrNull ?: 0
@@ -2262,7 +2294,12 @@ internal class IosPlaybackController(
             streamingData["formats"]?.jsonArray?.forEach { entry ->
                 val obj = entry as? JsonObject ?: return@forEach
                 val fmtUrl = obj["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("http", ignoreCase = true) } ?: return@forEach
-                val mimeType = obj["mimeType"]?.jsonPrimitive?.contentOrNull?.lowercase().orEmpty()
+                val mimeType =
+                    obj["mimeType"]
+                        ?.jsonPrimitive
+                        ?.contentOrNull
+                        ?.lowercase()
+                        .orEmpty()
                 if (!mimeType.startsWith("video/mp4")) return@forEach
                 if (mimeType.contains("av01") || mimeType.contains("vp09") || mimeType.contains("vp9")) return@forEach
                 val height = obj["height"]?.jsonPrimitive?.intOrNull ?: 360
@@ -2297,6 +2334,7 @@ internal class IosPlaybackController(
     private suspend fun resolveIosVideoCandidates(videoSong: SongItem): List<PlaybackResource> {
         val candidates = mutableListOf<PlaybackResource>()
         val seenUrls = mutableSetOf<String>()
+
         fun addCandidate(resource: PlaybackResource?) {
             val normalized = normalizeIosPlayableVideoResource(resource) ?: return
             val videoUrl = normalized.videoUrl?.takeIf { it.startsWith("http", ignoreCase = true) } ?: return
@@ -2320,9 +2358,10 @@ internal class IosPlaybackController(
             )
         val primaryResults =
             coroutineScope {
-                parallelPrimaryClients.map { client ->
-                    async { client to resolveDirectClientVideo(client, videoSong.id, visitorData) }
-                }.awaitAll()
+                parallelPrimaryClients
+                    .map { client ->
+                        async { client to resolveDirectClientVideo(client, videoSong.id, visitorData) }
+                    }.awaitAll()
             }
         var hasHdDirect = false
         for ((_, res) in primaryResults) {
@@ -2343,9 +2382,10 @@ internal class IosPlaybackController(
                 )
             val secondaryResults =
                 coroutineScope {
-                    secondaryClients.map { client ->
-                        async { resolveDirectClientVideo(client, videoSong.id, visitorData) }
-                    }.awaitAll()
+                    secondaryClients
+                        .map { client ->
+                            async { resolveDirectClientVideo(client, videoSong.id, visitorData) }
+                        }.awaitAll()
                 }
             for (res in secondaryResults) {
                 if (res != null) {
@@ -2542,7 +2582,11 @@ internal class IosPlaybackController(
         if (guestLocked) return
         val external = externalControllerPlayback.value
         if (external == null && (activeSong?.isLive == true || player.currentPlaybackResource.value?.isLive == true)) return
-        val target = positionMs.coerceIn(0L, external?.durationMs?.takeIf { it > 0L } ?: player.duration.value.takeIf { it > 0L } ?: Long.MAX_VALUE)
+        val target =
+            positionMs.coerceIn(
+                0L,
+                external?.durationMs?.takeIf { it > 0L } ?: player.duration.value.takeIf { it > 0L } ?: Long.MAX_VALUE,
+            )
         if (interceptDeviceConnect(DcPlaybackCommand(DcPlaybackAction.SEEK, positionMs = target))) return
         seekFromListenTogether(target)
         listenTogether?.sendSeek(pendingPlayback.value?.startPositionMs ?: player.currentPositionMs())
@@ -2598,7 +2642,9 @@ internal class IosPlaybackController(
     override fun skipToPrevious() {
         if (guestLocked) return
         if (interceptDeviceConnect(DcPlaybackCommand(DcPlaybackAction.PREVIOUS))) return
-        if ((externalControllerPlayback.value?.positionMs ?: pendingPlayback.value?.startPositionMs ?: player.currentPositionMs()) > 3000L) {
+        if ((externalControllerPlayback.value?.positionMs ?: pendingPlayback.value?.startPositionMs ?: player.currentPositionMs()) >
+            3000L
+        ) {
             seekTo(0L)
         } else {
             skipToPreviousFromListenTogether(startPlaying = localSongChangeStartsPlayback())
@@ -3038,7 +3084,9 @@ internal class IosPlaybackController(
     ) {
         if (deviceConnectRemote?.isFollowing == true || externalControllerPlayback.value != null ||
             deviceConnectRecommendationsLocked
-        ) return
+        ) {
+            return
+        }
         radioJob?.cancel()
         preResolveJob?.cancel()
         preResolveKey = null

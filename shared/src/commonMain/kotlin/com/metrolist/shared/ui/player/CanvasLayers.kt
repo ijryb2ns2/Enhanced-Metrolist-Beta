@@ -70,6 +70,7 @@ internal class CanvasLayers {
         platform: PlayerPlatform,
         failedUrls: Set<String> = emptySet(),
         preferTall: Boolean = false,
+        onlySource: CanvasContentSource? = null,
     ): CanvasLayer? {
         song ?: return null
         val owners = setOf(song.id, CanvasContentSource.APPLE_MUSIC.name)
@@ -88,8 +89,12 @@ internal class CanvasLayers {
                 failedUrls = allFailedUrls,
                 contentOrder = CanvasContentSource.parseOrder(Settings.shared.canvasContentOrder),
                 enabledSources =
-                    CanvasContentSource.parseEnabled(Settings.shared.canvasEnabledSources).let {
-                        if (Settings.shared.musicVideoPlaybackEnabled) it else it - CanvasContentSource.YOUTUBE_MUSIC_VIDEO
+                    if (onlySource != null) {
+                        setOf(onlySource)
+                    } else {
+                        CanvasContentSource.parseEnabled(Settings.shared.canvasEnabledSources).let {
+                            if (Settings.shared.musicVideoPlaybackEnabled) it else it - CanvasContentSource.YOUTUBE_MUSIC_VIDEO
+                        }
                     },
             ) ?: return null
         val video = song.musicVideoCanvas?.takeIf { it.url == url }

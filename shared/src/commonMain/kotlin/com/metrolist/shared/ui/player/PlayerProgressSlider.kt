@@ -6,13 +6,16 @@
 package com.metrolist.shared.ui.player
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -25,6 +28,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.contentDescription
@@ -36,18 +43,20 @@ import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.cd_playback_position
 import com.metrolist.shared.generated.resources.live
 import com.metrolist.shared.generated.resources.playback_position_time
+import com.metrolist.shared.playback.AutoMixWindow
+import com.metrolist.shared.playback.LocalPlayerSession
 import com.metrolist.shared.playback.PendingSeekPosition
 import com.metrolist.shared.playback.interpolatePlaybackPosition
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.settings.SliderStyle
 import com.metrolist.shared.ui.components.LiveBadge
-import com.metrolist.shared.ui.components.LocalAppDeviceType
 import com.metrolist.shared.ui.components.sliders.PlaybackProgressSlider
 import com.metrolist.shared.ui.components.sliders.collectPlaybackDisplayState
 import com.metrolist.shared.ui.components.sliders.progressAtPixel
 import com.metrolist.shared.ui.components.sliders.rememberPendingSeekPosition
 import com.metrolist.shared.ui.haptics.HapticEvent
 import com.metrolist.shared.ui.haptics.rememberMetrolistHaptics
+import com.metrolist.shared.ui.utils.LocalAppDeviceType
 import com.metrolist.shared.ui.utils.isAppleMobile
 import com.metrolist.shared.utils.Logger
 import com.metrolist.shared.utils.formatDuration
@@ -157,6 +166,11 @@ internal fun PlayerProgressSlider(
         }
     val elapsedText = remember(displayedSecond) { formatDuration(displayedSecond * 1_000L) }
     val durationText = remember(duration) { formatDuration(duration) }
+    // AutoMix hand-over zone for the outgoing track, published by the player as soon as a plan
+    // exists (null when AutoMix is off or the next track is not prepared yet).
+    val autoMixWindow by
+        LocalPlayerSession.current?.autoMixWindow?.collectAsState()
+            ?: remember { mutableStateOf<AutoMixWindow?>(null) }
     val positionLabel = stringResource(Res.string.cd_playback_position)
     val liveLabel = stringResource(Res.string.live)
     val timeDescription =
@@ -166,80 +180,114 @@ internal fun PlayerProgressSlider(
             stringResource(Res.string.playback_position_time, elapsedText, durationText)
         }
 
-    key(songId, isLive) {
-        PlaybackProgressSlider(
-            modifier =
+    Box(Modifier.fillMaxWidth()) {
+        // Painted under the track: the AutoMix zone shows where this song hands over to the next.
+        val mixWindow = autoMixWindow
+        if (!isLive && mixWindow != null && duration > 0L) {
+            val startFraction = (mixWindow.startMs.toFloat() / duration).coerceIn(0f, 1f)
+            val endFraction = (mixWindow.endMs.toFloat() / duration).coerceIn(0f, 1f)
+            val zoneColor = progressColor ?: MaterialTheme.colorScheme.primary
+            Spacer(
                 Modifier
-                    .onSizeChanged { trackWidthPx = it.width }
-                    .semantics {
-                        contentDescription = positionLabel
-                        stateDescription = timeDescription
+                    .matchParentSize()
+                    .drawWithContent {
+                        drawContent()
+                        if (endFraction > startFraction) {
+                            val zoneHeight = 5.dp.toPx()
+                            val left = size.width * startFraction
+                            val right = size.width * endFraction
+                            val top = (size.height - zoneHeight) / 2f
+                            drawRoundRect(
+                                color = zoneColor.copy(alpha = 0.4f),
+                                topLeft = Offset(left, top),
+                                size = Size((right - left).coerceAtLeast(1f), zoneHeight),
+                                cornerRadius = CornerRadius(zoneHeight / 2f, zoneHeight / 2f),
+                            )
+                            drawRect(
+                                color = zoneColor,
+                                topLeft = Offset(left, top - 1.dp.toPx()),
+                                size = Size(2.dp.toPx(), zoneHeight + 2.dp.toPx()),
+                            )
+                        }
                     },
-            // Only seed in composition; subsequent samples update SliderState through the provider.
-            value = if (isLive) 1f else remember { progress() },
-            valueProvider = {
-                if (isLive) {
-                    1f
-                } else if (isDraggingSlider) {
-                    sliderValue
-                } else {
-                    pendingSeek?.let { it.targetMs.toFloat() / duration } ?: progress()
-                }
-            },
-            onValueChange = { newValue ->
-                if (canSeekCurrentTrack && !isLive && duration > 0L) {
-                    pendingSeek = null
-                    isDraggingSlider = true
-                    sliderValue = newValue
-                }
-            },
-            onValueChangeFinished = {
-                if (isDraggingSlider && canSeekCurrentTrack && !isLive && duration > 0L) {
-                    Logger.d("Haptics", "Trigger PlayerScreen slider release value=$sliderValue")
-                    hapticManager.perform(HapticEvent.CONFIRM)
-                    val seek =
-                        PendingSeekPosition(
-                            targetMs = (sliderValue.coerceIn(0f, 1f).toDouble() * duration).toLong(),
-                            previousPositionMs = viewModel.currentPosition.value,
-                        )
-                    if (viewModel.seekTo(sliderValue, duration, songId)) pendingSeek = seek
-                }
-                isDraggingSlider = false
-            },
-            enabled = canSeekCurrentTrack && !isLive && duration > 0L,
-            showThumb = true,
-            style = if (useAppleMusicStyle) SliderStyle.LINEAR else Settings.shared.sliderStyle,
-            isPlaying = isPlaying && !isPlaybackLoading,
-            bufferedFraction = if (isLive) 1f else bufferedProgress,
-            animate = active,
-            trackThicknessDp = if (useAppleMusicStyle) 1.5f else Settings.shared.sliderTrackThicknessDp,
-            minimumTrackThicknessDp = if (useAppleMusicStyle) 1f else 2f,
-            drawLinearThumb = useAppleMusicStyle,
-            colors =
-                if (isLive) {
-                    val activeColor = progressColor ?: MaterialTheme.colorScheme.primary
-                    val inactiveColor = activeColor.copy(alpha = 0.24f)
-                    SliderDefaults.colors(
-                        thumbColor = activeColor,
-                        activeTrackColor = activeColor,
-                        inactiveTrackColor = inactiveColor,
-                        disabledThumbColor = activeColor,
-                        disabledActiveTrackColor = activeColor,
-                        disabledInactiveTrackColor = inactiveColor,
-                    )
-                } else {
-                    val activeColor = progressColor ?: MaterialTheme.colorScheme.primary
-                    val inactive = activeColor.copy(alpha = activeColor.alpha * (77f / 255f))
-                    SliderDefaults.colors(
-                        thumbColor = activeColor,
-                        activeTrackColor = activeColor,
-                        inactiveTrackColor = inactive,
-                        disabledThumbColor = activeColor,
-                        disabledActiveTrackColor = activeColor,
-                        disabledInactiveTrackColor = inactive,
-                    )
+            )
+        }
+
+        key(songId, isLive) {
+            PlaybackProgressSlider(
+                modifier =
+                    Modifier
+                        .onSizeChanged { trackWidthPx = it.width }
+                        .semantics {
+                            contentDescription = positionLabel
+                            stateDescription = timeDescription
+                        },
+                // Only seed in composition; subsequent samples update SliderState through the provider.
+                value = if (isLive) 1f else remember { progress() },
+                valueProvider = {
+                    if (isLive) {
+                        1f
+                    } else if (isDraggingSlider) {
+                        sliderValue
+                    } else {
+                        pendingSeek?.let { it.targetMs.toFloat() / duration } ?: progress()
+                    }
                 },
-        )
+                onValueChange = { newValue ->
+                    if (canSeekCurrentTrack && !isLive && duration > 0L) {
+                        pendingSeek = null
+                        isDraggingSlider = true
+                        sliderValue = newValue
+                    }
+                },
+                onValueChangeFinished = {
+                    if (isDraggingSlider && canSeekCurrentTrack && !isLive && duration > 0L) {
+                        Logger.d("Haptics", "Trigger PlayerScreen slider release value=$sliderValue")
+                        hapticManager.perform(HapticEvent.CONFIRM)
+                        val seek =
+                            PendingSeekPosition(
+                                targetMs = (sliderValue.coerceIn(0f, 1f).toDouble() * duration).toLong(),
+                                previousPositionMs = viewModel.currentPosition.value,
+                            )
+                        if (viewModel.seekTo(sliderValue, duration, songId)) pendingSeek = seek
+                    }
+                    isDraggingSlider = false
+                },
+                enabled = canSeekCurrentTrack && !isLive && duration > 0L,
+                showThumb = true,
+                style = if (useAppleMusicStyle) SliderStyle.LINEAR else Settings.shared.sliderStyle,
+                isPlaying = isPlaying && !isPlaybackLoading,
+                bufferedFraction = if (isLive) 1f else bufferedProgress,
+                animate = active,
+                trackThicknessDp = if (useAppleMusicStyle) 1.5f else Settings.shared.sliderTrackThicknessDp,
+                minimumTrackThicknessDp = if (useAppleMusicStyle) 1f else 2f,
+                drawLinearThumb = useAppleMusicStyle,
+                colors =
+                    if (isLive) {
+                        val activeColor = progressColor ?: MaterialTheme.colorScheme.primary
+                        val inactiveColor = activeColor.copy(alpha = 0.24f)
+                        SliderDefaults.colors(
+                            thumbColor = activeColor,
+                            activeTrackColor = activeColor,
+                            inactiveTrackColor = inactiveColor,
+                            disabledThumbColor = activeColor,
+                            disabledActiveTrackColor = activeColor,
+                            disabledInactiveTrackColor = inactiveColor,
+                        )
+                    } else {
+                        val activeColor = progressColor ?: MaterialTheme.colorScheme.primary
+                        val inactive = activeColor.copy(alpha = activeColor.alpha * (77f / 255f))
+                        SliderDefaults.colors(
+                            thumbColor = activeColor,
+                            activeTrackColor = activeColor,
+                            inactiveTrackColor = inactive,
+                            disabledThumbColor = activeColor,
+                            disabledActiveTrackColor = activeColor,
+                            disabledInactiveTrackColor = inactive,
+                        )
+                    },
+            )
+        }
     }
 
     if (showTimers) {

@@ -23,6 +23,11 @@ import com.metrolist.shared.constants.AiSlopBlocklistCacheKey
 import com.metrolist.shared.constants.AiSlopBlocklistUpdatedAtKey
 import com.metrolist.shared.constants.AlbumFilter
 import com.metrolist.shared.constants.AlbumFilterKey
+import com.metrolist.shared.constants.AlbumUnfoldEnterKey
+import com.metrolist.shared.constants.AmbientGlowEnabledKey
+import com.metrolist.shared.constants.AmbientGlowIntensityKey
+import com.metrolist.shared.constants.AmbientGlowPulseKey
+import com.metrolist.shared.constants.AmbientGlowThicknessKey
 import com.metrolist.shared.constants.AndroidActiveFontIdKey
 import com.metrolist.shared.constants.AndroidAutoPinnedPlaylistPlaybackModeKey
 import com.metrolist.shared.constants.AndroidAutoPinnedPlaylistsJsonKey
@@ -43,6 +48,9 @@ import com.metrolist.shared.constants.AppleMusicArtistCacheJsonKey
 import com.metrolist.shared.constants.AppleMusicArtistImagesKey
 import com.metrolist.shared.constants.AppleMusicArtistVideoResolutionKey
 import com.metrolist.shared.constants.AppleMusicArtistVideosKey
+import com.metrolist.shared.constants.ArtistHeroMvSecondsKey
+import com.metrolist.shared.constants.ArtistHeroPicksKey
+import com.metrolist.shared.constants.ArtistHeroVideoPreviewKey
 import com.metrolist.shared.constants.ArtistNameAliasesJsonKey
 import com.metrolist.shared.constants.AudioBoostDbKey
 import com.metrolist.shared.constants.AudioQueueExcludeVideosKey
@@ -63,9 +71,6 @@ import com.metrolist.shared.constants.BlockAiSlopArtistsKey
 import com.metrolist.shared.constants.BlockedArtistsUndoHintShownKey
 import com.metrolist.shared.constants.BlockedSongsUndoHintShownKey
 import com.metrolist.shared.constants.BlockedUsersUndoHintShownKey
-import com.metrolist.shared.constants.BlurredAppBackgroundBlurKey
-import com.metrolist.shared.constants.BlurredAppBackgroundKey
-import com.metrolist.shared.constants.BlurredAppBackgroundTransparencyKey
 import com.metrolist.shared.constants.CacheWholeSongWhilePlayingKey
 import com.metrolist.shared.constants.CachedCollectionSortDirectionKey
 import com.metrolist.shared.constants.CachedCollectionSortKey
@@ -131,6 +136,7 @@ import com.metrolist.shared.constants.HideNonMusicalVideosKey
 import com.metrolist.shared.constants.HidePlaylistRecommendationsKey
 import com.metrolist.shared.constants.HideRecentSearchesKey
 import com.metrolist.shared.constants.HideShortSongsKey
+import com.metrolist.shared.constants.HideTopPillBarKey
 import com.metrolist.shared.constants.HistoryPlaylistsEnabledKey
 import com.metrolist.shared.constants.IosCustomFontFileKey
 import com.metrolist.shared.constants.IosCustomFontNameKey
@@ -162,9 +168,6 @@ import com.metrolist.shared.constants.ListenTogetherServerMetadataKey
 import com.metrolist.shared.constants.LoudnessLevelKey
 import com.metrolist.shared.constants.LyricsActiveByRealTimingKey
 import com.metrolist.shared.constants.LyricsAlwaysShowBackgroundLinesKey
-import com.metrolist.shared.constants.LyricsFrostedArtworkBackgroundKey
-import com.metrolist.shared.constants.LyricsFrostedArtworkBlurKey
-import com.metrolist.shared.constants.LyricsFrostedArtworkTransparencyKey
 import com.metrolist.shared.constants.LyricsNeutralColorKey
 import com.metrolist.shared.constants.LyricsOpenRouterOAuthKey
 import com.metrolist.shared.constants.LyricsOpenRouterOAuthSessionKey
@@ -172,6 +175,9 @@ import com.metrolist.shared.constants.LyricsPlusLighterKey
 import com.metrolist.shared.constants.LyricsProgressiveBlurKey
 import com.metrolist.shared.constants.LyricsShareImageStyleKey
 import com.metrolist.shared.constants.LyricsShowOriginalLyricsKey
+import com.metrolist.shared.constants.LyricsStageEnabledKey
+import com.metrolist.shared.constants.LyricsStageMotionBackgroundKey
+import com.metrolist.shared.constants.LyricsStageStyleKey
 import com.metrolist.shared.constants.LyricsYoutubeCaptionsEnabledKey
 import com.metrolist.shared.constants.MatugenThemeKey
 import com.metrolist.shared.constants.MinimumSongDurationSecondsKey
@@ -397,12 +403,6 @@ class Settings(
     var materialYouEnabled by preference(true)
     var uiEnhancements by preference(true)
     var dynamicTheme by preference(true)
-    var blurredAppBackground by preference(BlurredAppBackgroundKey, false)
-    var blurredAppBackgroundTransparency by preference(BlurredAppBackgroundTransparencyKey, 0.80f)
-    var blurredAppBackgroundBlur by preference(BlurredAppBackgroundBlurKey, 0.20f)
-    var lyricsFrostedArtworkBackground by preference(LyricsFrostedArtworkBackgroundKey, true)
-    var lyricsFrostedArtworkTransparency by preference(LyricsFrostedArtworkTransparencyKey, 0.62f)
-    var lyricsFrostedArtworkBlur by preference(LyricsFrostedArtworkBlurKey, 0.30f)
     var artworkAutoCenter by preference(true)
     var themeMode by preference(ThemeMode.AUTO)
     var autoPureBlack by preference(AutoPureBlackKey, false)
@@ -483,6 +483,9 @@ class Settings(
     var miniPlayerType by preference(MiniPlayerType.EXPRESSIVE)
     var useRoundedRectPlayButton by preference(false)
     var playerActionsAtBottom by preference(PlayerActionsAtBottomKey, false)
+    var artistHeroVideoPreview by preference(ArtistHeroVideoPreviewKey, true)
+    var artistHeroMvSeconds by preference(ArtistHeroMvSecondsKey, 12)
+    var artistHeroPicks by preference(ArtistHeroPicksKey, "")
     var cropAlbumArt by preference(true)
     var swapPlayerControls by preference(false)
     var immersivePlayer by preference(false)
@@ -583,6 +586,15 @@ class Settings(
     var activeLyricsAboveArtwork by preference(ActiveLyricsAboveArtworkKey, false)
     var lyricsActiveByRealTiming by preference(LyricsActiveByRealTimingKey, false)
     var lyricsProgressiveBlur by preference(LyricsProgressiveBlurKey, false)
+    var hideTopPillBar by preference(HideTopPillBarKey, false)
+    var lyricsStageEnabled by preference(LyricsStageEnabledKey, true)
+    var lyricsStageMotionBackground by preference(LyricsStageMotionBackgroundKey, true)
+    var lyricsStageStyle by preference(LyricsStageStyleKey, 2)
+    var albumUnfoldEnter by preference(AlbumUnfoldEnterKey, true)
+    var ambientGlowEnabled by preference(AmbientGlowEnabledKey, true)
+    var ambientGlowIntensity by preference(AmbientGlowIntensityKey, 0.65f)
+    var ambientGlowThickness by preference(AmbientGlowThicknessKey, 0.14f)
+    var ambientGlowPulse by preference(AmbientGlowPulseKey, true)
 
     var lyricsTextPosition by preference("CENTER")
     var activeLyricsTextPosition by preference(ActiveLyricsTextPositionKey, "CENTER")

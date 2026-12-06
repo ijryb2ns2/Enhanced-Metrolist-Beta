@@ -4,7 +4,12 @@ package com.metrolist.shared.ui.screens
 
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -84,20 +89,24 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -109,8 +118,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -150,6 +161,7 @@ import com.metrolist.shared.generated.resources.subscribed
 import com.metrolist.shared.generated.resources.top_tracks
 import com.metrolist.shared.generated.resources.unblock
 import com.metrolist.shared.generated.resources.unlike
+import com.metrolist.shared.generated.resources.wrapped_flex
 import com.metrolist.shared.model.AlbumItem
 import com.metrolist.shared.model.ArtistItem
 import com.metrolist.shared.model.ArtistPageResult
@@ -177,9 +189,6 @@ import com.metrolist.shared.ui.components.SubscribeConfetti
 import com.metrolist.shared.ui.components.VideoShelf
 import com.metrolist.shared.ui.components.YTGridItem
 import com.metrolist.shared.ui.components.YTListItem
-import com.metrolist.shared.ui.components.LocalAppDeviceType
-import com.metrolist.shared.ui.components.appBackdropSurfaceColor
-import com.metrolist.shared.ui.utils.AppDeviceType
 import com.metrolist.shared.ui.components.animateCurrentSongColors
 import com.metrolist.shared.ui.components.animatedCurrentSongArtworkShape
 import com.metrolist.shared.ui.components.carouselArtworkShape
@@ -200,7 +209,9 @@ import com.metrolist.shared.ui.navigation.navigationPageSource
 import com.metrolist.shared.ui.navigation.navigationPopupSource
 import com.metrolist.shared.ui.navigation.widthBreakpoint
 import com.metrolist.shared.ui.theme.uiEnhanced
+import com.metrolist.shared.ui.utils.AppDeviceType
 import com.metrolist.shared.ui.utils.DragScrollableColumn
+import com.metrolist.shared.ui.utils.LocalAppDeviceType
 import com.metrolist.shared.ui.utils.carouselScroll
 import com.metrolist.shared.ui.utils.desktopArrowScroll
 import com.metrolist.shared.ui.utils.rememberGalleryFlingBehavior
@@ -210,9 +221,11 @@ import com.metrolist.shared.utils.isPullToRefreshSupported
 import com.metrolist.shared.utils.monthlyAudienceText
 import com.metrolist.shared.utils.parseAudienceCount
 import com.metrolist.shared.utils.withoutPlaybackCountLabel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import org.jetbrains.compose.resources.Font
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -459,9 +472,10 @@ private fun ArtistScreenContent(
     val contentFocusRequester = remember { FocusRequester() }
     val contentFocus = if (isTv) Modifier.focusRequester(contentFocusRequester).focusGroup() else Modifier
     BoxWithConstraints(
-        modifier = modifier.fillMaxSize().background(appBackdropSurfaceColor()),
+        modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface),
         contentAlignment = Alignment.TopCenter,
     ) {
+        val unfold = rememberCollectionUnfold(artist.id)
         val widthBreakpoint = maxWidth.widthBreakpoint
         val isWide = widthBreakpoint >= AdaptiveWidthBreakpoint.EXPANDED
         val isMedium = widthBreakpoint == AdaptiveWidthBreakpoint.MEDIUM
@@ -471,8 +485,8 @@ private fun ArtistScreenContent(
         val headerImageHeight =
             when {
                 squareHeader -> minOf(maxWidth, maxHeight * 0.6f)
-                isIpad || isWide -> minOf(maxHeight * 0.48f, 380.dp).coerceAtLeast(300.dp)
-                else -> minOf(maxHeight * 0.48f, 360.dp)
+                isIpad || isWide -> minOf(maxHeight * 0.62f, 560.dp).coerceAtLeast(340.dp)
+                else -> minOf(maxHeight * 0.55f, 420.dp)
             }
         val actionSize =
             when {
@@ -481,6 +495,15 @@ private fun ArtistScreenContent(
                 else -> ArtistActionSize.Compact
             }
 
+        val heroActionsActive = (isMedium || isWide) && !isPlaceholder
+        // The action row stays out of the picture at rest; tapping the hero reveals it briefly.
+        var heroActionsVisible by remember { mutableStateOf(false) }
+        LaunchedEffect(heroActionsVisible) {
+            if (heroActionsVisible) {
+                delay(4_000)
+                heroActionsVisible = false
+            }
+        }
         val titleBottom = remember { mutableFloatStateOf(Float.POSITIVE_INFINITY) }
         val surface = MaterialTheme.colorScheme.surface
         val headerTop = contentPadding.calculateTopPadding()
@@ -490,14 +513,35 @@ private fun ArtistScreenContent(
             square = squareHeader,
             imageHeight = headerImageHeight,
             headerVideoLayer = headerVideoLayer,
+            wordmark = if (heroActionsActive) artist.displayTitle else null,
+            heroActions =
+                if (heroActionsActive && heroActionsVisible) {
+                    {
+                        ArtistHeroActionRow(
+                            onAboutClick = onAboutClick,
+                            onPlayAllClick = onPlayAllClick,
+                            showSubscribe = showSubscribe,
+                            isSubscribed = isSubscribed,
+                            onSubscribeClick = onSubscribeClick,
+                        )
+                    }
+                } else {
+                    null
+                },
             modifier =
-                Modifier.padding(top = headerTop).fillMaxWidth().height(headerImageHeight).clipToBounds().then(
-                    if (isPlaceholder && artist.banner == null && artist.thumbnail == null) {
-                        Modifier.loadingShimmer().background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    } else {
-                        Modifier
-                    },
-                ),
+                Modifier
+                    .padding(top = headerTop)
+                    .fillMaxWidth()
+                    .height(headerImageHeight)
+                    .clipToBounds()
+                    .clickable(interactionSource = null, indication = null) { heroActionsVisible = !heroActionsVisible }
+                    .then(
+                        if (isPlaceholder && artist.banner == null && artist.thumbnail == null) {
+                            Modifier.loadingShimmer().background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        } else {
+                            Modifier
+                        },
+                    ),
         )
         DragScrollableColumn(
             state = listState,
@@ -540,6 +584,7 @@ private fun ArtistScreenContent(
                     artist = artist,
                     isPlaceholder = isPlaceholder,
                     imageHeight = headerImageHeight,
+                    heroActionsActive = heroActionsActive,
                     isWide = isWide,
                     isMedium = isMedium,
                     actionSize = actionSize,
@@ -610,7 +655,10 @@ private fun ArtistScreenContent(
         if (onBackClick != null || barMenuClick != null || onRefreshClick != null) {
             val appBarBottom = remember { mutableFloatStateOf(0f) }
             val showAppBar by remember(listState) {
-                derivedStateOf { listState.firstVisibleItemIndex > 0 || titleBottom.floatValue <= appBarBottom.floatValue }
+                derivedStateOf {
+                    listState.firstVisibleItemIndex > 0 ||
+                        (!heroActionsActive && titleBottom.floatValue <= appBarBottom.floatValue)
+                }
             }
             LaunchedEffect(showAppBar) { onAppBarVisibleChange(showAppBar) }
             val progress by animateFloatAsState(if (showAppBar) 1f else 0f, MaterialTheme.motionScheme.fastEffectsSpec())
@@ -623,11 +671,13 @@ private fun ArtistScreenContent(
                     .focusProperties { if (isTv) down = contentFocusRequester }
             TopAppBar(
                 title = {
+                    // Tablets keep the wordmark inside the hero picture, so repeating it in the
+                    // collapsed bar made the scrolled state read as a different design.
                     Text(
                         artist.displayTitle,
                         modifier =
                             Modifier
-                                .graphicsLayer { alpha = progress }
+                                .graphicsLayer { alpha = if (heroActionsActive) 0f else progress }
                                 .then(if (isPlaceholder) Modifier.clearAndSetSemantics {} else Modifier),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -662,6 +712,17 @@ private fun ArtistScreenContent(
                         .drawBehind { drawRect(surface, alpha = progress) },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                 windowInsets = headerWindowInsets,
+            )
+        }
+        if (unfold.active) {
+            val headerImageHeightPx = with(LocalDensity.current) { headerImageHeight.toPx() }
+            CollectionUnfoldOverlay(
+                thumbnail = aboutImageUrl,
+                artworkRect = unfold.artworkRectLocal,
+                progress = unfold.progress,
+                surfaceColor = MaterialTheme.colorScheme.surface,
+                modifier = unfold.overlayModifier,
+                targetProvider = { widthPx, _ -> Rect(0f, 0f, widthPx, headerImageHeightPx) },
             )
         }
     }
@@ -866,6 +927,7 @@ private fun ArtistHeader(
     isWide: Boolean,
     isMedium: Boolean,
     actionSize: ArtistActionSize,
+    heroActionsActive: Boolean = false,
     isSubscribed: Boolean,
     subscribeSuccessCount: Int,
     showSubscribe: Boolean,
@@ -894,6 +956,7 @@ private fun ArtistHeader(
                 isSubscribed = isSubscribed,
                 subscribeSuccessCount = subscribeSuccessCount,
                 showSubscribe = showSubscribe,
+                heroActionsActive = heroActionsActive,
                 onPlayAllClick = onPlayAllClick,
                 onShuffleClick = onShuffleClick,
                 onMixClick = onMixClick,
@@ -923,6 +986,8 @@ private fun ArtistHeaderImage(
     square: Boolean,
     imageHeight: Dp,
     headerVideoLayer: (@Composable (Modifier) -> Unit)?,
+    wordmark: String? = null,
+    heroActions: (@Composable () -> Unit)? = null,
     modifier: Modifier,
 ) {
     val resolvedImageUrl = remember(imageUrl) { imageUrl?.let(::highResolutionArtworkUrl) }
@@ -936,9 +1001,21 @@ private fun ArtistHeaderImage(
         }
     }
 
+    // Slow Ken Burns breathing zoom keeps the hero alive like Apple's artist pages.
+    val kenBurns = rememberInfiniteTransition(label = "kenBurns")
+    val kenBurnsScale by
+        kenBurns.animateFloat(
+            initialValue = 1f,
+            targetValue = 1.06f,
+            animationSpec = infiniteRepeatable(tween(14_000), RepeatMode.Reverse),
+            label = "kenBurnsScale",
+        )
     // Upper-center portrait bias (-0.22f) preserves full head, eyes, face, and shoulders on every artist cover.
     val imageAlignment = if (square) Alignment.Center else BiasAlignment(0f, -0.22f)
-    val foregroundMaxWidth = if (square) ContentMaxWidth else minOf(ContentMaxWidth, imageHeight * 1.95f)
+    // Phones keep the square profile picture inside the content column; tablets and wide layouts
+    // run the picture full-bleed so it grows into the empty side space instead of being cropped
+    // down to a narrow strip.
+    val foregroundMaxWidth = if (square) ContentMaxWidth else Dp.Unspecified
     val surface = MaterialTheme.colorScheme.surface
     Box(modifier) {
         BlurredArtworkBackground(
@@ -958,7 +1035,11 @@ private fun ArtistHeaderImage(
             AsyncImage(
                 url = currentUrl,
                 previewUrl = previousUrl,
-                modifier = Modifier.fillMaxSize(),
+                modifier =
+                    Modifier.fillMaxSize().graphicsLayer {
+                        scaleX = kenBurnsScale
+                        scaleY = kenBurnsScale
+                    },
                 contentScale = ContentScale.Crop,
                 alignment = imageAlignment,
             )
@@ -1003,6 +1084,96 @@ private fun ArtistHeaderImage(
                     },
                 ),
         )
+        if (!wordmark.isNullOrBlank() || heroActions != null) {
+            Column(
+                modifier =
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (!wordmark.isNullOrBlank()) {
+                    Text(
+                        text = wordmark,
+                        fontFamily = FontFamily(Font(Res.font.wrapped_flex)),
+                        style =
+                            TextStyle(
+                                fontSize = 40.sp,
+                                color = Color.White,
+                                shadow = Shadow(color = Color.Black.copy(alpha = 0.5f), offset = Offset(0f, 2f), blurRadius = 14f),
+                            ),
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                heroActions?.invoke()
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArtistHeroActionRow(
+    onAboutClick: (() -> Unit)?,
+    onPlayAllClick: () -> Unit,
+    showSubscribe: Boolean,
+    isSubscribed: Boolean,
+    onSubscribeClick: () -> Unit,
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        onAboutClick?.let { onClick ->
+            ArtistHeroCircleButton(
+                icon = MetrolistIcons.Outlined.Info,
+                contentDescription = stringResource(Res.string.about),
+                onClick = onClick,
+            )
+        }
+        ArtistHeroCircleButton(
+            icon = MetrolistIcons.Default.PlayArrow,
+            contentDescription = stringResource(Res.string.artist_play_all),
+            filled = true,
+            onClick = onPlayAllClick,
+        )
+        if (showSubscribe) {
+            ArtistHeroCircleButton(
+                icon = if (isSubscribed) MetrolistIcons.Filled.Star else MetrolistIcons.Outlined.Star,
+                contentDescription = stringResource(if (isSubscribed) Res.string.subscribed else Res.string.subscribe),
+                onClick = onSubscribeClick,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ArtistHeroCircleButton(
+    icon: ImageVector,
+    contentDescription: String?,
+    filled: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val circleSize = if (filled) 64.dp else 48.dp
+    val glyphSize = if (filled) 30.dp else 22.dp
+    Box(
+        modifier =
+            Modifier
+                .size(circleSize)
+                .clip(CircleShape)
+                .background(if (filled) Color.White else Color.White.copy(alpha = 0.16f))
+                .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = if (filled) Color.Black else Color.White,
+            modifier = Modifier.size(glyphSize),
+        )
     }
 }
 
@@ -1027,6 +1198,7 @@ private fun Modifier.bannerEdgeMask(): Modifier =
 private fun ArtistHeaderDetails(
     artist: ArtistItem,
     isPlaceholder: Boolean,
+    heroActionsActive: Boolean = false,
     isWide: Boolean,
     isMedium: Boolean,
     actionSize: ArtistActionSize,
@@ -1055,7 +1227,9 @@ private fun ArtistHeaderDetails(
                     },
             )
         val titleModifier = Modifier.onGloballyPositioned { onTitleBottom(it.boundsInWindow().bottom) }
-        if (isPlaceholder && artist.title.isBlank()) {
+        if (heroActionsActive && !isPlaceholder) {
+            Spacer(titleModifier)
+        } else if (isPlaceholder && artist.title.isBlank()) {
             ArtistPlaceholderText(titleStyle, titleModifier.loadingShimmer(), 0.6f)
         } else {
             Text(
@@ -1092,7 +1266,8 @@ private fun ArtistHeaderDetails(
             artist = artist,
             isSubscribed = isSubscribed,
             subscribeSuccessCount = subscribeSuccessCount,
-            showSubscribe = showSubscribe,
+            showSubscribe = showSubscribe && !heroActionsActive,
+            showPlay = !heroActionsActive,
             unblockPadding = if (isWide) 20.dp else 14.dp,
             onPlayAllClick = onPlayAllClick,
             onShuffleClick = onShuffleClick,
@@ -1115,6 +1290,7 @@ private fun ArtistActionRow(
     isSubscribed: Boolean,
     subscribeSuccessCount: Int,
     showSubscribe: Boolean,
+    showPlay: Boolean = true,
     unblockPadding: Dp,
     onPlayAllClick: () -> Unit,
     onShuffleClick: () -> Unit,
@@ -1253,24 +1429,36 @@ private fun ArtistActionRow(
                                 menuContent = { DropdownMenuItem(text = { Text(label) }, onClick = onClick) },
                             )
                         }
-                        customItem(
-                            buttonGroupContent = {
-                                val interactionSource = remember { MutableInteractionSource() }
-                                val shapes = ButtonGroupDefaults.connectedTrailingButtonShapes()
-                                Button(
-                                    onClick = onPlayAllClick,
-                                    interactionSource = interactionSource,
-                                    modifier = Modifier.animateWidth(interactionSource, 12.dp).width(widths.playWidth).height(rowHeight),
-                                    shapes = ButtonDefaults.shapes(shape = shapes.shape, pressedShape = shapes.pressedShape),
-                                    contentPadding = PaddingValues(0.dp),
-                                ) {
-                                    Icon(MetrolistIcons.Default.PlayArrow, stringResource(Res.string.artist_play_all), Modifier.size(32.dp))
-                                }
-                            },
-                            menuContent = {
-                                DropdownMenuItem(text = { Text(stringResource(Res.string.artist_play_all)) }, onClick = onPlayAllClick)
-                            },
-                        )
+                        if (showPlay) {
+                            customItem(
+                                buttonGroupContent = {
+                                    val interactionSource = remember { MutableInteractionSource() }
+                                    val shapes = ButtonGroupDefaults.connectedTrailingButtonShapes()
+                                    Button(
+                                        onClick = onPlayAllClick,
+                                        interactionSource = interactionSource,
+                                        modifier =
+                                            Modifier
+                                                .animateWidth(
+                                                    interactionSource,
+                                                    12.dp,
+                                                ).width(widths.playWidth)
+                                                .height(rowHeight),
+                                        shapes = ButtonDefaults.shapes(shape = shapes.shape, pressedShape = shapes.pressedShape),
+                                        contentPadding = PaddingValues(0.dp),
+                                    ) {
+                                        Icon(
+                                            MetrolistIcons.Default.PlayArrow,
+                                            stringResource(Res.string.artist_play_all),
+                                            Modifier.size(32.dp),
+                                        )
+                                    }
+                                },
+                                menuContent = {
+                                    DropdownMenuItem(text = { Text(stringResource(Res.string.artist_play_all)) }, onClick = onPlayAllClick)
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -1611,7 +1799,7 @@ private fun ArtistSongRows(
     onLikeSong: ((SongItem) -> Unit)?,
 ) {
     LaunchedEffect(songs) { onItemsVisible?.invoke(songs) }
-    Column {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         songs.forEachIndexed { index, item ->
             key(item.id, index) {
                 val song = item as? SongItem
@@ -1627,15 +1815,22 @@ private fun ArtistSongRows(
                             onMenuClick = { onItemLongClick(song) },
                         )
                     } else {
-                        YTListItem(
-                            item = item,
-                            onClick = { onItemClick(item) },
-                            onShowMenu = { onItemLongClick(item) },
-                            clickableMetadata = isSpacious,
-                            compactSongSubtitle = true,
-                            isCurrent = item.id == currentSongId,
-                            isPlaying = isPlaying && item.id == currentSongId,
-                        )
+                        Box(
+                            Modifier
+                                .shadow(1.5.dp, RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                        ) {
+                            YTListItem(
+                                item = item,
+                                onClick = { onItemClick(item) },
+                                onShowMenu = { onItemLongClick(item) },
+                                clickableMetadata = isSpacious,
+                                compactSongSubtitle = true,
+                                isCurrent = item.id == currentSongId,
+                                isPlaying = isPlaying && item.id == currentSongId,
+                            )
+                        }
                     }
                 }
                 if (song != null) songContainer(song, row) else row()
@@ -1664,7 +1859,8 @@ private fun ArtistSongListItem(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 56.dp)
-                .clip(if (isCurrent) CircleShape else RoundedCornerShape(8.dp))
+                .shadow(1.5.dp, RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(colors.container)
                 .currentSongSemantics(isCurrent, isPlaying)
                 .clickable(onClick = onClick)

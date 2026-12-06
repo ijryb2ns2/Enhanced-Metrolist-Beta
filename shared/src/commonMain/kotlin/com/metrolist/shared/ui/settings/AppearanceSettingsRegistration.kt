@@ -12,11 +12,9 @@
 package com.metrolist.shared.ui.settings
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
 import com.metrolist.shared.generated.resources.*
 import com.metrolist.shared.settings.AnimatedCoverResolution
 import com.metrolist.shared.settings.AppLayout
@@ -37,9 +35,7 @@ import com.metrolist.shared.settings.desktopDefaultOpenTabs
 import com.metrolist.shared.settings.isDesktopMac
 import com.metrolist.shared.settings.normalizeDefaultOpenTab
 import com.metrolist.shared.settings.updateDefaultOpenTab
-import com.metrolist.shared.ui.components.LocalAppDeviceType
 import com.metrolist.shared.ui.icons.MetrolistIcons
-import com.metrolist.shared.ui.utils.AppDeviceType
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
 
@@ -112,98 +108,21 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                     selectedChoiceId = settings.appIcon,
                 ) { host.onHostChoiceSelected(SettingsHostChoice.APP_ICON, it) }
             }
-            if (host.platform == SettingsPlatform.DESKTOP) {
-                switch(
-                    id = "matugen",
-                    title = stringResource(Res.string.matugen_colors),
-                    description = stringResource(Res.string.matugen_colors_description),
-                    checked = settings.matugenTheme,
-                ) { settings.matugenTheme = it }
-            }
-            val matugenActive = host.platform == SettingsPlatform.DESKTOP && settings.matugenTheme
-            switch(
-                id = "materialYou",
-                title = stringResource(Res.string.material_you),
-                description = stringResource(Res.string.material_you_description),
-                checked = settings.materialYouEnabled,
-                enabled = !matugenActive,
-            ) { settings.materialYouEnabled = it }
+            val matugenActive = false
             switch(
                 id = "uiEnhancements",
                 title = stringResource(Res.string.ui_enhancements),
                 description = stringResource(Res.string.ui_enhancements_description),
                 checked = settings.uiEnhancements,
             ) { settings.uiEnhancements = it }
-            if (!settings.materialYouEnabled && !matugenActive) {
-                custom(
-                    id = "themeColor",
-                    title = stringResource(Res.string.settings_theme_color),
-                    description = stringResource(Res.string.settings_theme_color_description),
-                ) {
-                    ThemeSeedColorSetting(
-                        title = stringResource(Res.string.settings_theme_color),
-                        description = stringResource(Res.string.settings_theme_color_description),
-                        selectedValue = settings.selectedThemeColor,
-                        onColorSelected = { color ->
-                            settings.selectedThemeColor = color
-                            host.onSeedColorSelected(color)
-                        },
-                    )
-                }
-            }
-            switch(
-                id = "dynamicTheme",
-                title = stringResource(Res.string.song_artwork_colors),
-                description = stringResource(Res.string.song_artwork_colors_description),
-                checked = settings.dynamicTheme,
-                enabled = settings.materialYouEnabled && !matugenActive,
-            ) { settings.dynamicTheme = it }
-            val detectedDeviceLabel =
-                stringResource(
-                    when (LocalAppDeviceType.current) {
-                        AppDeviceType.IPAD -> Res.string.device_type_ipad
-                        AppDeviceType.IPHONE -> Res.string.device_type_iphone
-                        AppDeviceType.ANDROID -> Res.string.device_type_android
-                        AppDeviceType.DESKTOP -> Res.string.device_type_desktop
-                    },
-                )
-            switch(
-                id = "blurredAppBackground",
-                title = stringResource(Res.string.blurred_app_background),
-                description = stringResource(Res.string.blurred_app_background_description, detectedDeviceLabel),
-                checked = settings.blurredAppBackground,
-            ) { settings.blurredAppBackground = it }
-            inlineSlider(
-                id = "blurredAppBackgroundTransparency",
-                title = stringResource(Res.string.blurred_app_background_transparency),
-                description = stringResource(Res.string.blurred_app_background_transparency_desc),
-                valueLabel = "${(settings.blurredAppBackgroundTransparency * 100f).roundToInt()}%",
-                value = settings.blurredAppBackgroundTransparency,
-                defaultValue = settings.defaultValue(settings::blurredAppBackgroundTransparency),
-                range = 0f..1f,
-                steps = 19,
-                enabled = settings.blurredAppBackground,
-            ) { settings.blurredAppBackgroundTransparency = it.coerceIn(0f, 1f) }
-            inlineSlider(
-                id = "blurredAppBackgroundBlur",
-                title = stringResource(Res.string.blurred_app_background_blur),
-                description = stringResource(Res.string.blurred_app_background_blur_desc),
-                valueLabel = "${(settings.blurredAppBackgroundBlur * 100f).roundToInt()}%",
-                value = settings.blurredAppBackgroundBlur,
-                defaultValue = settings.defaultValue(settings::blurredAppBackgroundBlur),
-                range = 0f..1f,
-                steps = 19,
-                enabled = settings.blurredAppBackground,
-            ) { settings.blurredAppBackgroundBlur = it.coerceIn(0f, 1f) }
             choice(
-                id = "paletteStyle",
-                title = stringResource(Res.string.theme_palette_style),
-                valueLabel = selectedPalette,
-                choices = paletteChoices,
-                selectedChoiceId = settings.themePaletteStyle.name,
-                description = stringResource(Res.string.settings_palette_style_summary),
-                enabled = !matugenActive,
-            ) { settings.themePaletteStyle = ThemePaletteStyle.valueOf(it) }
+                id = "themeColor",
+                title = stringResource(Res.string.settings_theme_color),
+                description = stringResource(Res.string.settings_theme_color_description),
+                valueLabel = stringResource(Res.string.mono_white),
+                choices = listOf(SettingsChoice("white", stringResource(Res.string.mono_white))),
+                selectedChoiceId = "white",
+            ) { }
             if (SettingsPageId.FONTS in host.availablePages) {
                 navigation(
                     id = "fonts",
@@ -214,6 +133,12 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
             }
         }
         group("listAppearance", stringResource(Res.string.appearance_misc)) {
+            switch(
+                id = "albumUnfoldEnter",
+                title = stringResource(Res.string.album_unfold_enter),
+                description = stringResource(Res.string.album_unfold_enter_desc),
+                checked = settings.albumUnfoldEnter,
+            ) { settings.albumUnfoldEnter = it }
             switch(
                 id = "multilineSongTitles",
                 title = stringResource(Res.string.multiline_song_titles),
@@ -529,6 +454,14 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                     description = stringResource(Res.string.appearance_floating_bottom_nav_description),
                     checked = settings.floatingNavBar,
                 ) { settings.floatingNavBar = it }
+                // The pill bar auto-hides on phones and tablets alike, so the switch must not be
+                // Android-only; its description documents the top-edge tap that brings the bar back.
+                switch(
+                    id = "hideTopPillBar",
+                    title = stringResource(Res.string.hide_top_pill_bar),
+                    description = stringResource(Res.string.hide_top_pill_bar_desc),
+                    checked = settings.hideTopPillBar,
+                ) { settings.hideTopPillBar = it }
                 if (host.platform == SettingsPlatform.ANDROID) {
                     switch(
                         id = "floatingTopBar",
@@ -654,33 +587,14 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
     }
 
     if (SettingsPageId.PLAYER_STYLE in host.availablePages) {
+        // Single Apple Music-style cover presentation; the legacy shape choices are gone.
         val thumbnailChoices =
             listOf(
-                SettingsChoice(PlayerThumbnailStyle.COMPACT.name, stringResource(Res.string.compact_rounded)),
-                SettingsChoice(PlayerThumbnailStyle.FULLSCREEN.name, stringResource(Res.string.full_screen)),
+                SettingsChoice(PlayerThumbnailStyle.COMPACT.name, stringResource(Res.string.apple_music_mode)),
             )
         val selectedThumbnailStyle =
             settings.playerThumbnailStyle.takeIf { style -> thumbnailChoices.any { it.id == style.name } }
                 ?: PlayerThumbnailStyle.COMPACT
-        val playerTypeChoices =
-            if (host.platform == SettingsPlatform.DESKTOP) {
-                listOf(
-                    SettingsChoice(PlayerType.MODERN.name, stringResource(Res.string.player_type_modern)),
-                    SettingsChoice(PlayerType.VINTAGE.name, stringResource(Res.string.player_type_vintage)),
-                )
-            } else {
-                listOf(
-                    SettingsChoice(PlayerType.MODERN.name, stringResource(Res.string.player_type_modern)),
-                    SettingsChoice(PlayerType.VINTAGE.name, stringResource(Res.string.player_type_vintage)),
-                    SettingsChoice(PlayerType.CLASSIC.name, stringResource(Res.string.player_type_classic)),
-                )
-            }
-        val selectedPlayerType =
-            if (host.platform == SettingsPlatform.DESKTOP && settings.playerType == PlayerType.CLASSIC) {
-                PlayerType.VINTAGE
-            } else {
-                settings.playerType
-            }
         val playerBackgroundChoices =
             buildList {
                 add(SettingsChoice(PlayerBackgroundStyle.BLURRED_ARTWORK.name, stringResource(Res.string.blurred_artwork)))
@@ -736,15 +650,6 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                         settings.playerThumbnailStyle = style
                     }
                 }
-                choice(
-                    id = "playerType",
-                    title = stringResource(Res.string.player_type),
-                    description = stringResource(Res.string.settings_player_layout_summary),
-                    valueLabel =
-                        playerTypeChoices.firstOrNull { it.id == selectedPlayerType.name }?.label ?: playerTypeChoices.first().label,
-                    choices = playerTypeChoices,
-                    selectedChoiceId = selectedPlayerType.name,
-                ) { settings.playerType = PlayerType.valueOf(it) }
                 // The desktop player has its own layout.
                 if (host.platform != SettingsPlatform.DESKTOP) {
                     switch(
@@ -752,8 +657,33 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                         title = stringResource(Res.string.player_actions_at_bottom),
                         description = stringResource(Res.string.player_actions_at_bottom_description),
                         checked = settings.playerActionsAtBottom,
-                        enabled = selectedPlayerType != PlayerType.CLASSIC,
                     ) { settings.playerActionsAtBottom = it }
+                }
+                if (host.platform != SettingsPlatform.DESKTOP) {
+                    switch(
+                        id = "artistHeroVideoPreview",
+                        title = stringResource(Res.string.artist_hero_preview),
+                        description = stringResource(Res.string.artist_hero_preview_desc),
+                        checked = settings.artistHeroVideoPreview,
+                    ) { settings.artistHeroVideoPreview = it }
+                    inlineSlider(
+                        id = "artistHeroMvSeconds",
+                        title = stringResource(Res.string.artist_hero_mv_seconds),
+                        valueLabel = "${settings.artistHeroMvSeconds}s",
+                        value = settings.artistHeroMvSeconds.toFloat(),
+                        defaultValue = 12f,
+                        range = 5f..20f,
+                        steps = 14,
+                        enabled = settings.artistHeroVideoPreview,
+                    ) { settings.artistHeroMvSeconds = it.roundToInt().coerceIn(5, 20) }
+                    custom(
+                        id = "artistHeroPick",
+                        title = stringResource(Res.string.artist_hero_pick_row),
+                        description = stringResource(Res.string.artist_hero_pick_row_desc),
+                        enabled = settings.artistHeroVideoPreview,
+                    ) {
+                        ArtistHeroPreviewPicker()
+                    }
                 }
                 if (host.platform != SettingsPlatform.DESKTOP) {
                     switch(
@@ -791,49 +721,47 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                     choices = playerBackgroundChoices,
                     selectedChoiceId = selectedBackground.name,
                 ) { settings.playerBackgroundStyle = PlayerBackgroundStyle.valueOf(it) }
-                val lyricsDeviceProfileLabel =
-                    stringResource(
-                        when (LocalAppDeviceType.current) {
-                            AppDeviceType.IPAD -> Res.string.lyrics_device_profile_ipad
-                            AppDeviceType.IPHONE -> Res.string.lyrics_device_profile_iphone
-                            AppDeviceType.ANDROID -> Res.string.lyrics_device_profile_android
-                            AppDeviceType.DESKTOP -> Res.string.lyrics_device_profile_desktop
-                        },
-                    )
-                switch(
-                    id = "lyricsFrostedArtworkBackground",
-                    title = stringResource(Res.string.lyrics_frosted_artwork_background),
-                    description = stringResource(Res.string.lyrics_frosted_artwork_background_desc, lyricsDeviceProfileLabel),
-                    checked = settings.lyricsFrostedArtworkBackground,
-                ) { settings.lyricsFrostedArtworkBackground = it }
-                inlineSlider(
-                    id = "lyricsFrostedArtworkTransparency",
-                    title = stringResource(Res.string.lyrics_frosted_artwork_transparency),
-                    description = stringResource(Res.string.lyrics_frosted_artwork_transparency_desc),
-                    valueLabel = "${(settings.lyricsFrostedArtworkTransparency * 100f).roundToInt()}%",
-                    value = settings.lyricsFrostedArtworkTransparency,
-                    defaultValue = settings.defaultValue(settings::lyricsFrostedArtworkTransparency),
-                    range = 0f..1f,
-                    steps = 19,
-                    enabled = settings.lyricsFrostedArtworkBackground,
-                ) { settings.lyricsFrostedArtworkTransparency = it.coerceIn(0f, 1f) }
-                inlineSlider(
-                    id = "lyricsFrostedArtworkBlur",
-                    title = stringResource(Res.string.lyrics_frosted_artwork_blur),
-                    description = stringResource(Res.string.lyrics_frosted_artwork_blur_desc),
-                    valueLabel = "${(settings.lyricsFrostedArtworkBlur * 100f).roundToInt()}%",
-                    value = settings.lyricsFrostedArtworkBlur,
-                    defaultValue = settings.defaultValue(settings::lyricsFrostedArtworkBlur),
-                    range = 0f..1f,
-                    steps = 19,
-                    enabled = settings.lyricsFrostedArtworkBackground,
-                ) { settings.lyricsFrostedArtworkBlur = it.coerceIn(0f, 1f) }
                 switch(
                     id = "artworkAutoCenter",
                     title = stringResource(Res.string.artwork_auto_center),
                     description = stringResource(Res.string.artwork_auto_center_desc),
                     checked = settings.artworkAutoCenter,
                 ) { settings.artworkAutoCenter = it }
+            }
+            group("glow", stringResource(Res.string.ambient_glow)) {
+                switch(
+                    id = "ambientGlow",
+                    title = stringResource(Res.string.ambient_glow),
+                    description = stringResource(Res.string.ambient_glow_desc),
+                    checked = settings.ambientGlowEnabled,
+                ) { settings.ambientGlowEnabled = it }
+                inlineSlider(
+                    id = "ambientGlowIntensity",
+                    enabled = settings.ambientGlowEnabled,
+                    title = stringResource(Res.string.ambient_glow_intensity),
+                    valueLabel = "${(settings.ambientGlowIntensity * 100).roundToInt()}%",
+                    value = settings.ambientGlowIntensity.coerceIn(0.1f, 1f),
+                    defaultValue = 0.65f,
+                    range = 0.1f..1f,
+                    steps = 8,
+                ) { settings.ambientGlowIntensity = it }
+                inlineSlider(
+                    id = "ambientGlowThickness",
+                    enabled = settings.ambientGlowEnabled,
+                    title = stringResource(Res.string.ambient_glow_thickness),
+                    valueLabel = "${(settings.ambientGlowThickness * 100).roundToInt()}%",
+                    value = settings.ambientGlowThickness.coerceIn(0.04f, 0.3f),
+                    defaultValue = 0.14f,
+                    range = 0.04f..0.3f,
+                    steps = 12,
+                ) { settings.ambientGlowThickness = it }
+                switch(
+                    id = "ambientGlowPulse",
+                    enabled = settings.ambientGlowEnabled,
+                    title = stringResource(Res.string.ambient_glow_pulse),
+                    description = stringResource(Res.string.ambient_glow_pulse_desc),
+                    checked = settings.ambientGlowPulse,
+                ) { settings.ambientGlowPulse = it }
             }
             group("progress", stringResource(Res.string.progress_bar)) {
                 choice(

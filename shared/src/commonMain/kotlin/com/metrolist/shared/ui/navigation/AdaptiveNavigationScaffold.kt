@@ -16,6 +16,8 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -34,11 +36,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -75,14 +79,17 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
@@ -95,9 +102,7 @@ import com.metrolist.shared.constants.WideNavigationRailExpandedWidth
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.drag_to_reorder_x
 import com.metrolist.shared.generated.resources.expand_sidebar
-import com.metrolist.shared.ui.components.LocalAppArtworkBackdropActive
-import com.metrolist.shared.ui.components.appBackdropNavigationContainerColor
-import com.metrolist.shared.ui.components.appBackdropSurfaceColor
+import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.haptics.HapticEvent
 import com.metrolist.shared.ui.haptics.rememberMetrolistHaptics
 import com.metrolist.shared.ui.icons.MetrolistIcons
@@ -306,17 +311,7 @@ fun <T> AdaptiveNavigationScaffold(
     onFloatingNavigationHeightChanged: (Dp) -> Unit = {},
     onFloatingNavigationOccupiedHeightChanged: (Dp) -> Unit = {},
     navigationSuiteType: NavigationSuiteType = layout.navigationSuiteType,
-    navigationSuiteColors: NavigationSuiteColors =
-        if (LocalAppArtworkBackdropActive.current) {
-            val navContainer = appBackdropNavigationContainerColor()
-            NavigationSuiteDefaults.colors(
-                navigationBarContainerColor = navContainer,
-                navigationRailContainerColor = navContainer,
-                wideNavigationRailColors = WideNavigationRailDefaults.colors(containerColor = navContainer),
-            )
-        } else {
-            NavigationSuiteDefaults.colors()
-        },
+    navigationSuiteColors: NavigationSuiteColors = NavigationSuiteDefaults.colors(),
     containerColor: Color = Color.Transparent,
     navigationItemVerticalArrangement: Arrangement.Vertical = Arrangement.Top,
     itemModifier: @Composable (T) -> Modifier = { Modifier },
@@ -377,7 +372,15 @@ fun <T> AdaptiveNavigationScaffold(
             )
     val floatingBar = floatingNavigation && navigationSuiteType.isNavigationBar
     val slimBar = !floatingBar && navigationSuiteType.isShortNavigationBar
-    val customNavigation = desktopRail || floatingBar || slimBar
+    // Touch tablets (iPad/Android tablets) get an Apple-style floating top pill instead of a left rail.
+    val topPillBar =
+        layout.formFactor == AdaptiveFormFactor.TOUCH &&
+            (
+                navigationSuiteType == NavigationSuiteType.WideNavigationRailCollapsed ||
+                    navigationSuiteType == NavigationSuiteType.WideNavigationRailExpanded
+            ) &&
+            !isEditing
+    val customNavigation = desktopRail || floatingBar || slimBar || topPillBar
     val density = LocalDensity.current
 
     // Keep the screen under one lookahead parent when navigation preferences or window size change.
@@ -415,13 +418,29 @@ fun <T> AdaptiveNavigationScaffold(
                         .fillMaxWidth()
                         .then(
                             if (desktopRail) {
-                                Modifier.background(appBackdropSurfaceColor(MaterialTheme.colorScheme.surfaceContainer))
+                                Modifier.background(MaterialTheme.colorScheme.surfaceContainer)
+                            } else if (topPillBar) {
+                                // The pill layout insets content below the bar; paint the strip with the
+                                // same color as the pages so the transparent scaffold never exposes the
+                                // black window behind it (visible as a black band in the light theme).
+                                Modifier.background(
+                                    if (containerColor != Color.Transparent) {
+                                        containerColor
+                                    } else {
+                                        MaterialTheme.colorScheme.surface
+                                    },
+                                )
                             } else {
                                 Modifier
                             },
                         ),
                 ) {
-                    Box(Modifier.fillMaxSize().then(if (floatingBar || slimBar) Modifier.clipToBounds() else Modifier)) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .then(if (topPillBar) Modifier.padding(top = 56.dp) else Modifier)
+                            .then(if (floatingBar || slimBar) Modifier.clipToBounds() else Modifier),
+                    ) {
                         // Custom navigation layouts use the same content color as a Material surface.
                         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface, content = content)
                     }
@@ -444,6 +463,57 @@ fun <T> AdaptiveNavigationScaffold(
                             )
                         }
                     }
+                    if (topPillBar) {
+                        val autoHidePill = Settings.shared.hideTopPillBar
+                        var pillVisible by remember { mutableStateOf(!Settings.shared.hideTopPillBar) }
+                        var pillDragSum by remember { mutableFloatStateOf(0f) }
+                        val pillHideDragPx = with(density) { -24.dp.toPx() }
+                        LaunchedEffect(autoHidePill) { pillVisible = !autoHidePill }
+                        Box(Modifier.align(Alignment.TopCenter)) {
+                            PillBarVisibility(visible = pillVisible) {
+                                Box(
+                                    Modifier
+                                        .windowInsetsPadding(WindowInsets.statusBars)
+                                        .padding(top = 8.dp)
+                                        .pointerInput(Unit) {
+                                            // Flick the bar upward to stow it right away; the bare
+                                            // top edge tap brings it back.
+                                            detectVerticalDragGestures(
+                                                onDragEnd = { pillDragSum = 0f },
+                                                onDragCancel = { pillDragSum = 0f },
+                                            ) { _, delta ->
+                                                pillDragSum += delta
+                                                if (pillDragSum < pillHideDragPx) {
+                                                    pillVisible = false
+                                                    pillDragSum = 0f
+                                                }
+                                            }
+                                        },
+                                ) {
+                                    TopPillNavigation(
+                                        items = visibleItems,
+                                        selectedKey = selectedKey,
+                                        onSelect = { key ->
+                                            onSelect(key)
+                                            if (autoHidePill) pillVisible = false
+                                        },
+                                        itemModifier = itemModifier,
+                                    )
+                                }
+                            }
+                        }
+                        if (!pillVisible) {
+                            // Re-trigger: tapping the bare top edge brings the bar back.
+                            Box(
+                                Modifier
+                                    .align(Alignment.TopCenter)
+                                    .windowInsetsPadding(WindowInsets.statusBars)
+                                    .fillMaxWidth()
+                                    .height(44.dp)
+                                    .clickable(interactionSource = null, indication = null) { pillVisible = true },
+                            )
+                        }
+                    }
                 }
                 if (slimBar) {
                     SlimNavigationBar(
@@ -451,16 +521,53 @@ fun <T> AdaptiveNavigationScaffold(
                         selectedKey = selectedKey,
                         onSelect = onSelect,
                         navigationVisible = navigationVisible,
-                        containerColor =
-                            if (LocalAppArtworkBackdropActive.current) {
-                                appBackdropNavigationContainerColor()
-                            } else {
-                                containerColor
-                            },
+                        containerColor = containerColor,
                         itemModifier = itemModifier,
                         navigationSuiteType = navigationSuiteType,
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T> TopPillNavigation(
+    items: List<AdaptiveNavigationItem<T>>,
+    selectedKey: T?,
+    onSelect: (T) -> Unit,
+    itemModifier: @Composable (T) -> Modifier,
+) {
+    Row(
+        modifier =
+            Modifier
+                .clip(RoundedCornerShape(50))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f))
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        items.forEach { item ->
+            val selected = item.key == selectedKey
+            val tint =
+                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+            Row(
+                modifier =
+                    itemModifier(item.key)
+                        .clip(RoundedCornerShape(50))
+                        .background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent)
+                        .clickable { onSelect(item.key) }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = if (selected) item.selectedIcon else item.icon,
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(item.label, style = MaterialTheme.typography.labelLarge, color = tint, maxLines = 1)
             }
         }
     }
@@ -504,7 +611,7 @@ private fun <T> DesktopWideNavigationRail(
                 Modifier
                     .width(animatedWidth)
                     .fillMaxHeight(),
-            color = appBackdropNavigationContainerColor(),
+            color = MaterialTheme.colorScheme.surfaceContainer,
         ) {
             Column(
                 modifier = Modifier.fillMaxSize(),
@@ -845,5 +952,21 @@ private fun <T> EditingSidebarNavItem(
                     .size(24.dp)
                     .padding(start = if (expanded) 4.dp else 0.dp),
         )
+    }
+}
+
+@Composable
+private fun PillBarVisibility(
+    visible: Boolean,
+    content: @Composable () -> Unit,
+) {
+    // Declared at file scope so the call resolves to the receiver-free AnimatedVisibility overload
+    // instead of the ColumnScope extension captured by the scaffold's outer Column.
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn() + expandVertically(),
+        exit = fadeOut() + shrinkVertically(),
+    ) {
+        content()
     }
 }

@@ -17,11 +17,11 @@ internal fun List<SettingsGroupRegistration>.prioritized(page: SettingsPageId): 
             }
 
             SettingsPageId.PLAYER -> {
-                listOf("audio", "sound", "video", "cast", "queue", "device")
+                listOf("audio", "sound", "automix", "video", "cast", "queue", "device")
             }
 
             SettingsPageId.LYRICS -> {
-                listOf("behavior", "lyricsAdvanced", "display", "accessibility", "alignment")
+                listOf("behavior", "lyricsAdvanced", "display", "stage", "accessibility", "alignment")
             }
 
             SettingsPageId.CONTENT -> {
@@ -55,14 +55,7 @@ internal fun List<SettingsGroupRegistration>.prioritized(page: SettingsPageId): 
                 SettingsPageId.APPEARANCE to "theme" -> {
                     listOf(
                         "themeMode",
-                        "matugen",
-                        "materialYou",
                         "themeColor",
-                        "dynamicTheme",
-                        "blurredAppBackground",
-                        "blurredAppBackgroundTransparency",
-                        "blurredAppBackgroundBlur",
-                        "paletteStyle",
                         "fonts",
                         "appIcon",
                     )
@@ -137,9 +130,6 @@ internal fun List<SettingsGroupRegistration>.prioritized(page: SettingsPageId): 
 
                 SettingsPageId.LYRICS to "display" -> {
                     listOf(
-                        "lyricsFrostedArtworkBackground",
-                        "lyricsFrostedArtworkTransparency",
-                        "lyricsFrostedArtworkBlur",
                         "artworkAutoCenter",
                         "lyricsTextSize",
                         "lyricsColor",
@@ -173,8 +163,8 @@ internal fun List<SettingsGroupRegistration>.prioritized(page: SettingsPageId): 
 
                 SettingsPageId.PLAYER_STYLE to "layout" -> {
                     listOf(
-                        "playerType",
                         "playerActionsAtBottom",
+                        "artistHeroVideoPreview",
                         "playerThumbnailStyle",
                         "roundedPlayButton",
                         "immersivePlayer",

@@ -104,9 +104,6 @@ import com.metrolist.shared.settings.NavigationId
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.settings.defaultOpenTabRoot
 import com.metrolist.shared.settings.desktopDefaultOpenTab
-import com.metrolist.shared.ui.components.appBackdropDetailPaneContainerColor
-import com.metrolist.shared.ui.components.appBackdropNavigationContainerColor
-import com.metrolist.shared.ui.components.appBackdropSurfaceColor
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.navigation.AdaptiveFormFactor
 import com.metrolist.shared.ui.navigation.AdaptiveLayout
@@ -235,10 +232,10 @@ private fun DesktopNavigationScaffold(
             NavigationSuiteDefaults.colors(
                 wideNavigationRailColors =
                     WideNavigationRailDefaults.colors(
-                        containerColor = appBackdropNavigationContainerColor(colorScheme.surfaceContainer),
+                        containerColor = colorScheme.surfaceContainer,
                     ),
             ),
-        containerColor = appBackdropSurfaceColor(colorScheme.background),
+        containerColor = colorScheme.background,
         itemModifier = {
             if (isNavigationRail) {
                 Modifier.fillMaxWidth().padding(horizontal = 4.dp)
@@ -679,7 +676,7 @@ private fun StandardContentSurface(
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(16.dp),
-        color = appBackdropDetailPaneContainerColor(colorScheme.surface),
+        color = colorScheme.surface,
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             AppContentHost(

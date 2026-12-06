@@ -22,6 +22,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -45,7 +46,6 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
@@ -65,14 +65,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,6 +83,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Offset
@@ -100,7 +104,6 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -113,10 +116,12 @@ import com.metrolist.shared.cast.CastState
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.action_like
 import com.metrolist.shared.generated.resources.album_art
+import com.metrolist.shared.generated.resources.automix
 import com.metrolist.shared.generated.resources.cast
 import com.metrolist.shared.generated.resources.close
 import com.metrolist.shared.generated.resources.collapse
 import com.metrolist.shared.generated.resources.expand
+import com.metrolist.shared.generated.resources.link_copied_to_clipboard
 import com.metrolist.shared.generated.resources.local
 import com.metrolist.shared.generated.resources.lyrics
 import com.metrolist.shared.generated.resources.lyrics_auto_scroll_btn
@@ -124,6 +129,7 @@ import com.metrolist.shared.generated.resources.lyrics_not_found
 import com.metrolist.shared.generated.resources.lyrics_provided_by
 import com.metrolist.shared.generated.resources.more_lyrics_options
 import com.metrolist.shared.generated.resources.more_options
+import com.metrolist.shared.generated.resources.mute
 import com.metrolist.shared.generated.resources.next
 import com.metrolist.shared.generated.resources.now_playing
 import com.metrolist.shared.generated.resources.pause
@@ -137,6 +143,7 @@ import com.metrolist.shared.generated.resources.small_album_art
 import com.metrolist.shared.generated.resources.song
 import com.metrolist.shared.generated.resources.unknown
 import com.metrolist.shared.generated.resources.unlike
+import com.metrolist.shared.generated.resources.unmute
 import com.metrolist.shared.generated.resources.video
 import com.metrolist.shared.model.AgentInfo
 import com.metrolist.shared.model.LyricsEntry
@@ -151,9 +158,9 @@ import com.metrolist.shared.settings.PlayerBackgroundStyle
 import com.metrolist.shared.settings.PlayerType
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.LocalIsTv
+import com.metrolist.shared.ui.components.AutoMixNextArtworkOverlay
 import com.metrolist.shared.ui.components.CrossfadeArtwork
 import com.metrolist.shared.ui.components.FloatingVocalControlPill
-import com.metrolist.shared.ui.components.LocalAppDeviceType
 import com.metrolist.shared.ui.components.PlayerConnectedButtonGroup
 import com.metrolist.shared.ui.components.PlayerLikeShareButtons
 import com.metrolist.shared.ui.components.PlayerPrimaryControls
@@ -185,16 +192,35 @@ import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.navigation.navigationPopupSource
 import com.metrolist.shared.ui.theme.ComponentShapes
 import com.metrolist.shared.ui.tv.tvFocusHighlight
+import com.metrolist.shared.ui.utils.LocalAppDeviceType
 import com.metrolist.shared.ui.utils.isAppleMobile
 import com.metrolist.shared.ui.utils.verticalScrollWithDrag
 import com.metrolist.shared.utils.Logger
 import com.metrolist.shared.viewmodels.PlayerViewModel
+import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.max
 
-// Header, metadata, actions, playback controls, fixed bottom row and outer padding.
-private val TabletPlayerChromeHeight = 574.dp
-private val TabletPlayerCompactChromeHeight = 460.dp
+// iPad/TV landscape player: top bar, artwork, metadata, progress, transport and the fixed bottom row.
+private val TabletPlayerMaxArtworkSize = 520.dp
+private val TabletPlayerMinArtworkSize = 160.dp
+private val TabletPlayerMinContentWidth = 320.dp
+private val TabletPlayerContentSidePadding = 24.dp
+private val TabletPlayerArtworkCornerRadius = 16.dp
+
+// The scroll container clips its bounds, so the artwork keeps room for the shadow above it.
+private val TabletPlayerArtworkShadowInset = 12.dp
+private val TabletPlayerTopBarHeight = 48.dp
+private val TabletPlayerCompactTopBarHeight = 40.dp
+private val TabletPlayerTransportHeight = 96.dp
+private val TabletPlayerModernTransportHeight = 104.dp
+private val TabletPlayerCompactTransportHeight = 64.dp
+private val TabletPlayerBottomRowHeight = 56.dp
+private val TabletPlayerCompactBottomRowHeight = 48.dp
+private val TabletPlayerProgressHeight = 64.dp
+private val TabletPlayerMetaHeight = 62.dp
+private val TabletPlayerCompactMetaHeight = 54.dp
+private val TabletPlayerLyricsPaneFraction = 0.54f
 
 @Composable
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -233,7 +259,7 @@ internal fun TabletPlayerContent(
     onArtworkSeek: (Long) -> Unit,
     seekFeedback: SeekFeedback?,
     seekFeedbackVisible: Boolean,
-    playerType: PlayerType = Settings.shared.playerType,
+    playerType: PlayerType = PlayerType.MODERN,
     playPauseFocusRequester: FocusRequester? = null,
     showVideoSurface: Boolean = false,
     onOpenCast: () -> Unit,
@@ -248,6 +274,8 @@ internal fun TabletPlayerContent(
     usesCanvasThumbnail: Boolean = false,
     displaySong: PlayerViewModel.SongUiModel? = currentSong,
     transitionPositionMs: Long? = null,
+    onShowAutoMixEditor: (() -> Unit)? = null,
+    isAutoMixEnabled: Boolean = false,
 ) {
     val repeatMode = uiState.repeatMode
     val isShuffleOn = uiState.isShuffleOn
@@ -258,6 +286,12 @@ internal fun TabletPlayerContent(
     val playerConnection = LocalPlayerSession.current
     val isPlaybackLoading by viewModel.isPlaybackLoading.collectWhilePlayerActive()
     val artworkSeekStepMs = Settings.shared.seekDurationSeconds * 1000L
+    val volume by playerConnection?.volume?.collectWhilePlayerActive() ?: remember { mutableFloatStateOf(1f) }
+    var lastAudibleVolume by remember { mutableFloatStateOf(1f) }
+
+    LaunchedEffect(volume) {
+        if (volume > 0.01f) lastAudibleVolume = volume
+    }
 
     BoxWithConstraints(
         modifier =
@@ -267,7 +301,6 @@ internal fun TabletPlayerContent(
     ) {
         val compactHeight = maxHeight < 720.dp
         val compactWidth = maxWidth < 600.dp
-        val primaryControlSize = if (compactHeight) 64.dp else 104.dp
         val horizontalPadding =
             if (compactWidth) {
                 8.dp
@@ -277,30 +310,81 @@ internal fun TabletPlayerContent(
                 LandscapePlayerHorizontalPadding
             }
         val verticalPadding = if (compactHeight) 8.dp else LandscapePlayerVerticalPadding
-        val sectionGap = if (compactHeight) 12.dp else 28.dp
-        val artworkSize =
-            minOf(
-                LandscapePlayerArtworkSize,
-                (maxHeight - if (compactHeight) TabletPlayerCompactChromeHeight else TabletPlayerChromeHeight)
-                    .coerceAtLeast(160.dp),
-                (maxWidth - horizontalPadding * 2).coerceAtLeast(0.dp),
-            )
-        val topButtonSize = 48.dp
+
+        val lyricsVisible = uiState.isLyricsVisible && !compactWidth
         val lyricsFraction by animateFloatAsState(
-            targetValue = if (uiState.isLyricsVisible && !compactWidth) 1f else 0f,
+            targetValue = if (lyricsVisible) 1f else 0f,
             animationSpec =
                 tween(
-                    durationMillis = 300,
+                    durationMillis = 320,
                     easing = FastOutSlowInEasing,
                 ),
-            label = "tabletLyricsDrawer",
+            label = "tabletLyricsPane",
         )
 
-        val drawerWidth = (maxWidth - horizontalPadding * 2f) / 2f
-        val drawerWidthPx = with(LocalDensity.current) { drawerWidth.toPx() }
+        val topBarHeight = if (compactHeight) TabletPlayerCompactTopBarHeight else TabletPlayerTopBarHeight
+        val bottomRowHeight = if (compactHeight) TabletPlayerCompactBottomRowHeight else TabletPlayerBottomRowHeight
+        val bottomTouchTarget = if (compactHeight) 44.dp else 48.dp
+        val artworkGap = if (compactHeight) 16.dp else 24.dp
+        val sectionGap = if (compactHeight) 10.dp else 16.dp
+        val metaHeight = if (compactHeight) TabletPlayerCompactMetaHeight else TabletPlayerMetaHeight
+        val metaActionSize = if (compactHeight) 40.dp else 44.dp
+        val autoMixHandoff = rememberAutoMixMetadataHandoff(uiState)
+        val titleStyle =
+            if (compactHeight) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium
+        val artistStyle =
+            if (compactHeight) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium
+        val isVintageControls = playerType == PlayerType.VINTAGE || playerType == PlayerType.CLASSIC
+        val transportHeight =
+            when {
+                compactHeight -> TabletPlayerCompactTransportHeight
+                isVintageControls -> TabletPlayerTransportHeight
+                else -> TabletPlayerModernTransportHeight
+            }
+        val artworkCornerRadius = if (compactHeight) PlayerArtworkCornerRadius else TabletPlayerArtworkCornerRadius
+
+        // The lyrics pane owns the right side while it is open; the player column keeps the rest.
+        val paneWidth = maxWidth - horizontalPadding * 2
+        val lyricsPaneWidth = paneWidth * TabletPlayerLyricsPaneFraction
+        val openPlayerWidth = paneWidth - lyricsPaneWidth
+        val playerWidth = paneWidth - lyricsPaneWidth * lyricsFraction
+        val chromeHeight =
+            verticalPadding * 2 +
+                TabletPlayerArtworkShadowInset +
+                artworkGap +
+                metaHeight +
+                sectionGap +
+                TabletPlayerProgressHeight +
+                8.dp +
+                transportHeight +
+                sectionGap +
+                bottomRowHeight
+        val maxArtworkSize =
+            minOf(
+                TabletPlayerMaxArtworkSize,
+                (openPlayerWidth - TabletPlayerContentSidePadding * 2).coerceAtLeast(0.dp),
+                (maxHeight - chromeHeight).coerceAtLeast(TabletPlayerMinArtworkSize),
+            )
+        // Beside the lyrics the artwork keeps its size whenever the close button clears its corner.
+        val artworkClearsTopBar = (openPlayerWidth - maxArtworkSize) / 2 >= topBarHeight + 4.dp
+        val artworkTopInset = if (artworkClearsTopBar) 0.dp else (topBarHeight + 8.dp) * lyricsFraction
+        val artworkSize =
+            minOf(
+                maxArtworkSize,
+                (maxHeight - chromeHeight - artworkTopInset).coerceAtLeast(TabletPlayerMinArtworkSize),
+            )
+        val contentWidth =
+            artworkSize.coerceAtLeast(
+                minOf(
+                    TabletPlayerMinContentWidth,
+                    (openPlayerWidth - TabletPlayerContentSidePadding * 2).coerceAtLeast(0.dp),
+                ),
+            )
+        val vintageControlScale = minOf(1f, contentWidth / 360.dp)
+        val controlColor = textBackgroundColor.copy(alpha = 0.85f)
         val drawerDirection = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
-        val contentHorizontalPadding = if (compactWidth) 0.dp else 32.dp
-        val contentMaxWidth = if (uiState.isLyricsVisible && !compactWidth) drawerWidth else 760.dp
+        val lyricsPaneWidthPx = with(LocalDensity.current) { lyricsPaneWidth.toPx() }
+        val lyricsScrimColor = if (textBackgroundColor.luminance() > 0.5f) Color.Black else Color.White
 
         Box(
             modifier =
@@ -309,93 +393,30 @@ internal fun TabletPlayerContent(
                     .padding(horizontal = horizontalPadding, vertical = verticalPadding)
                     .focusGroup(),
         ) {
-            Column(
+            Box(
                 modifier =
                     Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            translationX = -lyricsFraction * drawerWidthPx * 0.5f * drawerDirection
-                        },
-                horizontalAlignment = Alignment.CenterHorizontally,
+                        .align(Alignment.CenterStart)
+                        .width(playerWidth)
+                        .fillMaxHeight(),
             ) {
-                Box(
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .verticalScrollWithDrag(rememberScrollState()),
-                    contentAlignment = Alignment.Center,
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Box(Modifier.widthIn(max = contentMaxWidth).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Row(
-                                modifier =
-                                    Modifier
-                                        .then(if (compactWidth) Modifier.fillMaxWidth() else Modifier)
-                                        .padding(bottom = sectionGap)
-                                        .zIndex(1f)
-                                        .focusProperties { if (isTv && playPauseFocusRequester != null) down = playPauseFocusRequester },
-                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                LandscapePlayerCollapseButton(
-                                    buttonSize = topButtonSize,
-                                    onClick = {
-                                        hapticManager.perform(HapticEvent.PRESS)
-                                        onClose()
-                                    },
-                                )
-                                // Beside the queue the row spans the player, so close stays at the start and cast
-                                // at the end like the portrait player instead of pairing up in the middle.
-                                if (compactWidth) Spacer(Modifier.weight(1f))
-                                if (showVideoButton && !isAppleMobile) {
-                                    if (playerType == PlayerType.CLASSIC) {
-                                        VintageAudioVideoModeSwitcher(
-                                            songDescription = stringResource(Res.string.song),
-                                            videoDescription = stringResource(Res.string.video),
-                                            isVideoActive = isVideoModeActive,
-                                            isResolving = isVideoModeResolving,
-                                            contentColor = textBackgroundColor,
-                                            onSongClick = {
-                                                hapticManager.perform(HapticEvent.PRESS)
-                                                playerConnection?.setVideoMode(false)
-                                            },
-                                            onVideoClick = {
-                                                hapticManager.perform(HapticEvent.PRESS)
-                                                playerConnection?.setVideoMode(true)
-                                            },
-                                            modifier = Modifier.playerControlBlend(),
-                                        )
-                                    } else {
-                                        LandscapePlayerModeSwitcher(
-                                            isVideoActive = isVideoModeActive,
-                                            isResolving = isVideoModeResolving,
-                                            buttonHeight = topButtonSize,
-                                            onSongClick = {
-                                                hapticManager.perform(HapticEvent.PRESS)
-                                                playerConnection?.setVideoMode(false)
-                                            },
-                                            onVideoClick = {
-                                                hapticManager.perform(HapticEvent.PRESS)
-                                                playerConnection?.setVideoMode(true)
-                                            },
-                                            modifier = Modifier.playerControlBlend(),
-                                        )
-                                    }
-                                }
-                                if (compactWidth) Spacer(Modifier.weight(1f))
-                                if (!isTv && !isListenTogetherGuest && platform.supportsCasting &&
-                                    Settings.shared.isPlayerCastButtonVisible
-                                ) {
-                                    LandscapePlayerCastButton(
-                                        isCasting = castState.isConnected,
-                                        buttonSize = topButtonSize,
-                                        onClick = {
-                                            hapticManager.perform(HapticEvent.PRESS)
-                                            onOpenCast()
-                                        },
-                                    )
-                                }
-                            }
+                    Box(
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .verticalScrollWithDrag(rememberScrollState()),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Spacer(modifier = Modifier.height(artworkTopInset + TabletPlayerArtworkShadowInset))
 
                             if (compactWidth && uiState.isLyricsVisible) {
                                 Box(modifier = Modifier.fillMaxWidth().height(artworkSize)) {
@@ -466,6 +487,10 @@ internal fun TabletPlayerContent(
                                             feedback = seekFeedback,
                                             visible = seekFeedbackVisible,
                                         )
+                                        AutoMixNextArtworkOverlay(
+                                            uiState = uiState,
+                                            modifier = Modifier.matchParentSize().clip(RoundedCornerShape(artworkCornerRadius)),
+                                        )
                                     },
                                     adjacentArtwork = { url ->
                                         AsyncImage(
@@ -473,19 +498,25 @@ internal fun TabletPlayerContent(
                                             contentDescription = null,
                                             contentScale = ContentScale.Crop,
                                             alignment = Alignment.TopCenter,
-                                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(PlayerArtworkCornerRadius)),
+                                            modifier =
+                                                Modifier
+                                                    .fillMaxSize()
+                                                    .tabletArtworkShadow(artworkCornerRadius)
+                                                    .clip(RoundedCornerShape(artworkCornerRadius)),
                                         )
                                     },
                                 ) {
                                     if (showVideoSurface) {
                                         platform.MusicVideoSurface(
                                             modifier = Modifier.requiredSize(artworkSize),
-                                            cornerRadius = PlayerArtworkCornerRadius,
+                                            cornerRadius = artworkCornerRadius,
                                             fillContainer = true,
                                             showControls = true,
                                             useSurfaceView = false,
                                             onFullscreenClick = onToggleFullscreen,
-                                            onPiPClick = { platform.enterPictureInPicture(isPlaying = isPlaying, hasVideo = true) },
+                                            onPiPClick = {
+                                                platform.enterPictureInPicture(isPlaying = isPlaying, hasVideo = true)
+                                            },
                                         )
                                     } else {
                                         CrossfadeArtwork(
@@ -497,78 +528,108 @@ internal fun TabletPlayerContent(
                                             modifier =
                                                 Modifier
                                                     .requiredSize(artworkSize)
-                                                    .clip(RoundedCornerShape(PlayerArtworkCornerRadius)),
+                                                    .tabletArtworkShadow(artworkCornerRadius)
+                                                    .clip(RoundedCornerShape(artworkCornerRadius)),
                                             contentScale = ContentScale.Crop,
                                         )
                                         artworkOverlay(
-                                            Modifier.requiredSize(artworkSize).clip(RoundedCornerShape(PlayerArtworkCornerRadius)),
+                                            Modifier.requiredSize(artworkSize).clip(RoundedCornerShape(artworkCornerRadius)),
                                         )
                                     }
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(24.dp))
+                            Spacer(modifier = Modifier.height(artworkGap))
 
-                            Text(
-                                text = displaySong?.title ?: stringResource(Res.string.unknown),
-                                style = MaterialTheme.typography.headlineMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = textBackgroundColor,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center,
-                                modifier =
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .clipToBounds()
-                                        .clickable(enabled = displaySong?.albumId != null) {
-                                            displaySong?.albumId?.let(onNavigateToAlbum)
-                                        }.then(
-                                            displaySong?.let { song ->
-                                                rememberTrackMarquee(
-                                                    trackId = song.id,
-                                                    enabled = LocalPlayerContentActive.current,
-                                                    initialDelayMillis = 3000L,
+                            Column(modifier = Modifier.width(contentWidth)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        Column(modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = autoMixHandoff.outgoingAlpha }) {
+                                            Text(
+                                                text = displaySong?.title ?: stringResource(Res.string.unknown),
+                                                style = titleStyle,
+                                                fontWeight = FontWeight.Bold,
+                                                color = textBackgroundColor,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier =
+                                                    Modifier
+                                                        .fillMaxWidth()
+                                                        .clipToBounds()
+                                                        .clickable(enabled = displaySong?.albumId != null) {
+                                                            displaySong?.albumId?.let(onNavigateToAlbum)
+                                                        }.then(
+                                                            displaySong?.let { song ->
+                                                                rememberTrackMarquee(
+                                                                    trackId = song.id,
+                                                                    enabled = LocalPlayerContentActive.current,
+                                                                    initialDelayMillis = 3000L,
+                                                                )
+                                                            } ?: Modifier,
+                                                        ),
+                                            )
+
+                                            Spacer(modifier = Modifier.height(2.dp))
+
+                                            PlayerArtistLine(
+                                                artists = displaySong?.artists,
+                                                onNavigateToArtist = onNavigateToArtist,
+                                                iterations = if (LocalPlayerContentActive.current) 1 else 0,
+                                                style = artistStyle,
+                                                color = textBackgroundColor.copy(alpha = 0.72f),
+                                                centered = false,
+                                                modifier = Modifier.fillMaxWidth(),
+                                            )
+                                        }
+                                        if (autoMixHandoff.hasIncoming) {
+                                            Column(
+                                                modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = autoMixHandoff.incomingAlpha },
+                                            ) {
+                                                Text(
+                                                    text = autoMixHandoff.incomingTitle.orEmpty(),
+                                                    style = titleStyle,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = textBackgroundColor,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis,
                                                 )
-                                            } ?: Modifier,
-                                        ),
-                            )
+                                                Spacer(modifier = Modifier.height(2.dp))
+                                                Text(
+                                                    text = autoMixHandoff.incomingArtists.orEmpty(),
+                                                    style = artistStyle,
+                                                    color = textBackgroundColor.copy(alpha = 0.72f),
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                    }
 
-                            Spacer(modifier = Modifier.height(6.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
 
-                            PlayerArtistLine(
-                                artists = displaySong?.artists,
-                                onNavigateToArtist = onNavigateToArtist,
-                                iterations = if (LocalPlayerContentActive.current) 1 else 0,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = textBackgroundColor.copy(alpha = 0.72f),
-                                centered = true,
-                                modifier =
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .padding(vertical = 4.dp),
-                            )
+                                    TabletPlayerShareButton(
+                                        onShareClick = onShareSong,
+                                        onAltShareClick = onAltShareSong,
+                                        contentColor = controlColor,
+                                        buttonSize = metaActionSize,
+                                    )
+                                    TabletPlayerLikeButton(
+                                        isLiked = isLiked,
+                                        onLikeClick = onToggleLike,
+                                        contentColor = controlColor,
+                                        likedColor = MaterialTheme.colorScheme.primary,
+                                        buttonSize = metaActionSize,
+                                    )
+                                }
 
-                            Spacer(modifier = Modifier.height(12.dp))
-                            PlayerLikeShareButtons(
-                                isLiked = isLiked,
-                                onLikeClick = onToggleLike,
-                                onShareClick = onShareSong,
-                                onAltShareClick = onAltShareSong,
-                                groupHeight = if (compactWidth) 40.dp else 48.dp,
-                                buttonWidth = if (compactWidth) 48.dp else 56.dp,
-                                iconSize = if (compactWidth) 20.dp else 24.dp,
-                            )
-                            Spacer(modifier = Modifier.height(sectionGap))
+                                Spacer(modifier = Modifier.height(sectionGap))
 
-                            Column(
-                                modifier =
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = contentHorizontalPadding),
-                            ) {
                                 PlayerProgressSlider(
                                     viewModel = viewModel,
                                     duration = duration,
@@ -578,23 +639,27 @@ internal fun TabletPlayerContent(
                                     canSeek = !isListenTogetherGuest && transitionPositionMs == null,
                                     isCasting = castState.isConnected,
                                     songId = currentSong?.id,
-                                    progressColor = textBackgroundColor.takeIf { playerType == PlayerType.CLASSIC },
+                                    progressColor =
+                                        textBackgroundColor.takeIf { isAppleMobile || playerType == PlayerType.CLASSIC },
                                     timerTextStyle = MaterialTheme.typography.labelLarge,
                                     isLive = uiState.isLive,
                                 )
 
-                                Spacer(modifier = Modifier.height(if (compactHeight) 4.dp else 8.dp))
+                                Spacer(modifier = Modifier.height(8.dp))
 
                                 if (!isListenTogetherGuest) {
-                                    if (playerType == PlayerType.VINTAGE || playerType == PlayerType.CLASSIC) {
+                                    if (isVintageControls) {
                                         VintagePlayerControls(
                                             playPauseFocusRequester = playPauseFocusRequester,
                                             text = vintagePlayerControlsText(),
-                                            buttonSize = if (compactHeight || compactWidth) 56.dp else 88.dp,
-                                            iconSize = if (compactHeight || compactWidth) 42.dp else 68.dp,
-                                            playButtonSize = primaryControlSize,
-                                            playIconSize = if (compactHeight) 48.dp else 84.dp,
-                                            spacing = if (compactWidth) 8.dp else 40.dp,
+                                            buttonSize =
+                                                if (compactHeight || compactWidth) 56.dp else 80.dp * vintageControlScale,
+                                            iconSize =
+                                                if (compactHeight || compactWidth) 42.dp else 60.dp * vintageControlScale,
+                                            playButtonSize =
+                                                if (compactHeight || compactWidth) 64.dp else 96.dp * vintageControlScale,
+                                            playIconSize = if (compactHeight) 48.dp else 80.dp * vintageControlScale,
+                                            spacing = if (compactWidth) 8.dp else 28.dp * vintageControlScale,
                                             isPlaying = isPlaying,
                                             isLoading = isPlaybackLoading && LocalPlayerContentActive.current,
                                             showLoadingIndicator = !(showVideoButton && isVideoModeResolving),
@@ -622,6 +687,7 @@ internal fun TabletPlayerContent(
                                             showLoadingIndicator = !(showVideoButton && isVideoModeResolving),
                                             playText = stringResource(Res.string.play),
                                             pauseText = stringResource(Res.string.pause),
+                                            plainGlyphs = true,
                                             onSkipPrevious = {
                                                 Logger.d("Haptics", "Trigger PlayerScreen previous click")
                                                 hapticManager.perform(HapticEvent.PRESS)
@@ -641,7 +707,7 @@ internal fun TabletPlayerContent(
                                             sideButtonContentColor = sideButtonContentColor,
                                             useRoundedRect = Settings.shared.useRoundedRectPlayButton,
                                             modifier = Modifier.fillMaxWidth(),
-                                            buttonHeight = primaryControlSize,
+                                            buttonHeight = transportHeight,
                                             playPauseFocusRequester = playPauseFocusRequester,
                                         )
                                     }
@@ -649,58 +715,181 @@ internal fun TabletPlayerContent(
                             }
                         }
                     }
-                }
-                Spacer(modifier = Modifier.height(sectionGap))
 
-                Column(
-                    modifier = Modifier.widthIn(max = minOf(360.dp, contentMaxWidth)).fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    PlayerBottomControls(
-                        sleepTimerState = sleepTimerState,
-                        onShowSleepTimer = onShowSleepTimer,
-                        isShuffleOn = isShuffleOn,
-                        onToggleShuffle = viewModel::toggleShuffle.takeUnless { playerType == PlayerType.CLASSIC },
-                        repeatMode = repeatMode,
-                        onToggleRepeat = viewModel::toggleRepeat,
-                        showQueueHandle = false,
-                        navigationBarBottomPadding = 0.dp,
-                        onOpenQueue = onOpenQueue,
-                        onShowPlayerMenu = onShowPlayerMenu,
-                        isLyricsVisible = uiState.isLyricsVisible,
-                        onIsLyricsVisibleChange = onIsLyricsVisibleChange,
-                        isVideoAvailable = uiState.isVideoAvailable,
-                        onDeviceConnectClick = onOpenDeviceConnect.takeUnless { isListenTogetherGuest },
-                        isDeviceConnectActive = isDeviceConnectActive,
-                        modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth(),
-                        isListenTogetherGuest = isListenTogetherGuest,
-                        controlHeight = if (compactHeight) 48.dp else 56.dp,
-                        touchTarget = if (compactWidth) 40.dp else 48.dp,
-                        showSleepTimerButton = !isAppleMobile,
-                        includeDeviceConnectInPrimaryActions = isAppleMobile && !compactWidth,
-                        centerPrimaryActions = isAppleMobile && !compactWidth,
-                    )
+                    Spacer(modifier = Modifier.height(sectionGap))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth().height(bottomRowHeight),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (isListenTogetherGuest) {
+                            IconButton(
+                                onClick = {
+                                    hapticManager.perform(HapticEvent.PRESS)
+                                    if (volume > 0.01f) {
+                                        playerConnection?.setVolume(0f)
+                                    } else {
+                                        playerConnection?.setVolume(lastAudibleVolume.coerceAtLeast(0.25f))
+                                    }
+                                },
+                                modifier = Modifier.size(bottomTouchTarget),
+                                shapes = IconButtonDefaults.shapes(),
+                            ) {
+                                Icon(
+                                    imageVector =
+                                        if (volume > 0.01f) {
+                                            MetrolistIcons.AutoMirrored.Filled.VolumeUp
+                                        } else {
+                                            MetrolistIcons.AutoMirrored.Filled.VolumeOff
+                                        },
+                                    contentDescription =
+                                        stringResource(if (volume > 0.01f) Res.string.mute else Res.string.unmute),
+                                    modifier = Modifier.size(22.dp),
+                                    tint = controlColor,
+                                )
+                            }
+                        }
+
+                        PlayerConnectedButtonGroup(
+                            onQueueClick = onOpenQueue,
+                            onLyricsClick = {
+                                Logger.d("Haptics", "Trigger PlayerScreen lyrics button click")
+                                hapticManager.toggle(!uiState.isLyricsVisible)
+                                onIsLyricsVisibleChange(!uiState.isLyricsVisible)
+                            },
+                            isLyricsActive = uiState.isLyricsVisible,
+                            isQueueActive = false,
+                            compact = false,
+                            volume = volume,
+                            onVolumeChange = { newVolume -> playerConnection?.setVolume(newVolume) },
+                            onShuffleClick =
+                                viewModel::toggleShuffle
+                                    .takeUnless { playerType == PlayerType.CLASSIC }
+                                    ?.takeUnless { isListenTogetherGuest }
+                                    ?.let { toggleShuffle ->
+                                        {
+                                            Logger.d("Haptics", "Trigger PlayerScreen shuffle button click")
+                                            hapticManager.toggle(!isShuffleOn)
+                                            toggleShuffle()
+                                        }
+                                    },
+                            isShuffled = isShuffleOn,
+                            onRepeatClick =
+                                if (!isListenTogetherGuest) {
+                                    {
+                                        Logger.d("Haptics", "Trigger PlayerScreen repeat button click")
+                                        hapticManager.perform(HapticEvent.PRESS)
+                                        viewModel.toggleRepeat()
+                                    }
+                                } else {
+                                    null
+                                },
+                            repeatMode =
+                                when (repeatMode) {
+                                    1 -> RepeatMode.ONE
+                                    2 -> RepeatMode.ALL
+                                    else -> RepeatMode.OFF
+                                },
+                            onSleepTimerClick =
+                                if ((!isAppleMobile || isTv) && !isListenTogetherGuest) {
+                                    {
+                                        hapticManager.perform(HapticEvent.PRESS)
+                                        onShowSleepTimer()
+                                    }
+                                } else {
+                                    null
+                                },
+                            isSleepTimerActive = sleepTimerState.isActive,
+                            sleepTimerDisplay =
+                                sleepTimerState.remainingMs
+                                    ?.takeIf { sleepTimerState.isActive }
+                                    ?.let(::formatSleepTimerRemaining),
+                            sleepTimerContentDescription = sleepTimerContentDescription(sleepTimerState),
+                            onDeviceConnectClick = onOpenDeviceConnect.takeUnless { isListenTogetherGuest },
+                            isDeviceConnectActive = isDeviceConnectActive,
+                            includeDeviceConnectInPrimaryActions = isAppleMobile && !compactWidth,
+                            touchTarget = bottomTouchTarget,
+                            iconTint = controlColor,
+                        )
+
+                        if (onShowAutoMixEditor != null && Settings.shared.autoMixEnabled) {
+                            IconButton(
+                                onClick = {
+                                    hapticManager.perform(HapticEvent.PRESS)
+                                    onShowAutoMixEditor()
+                                },
+                                shapes = IconButtonDefaults.shapes(shape = CircleShape),
+                                modifier =
+                                    Modifier
+                                        .size(bottomTouchTarget)
+                                        .focusedPlayerBorder(CircleShape)
+                                        .playerControlBlend(),
+                            ) {
+                                Icon(
+                                    MetrolistIcons.Outlined.AutoAwesome,
+                                    contentDescription = stringResource(Res.string.automix),
+                                    modifier = Modifier.size(22.dp),
+                                    tint = if (isAutoMixEnabled) MaterialTheme.colorScheme.primary else controlColor,
+                                )
+                            }
+                        }
+
+                        if (isTv) {
+                            IconButton(
+                                onClick = {
+                                    hapticManager.perform(HapticEvent.PRESS)
+                                    onShowPlayerMenu()
+                                },
+                                shapes = IconButtonDefaults.shapes(shape = CircleShape),
+                                modifier =
+                                    Modifier
+                                        .size(bottomTouchTarget)
+                                        .focusedPlayerBorder(CircleShape)
+                                        .navigationPopupSource()
+                                        .playerControlBlend(),
+                            ) {
+                                Icon(
+                                    MetrolistIcons.Default.MoreVert,
+                                    contentDescription = stringResource(Res.string.more_options),
+                                    modifier = Modifier.size(24.dp),
+                                    tint = controlColor,
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
-            Box(
-                modifier =
-                    Modifier
-                        .align(Alignment.CenterEnd)
-                        .width(drawerWidth)
-                        .fillMaxHeight()
-                        .graphicsLayer {
-                            translationX = (1f - lyricsFraction) * drawerWidthPx * drawerDirection
-                            alpha = lyricsFraction
-                        },
-            ) {
-                Column(
+            if (lyricsFraction > 0f) {
+                Box(
                     modifier =
                         Modifier
-                            .fillMaxSize()
-                            .padding(top = 72.dp, bottom = 24.dp, end = 32.dp, start = 8.dp),
+                            .align(Alignment.CenterEnd)
+                            .width(lyricsPaneWidth)
+                            .fillMaxHeight()
+                            .graphicsLayer {
+                                translationX = (1f - lyricsFraction) * lyricsPaneWidthPx * drawerDirection
+                                alpha = lyricsFraction
+                            }.background(
+                                Brush.horizontalGradient(
+                                    0f to lyricsScrimColor.copy(alpha = 0f),
+                                    0.3f to lyricsScrimColor.copy(alpha = 0.28f),
+                                    1f to lyricsScrimColor.copy(alpha = 0.4f),
+                                ),
+                            ),
                 ) {
-                    if ((!compactWidth && uiState.isLyricsVisible) || lyricsFraction > 0f) {
+                    Column(
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .padding(
+                                    start = 16.dp,
+                                    end = 8.dp,
+                                    top = topBarHeight + 8.dp,
+                                    bottom = 16.dp,
+                                ),
+                    ) {
                         LyricsViewWithPosition(
                             viewModel = viewModel,
                             lyrics = uiState.lyrics,
@@ -715,28 +904,214 @@ internal fun TabletPlayerContent(
                             isBuffering = castState.isBuffering,
                             modifier = Modifier.weight(1f),
                         )
+                        AnimatedVisibility(visible = showLyricsOffsetEditor) {
+                            LyricsOffsetEditor(
+                                offsetMs = uiState.lyricsOffsetMs,
+                                onOffsetChange = onLyricsOffsetChange,
+                                onDone = onDoneLyricsOffset,
+                                contentColor = textBackgroundColor,
+                            )
+                        }
                     }
-                    AnimatedVisibility(visible = showLyricsOffsetEditor) {
-                        LyricsOffsetEditor(
-                            offsetMs = uiState.lyricsOffsetMs,
-                            onOffsetChange = onLyricsOffsetChange,
-                            onDone = onDoneLyricsOffset,
-                            contentColor = textBackgroundColor,
+                    FloatingVocalControlPill(
+                        textColor = textBackgroundColor,
+                        visible = lyricsVisible,
+                        keepVisibleWhenActive = false,
+                        modifier =
+                            Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 24.dp, bottom = 28.dp)
+                                .zIndex(2f),
+                    )
+                }
+            }
+
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(topBarHeight)
+                        .align(Alignment.TopCenter)
+                        .focusProperties { if (isTv && playPauseFocusRequester != null) down = playPauseFocusRequester },
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                LandscapePlayerCollapseButton(
+                    buttonSize = topBarHeight,
+                    onClick = {
+                        hapticManager.perform(HapticEvent.PRESS)
+                        onClose()
+                    },
+                )
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (showVideoButton && !isAppleMobile) {
+                        if (playerType == PlayerType.CLASSIC) {
+                            VintageAudioVideoModeSwitcher(
+                                songDescription = stringResource(Res.string.song),
+                                videoDescription = stringResource(Res.string.video),
+                                isVideoActive = isVideoModeActive,
+                                isResolving = isVideoModeResolving,
+                                contentColor = textBackgroundColor,
+                                onSongClick = {
+                                    hapticManager.perform(HapticEvent.PRESS)
+                                    playerConnection?.setVideoMode(false)
+                                },
+                                onVideoClick = {
+                                    hapticManager.perform(HapticEvent.PRESS)
+                                    playerConnection?.setVideoMode(true)
+                                },
+                                modifier = Modifier.playerControlBlend(),
+                            )
+                        } else {
+                            LandscapePlayerModeSwitcher(
+                                isVideoActive = isVideoModeActive,
+                                isResolving = isVideoModeResolving,
+                                buttonHeight = topBarHeight,
+                                onSongClick = {
+                                    hapticManager.perform(HapticEvent.PRESS)
+                                    playerConnection?.setVideoMode(false)
+                                },
+                                onVideoClick = {
+                                    hapticManager.perform(HapticEvent.PRESS)
+                                    playerConnection?.setVideoMode(true)
+                                },
+                                modifier = Modifier.playerControlBlend(),
+                            )
+                        }
+                    }
+                    if (!isTv && !isListenTogetherGuest && platform.supportsCasting &&
+                        Settings.shared.isPlayerCastButtonVisible
+                    ) {
+                        LandscapePlayerCastButton(
+                            isCasting = castState.isConnected,
+                            buttonSize = topBarHeight,
+                            onClick = {
+                                hapticManager.perform(HapticEvent.PRESS)
+                                onOpenCast()
+                            },
                         )
                     }
+                    if (!isTv) {
+                        IconButton(
+                            onClick = {
+                                hapticManager.perform(HapticEvent.PRESS)
+                                onShowPlayerMenu()
+                            },
+                            shapes = IconButtonDefaults.shapes(shape = CircleShape),
+                            modifier =
+                                Modifier
+                                    .size(topBarHeight)
+                                    .focusedPlayerBorder(CircleShape)
+                                    .navigationPopupSource()
+                                    .playerControlBlend(),
+                        ) {
+                            Icon(
+                                MetrolistIcons.Default.MoreVert,
+                                contentDescription = stringResource(Res.string.more_options),
+                                modifier = Modifier.size(24.dp),
+                                tint = controlColor,
+                            )
+                        }
+                    }
                 }
-                FloatingVocalControlPill(
-                    textColor = textBackgroundColor,
-                    visible = !compactWidth && uiState.isLyricsVisible,
-                    keepVisibleWhenActive = false,
-                    modifier =
-                        Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(end = 24.dp, bottom = 28.dp)
-                            .zIndex(2f),
-                )
             }
         }
+    }
+}
+
+/** Apple Music-style soft drop shadow that lifts the album art off the blurred backdrop. */
+private fun Modifier.tabletArtworkShadow(cornerRadius: Dp): Modifier =
+    shadow(
+        elevation = 20.dp,
+        shape = RoundedCornerShape(cornerRadius),
+        clip = false,
+        ambientColor = Color.Black.copy(alpha = 0.45f),
+        spotColor = Color.Black.copy(alpha = 0.45f),
+    )
+
+/** Borderless share action; a long press copies the link instead of opening the share sheet. */
+@Composable
+private fun TabletPlayerShareButton(
+    onShareClick: () -> Unit,
+    onAltShareClick: ((onCopied: () -> Unit) -> Unit)?,
+    contentColor: Color,
+    buttonSize: Dp,
+) {
+    val hapticFeedback = rememberMetrolistHaptics()
+    val interactionSource = remember { MutableInteractionSource() }
+    var isCopied by remember { mutableStateOf(false) }
+    val shareDescription = stringResource(if (isCopied) Res.string.link_copied_to_clipboard else Res.string.share)
+
+    LaunchedEffect(isCopied) {
+        if (isCopied) {
+            delay(1200)
+            isCopied = false
+        }
+    }
+
+    Box(
+        modifier =
+            Modifier
+                .size(buttonSize)
+                .clip(CircleShape)
+                .combinedClickable(
+                    interactionSource = interactionSource,
+                    indication = ripple(),
+                    onClick = {
+                        hapticFeedback.perform(HapticEvent.PRESS)
+                        isCopied = false
+                        onShareClick()
+                    },
+                    onLongClick =
+                        onAltShareClick?.let { altShare ->
+                            {
+                                hapticFeedback.perform(HapticEvent.LONG_PRESS)
+                                altShare { isCopied = true }
+                            }
+                        },
+                ).semantics { contentDescription = shareDescription }
+                .focusedPlayerBorder(CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = if (isCopied) MetrolistIcons.Default.Check else MetrolistIcons.Outlined.Share,
+            contentDescription = null,
+            modifier = Modifier.size(buttonSize * 0.5f),
+            tint = contentColor,
+        )
+    }
+}
+
+/** Borderless heart action that sits at the end of the title row. */
+@Composable
+private fun TabletPlayerLikeButton(
+    isLiked: Boolean,
+    onLikeClick: () -> Unit,
+    contentColor: Color,
+    likedColor: Color,
+    buttonSize: Dp,
+) {
+    val hapticFeedback = rememberMetrolistHaptics()
+    val likeDescription = stringResource(if (isLiked) Res.string.unlike else Res.string.action_like)
+
+    IconButton(
+        onClick = {
+            hapticFeedback.perform(HapticEvent.PRESS)
+            onLikeClick()
+        },
+        shapes = IconButtonDefaults.shapes(shape = CircleShape),
+        modifier = Modifier.size(buttonSize).semantics { contentDescription = likeDescription }.focusedPlayerBorder(CircleShape),
+    ) {
+        Icon(
+            imageVector = if (isLiked) MetrolistIcons.Default.Favorite else MetrolistIcons.Outlined.FavoriteBorder,
+            contentDescription = null,
+            modifier = Modifier.size(buttonSize * 0.5f),
+            tint = if (isLiked) likedColor else contentColor,
+        )
     }
 }
 
@@ -937,7 +1312,7 @@ internal fun LandscapePlayerContent(
     onArtworkSeek: (Long) -> Unit,
     seekFeedback: SeekFeedback?,
     seekFeedbackVisible: Boolean,
-    playerType: PlayerType = Settings.shared.playerType,
+    playerType: PlayerType = PlayerType.MODERN,
     playPauseFocusRequester: FocusRequester? = null,
     showVideoSurface: Boolean = false,
     castState: CastState = CastState(),
@@ -948,9 +1323,12 @@ internal fun LandscapePlayerContent(
     usesCanvasThumbnail: Boolean = false,
     displaySong: PlayerViewModel.SongUiModel? = currentSong,
     transitionPositionMs: Long? = null,
+    onShowAutoMixEditor: (() -> Unit)? = null,
+    isAutoMixEnabled: Boolean = false,
 ) {
     val repeatMode = uiState.repeatMode
     val isShuffleOn = uiState.isShuffleOn
+    val autoMixHandoff = rememberAutoMixMetadataHandoff(uiState)
     val isTv = LocalIsTv.current
     val isAppleMobile = LocalAppDeviceType.current.isAppleMobile
     val artworkBehindControls =
@@ -1129,7 +1507,30 @@ internal fun LandscapePlayerContent(
                             iconTint = controlsColor,
                         )
 
-                        overflowButton()
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (onShowAutoMixEditor != null && Settings.shared.autoMixEnabled) {
+                                IconButton(
+                                    onClick = {
+                                        hapticManager.perform(HapticEvent.PRESS)
+                                        onShowAutoMixEditor()
+                                    },
+                                    shapes = IconButtonDefaults.shapes(shape = CircleShape),
+                                    modifier =
+                                        Modifier
+                                            .size(if (compactHeight) 36.dp else 40.dp)
+                                            .tvFocusHighlight(CircleShape, bringIntoView = false)
+                                            .playerControlBlend(),
+                                ) {
+                                    Icon(
+                                        MetrolistIcons.Outlined.AutoAwesome,
+                                        contentDescription = stringResource(Res.string.automix),
+                                        modifier = Modifier.size(20.dp),
+                                        tint = if (isAutoMixEnabled) MaterialTheme.colorScheme.primary else controlsColor,
+                                    )
+                                }
+                            }
+                            overflowButton()
+                        }
                     }
                 }
             }
@@ -1336,6 +1737,15 @@ internal fun LandscapePlayerContent(
                                             feedback = seekFeedback,
                                             visible = seekFeedbackVisible,
                                         )
+                                        AutoMixNextArtworkOverlay(
+                                            uiState = uiState,
+                                            modifier =
+                                                if (usesFullscreenThumbnail || usesCanvasThumbnail) {
+                                                    Modifier.matchParentSize()
+                                                } else {
+                                                    Modifier.matchParentSize().clip(RoundedCornerShape(PlayerArtworkCornerRadius))
+                                                },
+                                        )
                                     },
                                     adjacentArtwork = { url ->
                                         AsyncImage(
@@ -1447,53 +1857,87 @@ internal fun LandscapePlayerContent(
                                         Spacer(modifier = Modifier.width(12.dp))
                                     }
                                 }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = displaySong?.title ?: stringResource(Res.string.unknown),
-                                        style =
-                                            if (compactHeight) {
-                                                MaterialTheme.typography.titleLarge
-                                            } else {
-                                                MaterialTheme.typography.headlineSmall
-                                            },
-                                        color = controlsColor,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier =
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .clipToBounds()
-                                                .clickable(enabled = displaySong?.albumId != null) {
-                                                    displaySong?.albumId?.let(onNavigateToAlbum)
-                                                }.then(
-                                                    displaySong?.let { song ->
-                                                        rememberTrackMarquee(
-                                                            trackId = song.id,
-                                                            enabled = LocalPlayerContentActive.current,
-                                                            initialDelayMillis = 3000L,
+                                Box(modifier = Modifier.weight(1f)) {
+                                    Column(modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = autoMixHandoff.outgoingAlpha }) {
+                                        Text(
+                                            text = displaySong?.title ?: stringResource(Res.string.unknown),
+                                            style =
+                                                if (compactHeight) {
+                                                    MaterialTheme.typography.titleLarge
+                                                } else {
+                                                    MaterialTheme.typography.headlineSmall
+                                                },
+                                            color = controlsColor,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier =
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .clipToBounds()
+                                                    .clickable(enabled = displaySong?.albumId != null) {
+                                                        displaySong?.albumId?.let(onNavigateToAlbum)
+                                                    }.then(
+                                                        displaySong?.let { song ->
+                                                            rememberTrackMarquee(
+                                                                trackId = song.id,
+                                                                enabled = LocalPlayerContentActive.current,
+                                                                initialDelayMillis = 3000L,
+                                                            )
+                                                        } ?: Modifier,
+                                                    ),
+                                        )
+                                        PlayerArtistLine(
+                                            artists = displaySong?.artists,
+                                            onNavigateToArtist = onNavigateToArtist,
+                                            iterations = if (LocalPlayerContentActive.current) 1 else 0,
+                                            style =
+                                                if (compactHeight) {
+                                                    MaterialTheme.typography.bodyMedium
+                                                } else {
+                                                    MaterialTheme.typography.bodyLarge.copy(
+                                                        fontSize = 18.sp,
+                                                    )
+                                                },
+                                            color = controlsColor.copy(alpha = 0.9f),
+                                            modifier =
+                                                Modifier
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .padding(vertical = 4.dp),
+                                        )
+                                    }
+                                    if (autoMixHandoff.hasIncoming) {
+                                        Column(modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = autoMixHandoff.incomingAlpha }) {
+                                            Text(
+                                                text = autoMixHandoff.incomingTitle.orEmpty(),
+                                                style =
+                                                    if (compactHeight) {
+                                                        MaterialTheme.typography.titleLarge
+                                                    } else {
+                                                        MaterialTheme.typography.headlineSmall
+                                                    },
+                                                color = controlsColor,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = autoMixHandoff.incomingArtists.orEmpty(),
+                                                style =
+                                                    if (compactHeight) {
+                                                        MaterialTheme.typography.bodyMedium
+                                                    } else {
+                                                        MaterialTheme.typography.bodyLarge.copy(
+                                                            fontSize = 18.sp,
                                                         )
-                                                    } ?: Modifier,
-                                                ),
-                                    )
-                                    PlayerArtistLine(
-                                        artists = displaySong?.artists,
-                                        onNavigateToArtist = onNavigateToArtist,
-                                        iterations = if (LocalPlayerContentActive.current) 1 else 0,
-                                        style =
-                                            if (compactHeight) {
-                                                MaterialTheme.typography.bodyMedium
-                                            } else {
-                                                MaterialTheme.typography.bodyLarge.copy(
-                                                    fontSize = 18.sp,
-                                                )
-                                            },
-                                        color = controlsColor.copy(alpha = 0.9f),
-                                        modifier =
-                                            Modifier
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .padding(vertical = 4.dp),
-                                    )
+                                                    },
+                                                color = controlsColor.copy(alpha = 0.9f),
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
                                 }
 
                                 Spacer(modifier = Modifier.width(12.dp))
@@ -1655,6 +2099,7 @@ internal fun LandscapePlayerContent(
                                                 showLoadingIndicator = !(showTopVideoSwitch && isVideoModeResolving),
                                                 playText = stringResource(Res.string.play),
                                                 pauseText = stringResource(Res.string.pause),
+                                                plainGlyphs = true,
                                                 onSkipPrevious = {
                                                     Logger.d("Haptics", "Trigger PlayerScreen previous click")
                                                     hapticManager.perform(HapticEvent.PRESS)

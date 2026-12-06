@@ -44,7 +44,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextOverflow
@@ -282,13 +281,16 @@ fun PlaylistContent(
     val showPlayback = displayedSongs.isNotEmpty()
     val onAddToLibrary = onFavorite.takeUnless { playlist?.isEditable == true || playlist?.isLocal == true }
     val layoutDirection = LocalLayoutDirection.current
-    var titleBottom by remember(playlist?.id) { mutableFloatStateOf(Float.POSITIVE_INFINITY) }
-    var listTop by remember { mutableFloatStateOf(0f) }
     val headerIndex = if (header != null) 1 else 0
     val showCollapsedTitle by remember(playlist?.id, activeListState, headerIndex) {
-        derivedStateOf { activeListState.firstVisibleItemIndex > headerIndex || titleBottom <= listTop }
+        derivedStateOf {
+            val visibleItem = activeListState.firstVisibleItemIndex
+            visibleItem > headerIndex ||
+                (visibleItem == headerIndex && activeListState.firstVisibleItemScrollOffset > 48)
+        }
     }
 
+    val unfold = rememberCollectionUnfold(playlist?.id)
     Box(modifier.fillMaxSize()) {
         // The header row shows its own title, so the top bar hides the collapsed one beside it.
         var twoPane by remember { mutableStateOf(false) }
@@ -296,6 +298,7 @@ fun PlaylistContent(
         CollectionHeaderNavigation(
             if (isSearchOpen) toggleSearch else onBackClick,
             onMoreOptions,
+            chromeAutoHide = !isDesktop,
             title = {
                 Box(Modifier.fillMaxWidth()) {
                     AnimatedVisibility(
@@ -430,6 +433,8 @@ fun PlaylistContent(
                                         loadingHeader()
                                     } else {
                                         PlaylistHeader(
+                                            artworkShadow = true,
+                                            onArtworkPlaced = unfold.onArtworkPlaced,
                                             modifier = Modifier.onSecondaryClick(onMoreOptions),
                                             playlist = headerPlaylist,
                                             onEdit = onEdit,
@@ -451,6 +456,7 @@ fun PlaylistContent(
                                                             isFavorite = isFavorite,
                                                             onFavorite = onAddToLibrary,
                                                             buttonHeight = 48.dp,
+                                                            cardStyle = true,
                                                         )
                                                     }
                                                 } else {
@@ -597,7 +603,6 @@ fun PlaylistContent(
                             modifier =
                                 Modifier
                                     .fillMaxSize()
-                                    .onGloballyPositioned { listTop = it.positionInWindow().y }
                                     .desktopArrowScroll(
                                         activeListState,
                                         enabled = reorderableState?.isAnyItemDragging != true,
@@ -630,13 +635,10 @@ fun PlaylistContent(
                                         loadingHeader()
                                     } else {
                                         PlaylistHeader(
+                                            artworkShadow = true,
+                                            onArtworkPlaced = unfold.onArtworkPlaced,
                                             modifier = Modifier.onSecondaryClick(onMoreOptions),
                                             playlist = headerPlaylist,
-                                            titleModifier =
-                                                Modifier.onGloballyPositioned {
-                                                    titleBottom =
-                                                        it.positionInWindow().y + it.size.height
-                                                },
                                             onEdit = onEdit,
                                             cover = cover,
                                             previewThumbnail = previewThumbnail,
@@ -658,6 +660,7 @@ fun PlaylistContent(
                                                             isFavorite = isFavorite,
                                                             onFavorite = onAddToLibrary,
                                                             buttonHeight = 40.dp,
+                                                            cardStyle = true,
                                                         )
                                                     }
                                                 } else {
@@ -817,6 +820,16 @@ fun PlaylistContent(
                 Modifier.align(Alignment.TopCenter).padding(top = contentPadding.calculateTopPadding()),
             )
         }
+
+        if (unfold.active) {
+            CollectionUnfoldOverlay(
+                thumbnail = playlist?.customThumbnail ?: playlist?.thumbnail ?: previewThumbnail,
+                artworkRect = unfold.artworkRectLocal,
+                progress = unfold.progress,
+                surfaceColor = MaterialTheme.colorScheme.surface,
+                modifier = unfold.overlayModifier,
+            )
+        }
     }
 }
 
@@ -974,6 +987,7 @@ private fun LazyItemScope.PlaylistSongItemRow(
                     modifier = modifier,
                     isSelected = isSelected,
                     isCurrent = playback.isCurrent,
+                    cardStyle = true,
                     content = content,
                 )
             }
@@ -1019,7 +1033,7 @@ private fun PlaylistSuggestionItemRow(
 ) {
     val playback by rememberItemPlayback(song.id, currentSongId, isPlaying, currentQueueItemId, preferQueueItemId)
     trackContainer(song, true) {
-        GroupedListItem(index = index, count = count, modifier = modifier, isCurrent = playback.isCurrent) {
+        GroupedListItem(index = index, count = count, modifier = modifier, isCurrent = playback.isCurrent, cardStyle = true) {
             SongListItem(
                 song = song,
                 index = null,

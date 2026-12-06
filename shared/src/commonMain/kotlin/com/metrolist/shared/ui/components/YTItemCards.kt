@@ -486,6 +486,7 @@ fun YTGridItem(
     showAlbumYear: Boolean = false,
     artwork: AlbumArtworkSource? = null,
     showDurationBadge: Boolean = false,
+    titleMaxLines: Int? = null,
 ) {
     val displayedSong = (item as? SongItem)?.let { SongMetadataState.displayed(it) }
     val itemEnabled = enabled && !item.isUnavailable
@@ -493,8 +494,8 @@ fun YTGridItem(
     val onMenuClick = onShowMenu?.let { show -> { show(item) } } ?: onLongClick
     val subtitleStyle =
         MaterialTheme.typography.labelSmall.copy(
-            fontSize = if (largeText) 12.sp else 10.sp,
-            lineHeight = if (largeText) 16.sp else 12.sp,
+            fontSize = if (largeText) 13.sp else 10.sp,
+            lineHeight = if (largeText) 18.sp else 12.sp,
             fontWeight = FontWeight.Medium,
         )
     val artworkCornerRadius = if (carouselItemDrawInfo == null) uiEnhanced(ThumbnailCornerRadius, 12.dp) else CarouselItemCornerRadius
@@ -656,8 +657,8 @@ fun YTGridItem(
                 color = MaterialTheme.colorScheme.onSurface,
                 style = if (largeText) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Medium,
-                maxLines = if (item is SongItem && !item.isPodcast && Settings.shared.multilineSongTitles) 3 else 1,
-                softWrap = item is SongItem && !item.isPodcast && Settings.shared.multilineSongTitles,
+                maxLines = titleMaxLines ?: if (item is SongItem && !item.isPodcast && Settings.shared.multilineSongTitles) 3 else 1,
+                softWrap = (titleMaxLines ?: if (item is SongItem && !item.isPodcast && Settings.shared.multilineSongTitles) 3 else 1) > 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Start,
                 modifier = Modifier.fillMaxWidth(),
@@ -779,6 +780,7 @@ fun YTListItem(
     compactSongSubtitle: Boolean = false,
     contentPadding: PaddingValues = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
     onAlbumPlay: (() -> Unit)? = null,
+    titleMaxLines: Int? = null,
 ) {
     val displayedSong = (item as? SongItem)?.let { SongMetadataState.displayed(it) }
     val pageArtwork = rememberAlbumArtworkSource(item, onClick)
@@ -867,7 +869,7 @@ fun YTListItem(
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
                 color = contentColor,
-                maxLines = if (item is SongItem && !item.isPodcast && Settings.shared.multilineSongTitles) 3 else 1,
+                maxLines = titleMaxLines ?: if (item is SongItem && !item.isPodcast && Settings.shared.multilineSongTitles) 3 else 1,
             )
 
             Row(

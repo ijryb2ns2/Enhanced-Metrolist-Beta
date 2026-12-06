@@ -11,6 +11,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -25,6 +26,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -44,12 +46,15 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -72,6 +77,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -83,12 +89,14 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
@@ -97,14 +105,23 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.metrolist.shared.api.lyrics.LyricsUtils
 import com.metrolist.shared.generated.resources.Res
+import com.metrolist.shared.generated.resources.action_like
 import com.metrolist.shared.generated.resources.album_art
+import com.metrolist.shared.generated.resources.automix
+import com.metrolist.shared.generated.resources.cast
 import com.metrolist.shared.generated.resources.close
 import com.metrolist.shared.generated.resources.enter_pip
 import com.metrolist.shared.generated.resources.exit_fullscreen
+import com.metrolist.shared.generated.resources.lyrics
+import com.metrolist.shared.generated.resources.mixing
 import com.metrolist.shared.generated.resources.more_options
+import com.metrolist.shared.generated.resources.next
 import com.metrolist.shared.generated.resources.pause
 import com.metrolist.shared.generated.resources.play
+import com.metrolist.shared.generated.resources.previous
+import com.metrolist.shared.generated.resources.queue
 import com.metrolist.shared.generated.resources.reset
+import com.metrolist.shared.generated.resources.share
 import com.metrolist.shared.generated.resources.unknown
 import com.metrolist.shared.model.RepeatMode
 import com.metrolist.shared.playback.LocalPlayerSession
@@ -112,6 +129,9 @@ import com.metrolist.shared.playback.SleepTimerState
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.LocalIsInPipMode
 import com.metrolist.shared.ui.LocalIsTv
+import com.metrolist.shared.ui.components.ARTWORK_HEAD_CONFIDENCE_THRESHOLD
+import com.metrolist.shared.ui.components.ArtworkSmartAlignment
+import com.metrolist.shared.ui.components.AutoMixNextArtworkOverlay
 import com.metrolist.shared.ui.components.BlurredArtworkBackground
 import com.metrolist.shared.ui.components.FloatingVocalControlPill
 import com.metrolist.shared.ui.components.PlayerConnectedButtonGroup
@@ -119,16 +139,22 @@ import com.metrolist.shared.ui.components.PlayerLikeShareButtons
 import com.metrolist.shared.ui.components.PlayerPrimaryControls
 import com.metrolist.shared.ui.components.applySheetBackContentTransform
 import com.metrolist.shared.ui.components.applySheetBackTransform
+import com.metrolist.shared.ui.components.cyclingGlowEdge
 import com.metrolist.shared.ui.components.formatSleepTimerRemaining
 import com.metrolist.shared.ui.components.images.AsyncImage
 import com.metrolist.shared.ui.components.lyrics.ActiveLyricsLineContent
 import com.metrolist.shared.ui.components.lyrics.rememberCaptionLyricsPositionState
+import com.metrolist.shared.ui.components.rememberAlbumFallbackGradient
+import com.metrolist.shared.ui.components.rememberArtworkSmartMetrics
 import com.metrolist.shared.ui.components.rememberSheetBackProgress
 import com.metrolist.shared.ui.components.sliders.collectPlaybackDisplayState
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.navigation.blockInput
 import com.metrolist.shared.ui.navigation.navigationPopupSource
+import com.metrolist.shared.ui.theme.DefaultThemeColor
 import com.metrolist.shared.ui.theme.uiEnhanced
+import com.metrolist.shared.ui.utils.AppDeviceType
+import com.metrolist.shared.ui.utils.LocalAppDeviceType
 import com.metrolist.shared.ui.utils.nativeBlurCompat
 import com.metrolist.shared.ui.utils.supportsNativeBlur
 import com.metrolist.shared.utils.formatDuration
@@ -165,6 +191,7 @@ fun FullscreenPlayerContent(
     backHandlerEnabled: Boolean = true,
     displaySong: PlayerViewModel.SongUiModel? = currentSong,
     transitionPositionMs: Long? = null,
+    onShowAutoMixEditor: (() -> Unit)? = null,
 ) {
     var controlsVisible by remember { mutableStateOf(true) }
     var subtitleOffset by remember { mutableStateOf(IntOffset.Zero) }
@@ -185,32 +212,36 @@ fun FullscreenPlayerContent(
             }
         }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier.fillMaxSize(),
     ) {
-        if (currentSong?.displayThumbnail != null) {
-            if (!supportsNativeBlur()) {
-                BlurredArtworkBackground(
-                    url = currentSong.displayThumbnail,
-                    modifier = Modifier.fillMaxSize().alpha(0.35f),
-                    blurRadiusPx = 120f,
-                    crossfade = true,
-                )
+        val fallbackWash = rememberAlbumFallbackGradient(currentSong?.displayThumbnail)
+        val washColors =
+            if (uiState.dominantColor != DefaultThemeColor) {
+                uiState.gradientColors
             } else {
-                AsyncImage(
-                    url = currentSong.displayThumbnail,
-                    contentDescription = null,
-                    modifier =
-                        Modifier
-                            .fillMaxSize()
-                            .alpha(0.35f)
-                            .nativeBlurCompat(120f, enabled = true),
-                    contentScale = ContentScale.Crop,
-                    alignment = Alignment.TopCenter,
-                )
+                fallbackWash ?: uiState.gradientColors
             }
+        // User preference: the blurred original artwork reads richer than the clean gradient wash,
+        // so the wash now only backs the player while artwork is unavailable.
+        val backdropUrl = currentSong?.displayThumbnail
+        if (backdropUrl.isNullOrBlank()) {
+            AlbumColorWashBackground(colors = emptyList(), modifier = Modifier.fillMaxSize())
+        } else {
+            BlurredArtworkBackground(
+                url = backdropUrl,
+                modifier = Modifier.fillMaxSize(),
+                blurRadiusPx = with(LocalDensity.current) { 64.dp.toPx() },
+                scrimAlpha = 0.32f,
+                verticalBias = -0.12f,
+                crossfade = true,
+            )
         }
-
+        val playerSession = LocalPlayerSession.current
+        val sessionVolume = playerSession?.volume?.collectAsState()
+        val sessionVolumeValue = sessionVolume?.value
+        val autoMixingState = playerSession?.isAutoMixTransitioning?.collectAsState()
+        val isAutoMixing = autoMixingState?.value == true
         Row(
             modifier = Modifier.fillMaxSize(),
             verticalAlignment = Alignment.CenterVertically,
@@ -253,17 +284,57 @@ fun FullscreenPlayerContent(
                         contentDescription = stringResource(Res.string.album_art),
                         modifier =
                             Modifier
-                                .fillMaxWidth(if (isSplitScreen) 1f else 0.8f)
+                                .then(if (isSplitScreen) Modifier.align(Alignment.TopCenter).padding(top = 34.dp) else Modifier)
+                                .fillMaxWidth(0.8f)
                                 .aspectRatio(1f)
                                 .clip(RoundedCornerShape(uiEnhanced(16.dp, 28.dp)))
-                                .shadow(24.dp, RoundedCornerShape(uiEnhanced(16.dp, 28.dp))),
+                                .shadow(24.dp, RoundedCornerShape(uiEnhanced(16.dp, 28.dp)))
+                                .cyclingGlowEdge(
+                                    accent = MaterialTheme.colorScheme.primary,
+                                    cornerRadius = uiEnhanced(16.dp, 28.dp),
+                                ),
                         contentScale = ContentScale.Crop,
-                        alignment = Alignment.TopCenter,
+                        alignment = Alignment.Center,
+                    )
+                    AutoMixNextArtworkOverlay(
+                        uiState = uiState,
+                        modifier =
+                            Modifier
+                                .then(if (isSplitScreen) Modifier.align(Alignment.TopCenter).padding(top = 34.dp) else Modifier)
+                                .fillMaxWidth(0.8f)
+                                .aspectRatio(1f)
+                                .clip(RoundedCornerShape(uiEnhanced(16.dp, 28.dp))),
                     )
                 }
                 val isInPipMode = LocalIsInPipMode.current
 
-                if (!isInPipMode) {
+                if (!isInPipMode && isSplitScreen) {
+                    AppleStyleSplitControls(
+                        viewModel = viewModel,
+                        displaySong = displaySong,
+                        isPlaying = isPlaying,
+                        duration = duration,
+                        isLiked = isLiked,
+                        onToggleLike = onToggleLike,
+                        onShowPlayerMenu = onShowPlayerMenu,
+                        onShareSong = onShareSong,
+                        onToggleFullscreen = onToggleFullscreen,
+                        onToggleLyrics = { viewModel.setLyricsVisible(!uiState.isLyricsVisible) },
+                        onToggleQueue = { viewModel.setQueueVisible(!uiState.isQueueVisible) },
+                        onOpenCast = onOpenCast,
+                        isCasting = isCasting,
+                        canControlPlayback = canControlPlayback,
+                        isLyricsActive = uiState.isLyricsVisible,
+                        isQueueActive = uiState.isQueueVisible,
+                        volume = sessionVolumeValue,
+                        onVolumeChange = { playerSession?.setVolume(it) },
+                        onShowAutoMixEditor = onShowAutoMixEditor,
+                        isAutoMixing = isAutoMixing,
+                        transitionPositionMs = transitionPositionMs,
+                        onNavigateToArtist = onNavigateToArtist,
+                    )
+                }
+                if (!isInPipMode && !isSplitScreen) {
                     FullscreenControlsOverlay(
                         currentSong = currentSong,
                         isPlaying = isPlaying,
@@ -271,6 +342,10 @@ fun FullscreenPlayerContent(
                         isLiked = isLiked,
                         uiState = uiState,
                         showVideoSurface = showVideoSurface,
+                        volume = sessionVolumeValue,
+                        onVolumeChange = { playerSession?.setVolume(it) },
+                        fabAccent = Color.White,
+                        isAutoMixing = isAutoMixing,
                         onTogglePlay = viewModel::togglePlayPause,
                         onSkipNext = viewModel::next,
                         onSkipPrevious = viewModel::previous,
@@ -292,6 +367,8 @@ fun FullscreenPlayerContent(
                         visible = controlsVisible,
                         onVisibilityChange = { controlsVisible = it },
                         viewModel = viewModel,
+                        displaySong = displaySong,
+                        transitionPositionMs = transitionPositionMs,
                     )
                 }
                 if (uiState.isSubtitleActive && !uiState.isLyricsVisible) {
@@ -375,6 +452,10 @@ private fun FullscreenControlsOverlay(
     isLiked: Boolean,
     uiState: PlayerViewModel.PlayerUiState,
     showVideoSurface: Boolean,
+    volume: Float? = null,
+    onVolumeChange: (Float) -> Unit = {},
+    fabAccent: Color? = null,
+    isAutoMixing: Boolean = false,
     onTogglePlay: () -> Unit,
     onSkipNext: () -> Unit,
     onSkipPrevious: () -> Unit,
@@ -398,6 +479,8 @@ private fun FullscreenControlsOverlay(
     visible: Boolean,
     onVisibilityChange: (Boolean) -> Unit,
     viewModel: PlayerViewModel,
+    displaySong: PlayerViewModel.SongUiModel? = currentSong,
+    transitionPositionMs: Long? = null,
 ) {
     val sleepTimerState by LocalPlayerSession.current?.sleepTimerState?.collectWhilePlayerActive()
         ?: remember { mutableStateOf(SleepTimerState()) }
@@ -408,6 +491,7 @@ private fun FullscreenControlsOverlay(
 
     val isPlaybackLoading by viewModel.isPlaybackLoading.collectWhilePlayerActive()
     val contentActive = LocalPlayerContentActive.current
+    val autoMixHandoff = rememberAutoMixMetadataHandoff(uiState)
     LaunchedEffect(isPlaying, isPlaybackLoading, visible, remoteInteractionVersion, contentActive) {
         if (isPlaying && !isPlaybackLoading && visible && contentActive) {
             delay(5000.milliseconds)
@@ -504,21 +588,42 @@ private fun FullscreenControlsOverlay(
 
                     Spacer(modifier = Modifier.width(16.dp))
 
-                    Column {
-                        Text(
-                            text = displaySong?.title ?: stringResource(Res.string.unknown),
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            maxLines = 1,
-                        )
-                        PlayerArtistLine(
-                            artists = displaySong?.artists,
-                            onNavigateToArtist = onNavigateToArtist,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color.White.copy(alpha = 0.7f),
-                            iterations = 0,
-                        )
+                    Box {
+                        Column(Modifier.graphicsLayer { alpha = autoMixHandoff.outgoingAlpha }) {
+                            Text(
+                                text = displaySong?.title ?: stringResource(Res.string.unknown),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1,
+                            )
+                            PlayerArtistLine(
+                                artists = displaySong?.artists,
+                                onNavigateToArtist = onNavigateToArtist,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color.White.copy(alpha = 0.7f),
+                                iterations = 0,
+                            )
+                        }
+                        if (autoMixHandoff.hasIncoming) {
+                            Column(Modifier.graphicsLayer { alpha = autoMixHandoff.incomingAlpha }) {
+                                Text(
+                                    text = autoMixHandoff.incomingTitle.orEmpty(),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = autoMixHandoff.incomingArtists.orEmpty(),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = Color.White.copy(alpha = 0.7f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -531,13 +636,45 @@ private fun FullscreenControlsOverlay(
                             isLoading = isPlaybackLoading && contentActive,
                             playText = stringResource(Res.string.play),
                             pauseText = stringResource(Res.string.pause),
+                            plainGlyphs = true,
                             onSkipPrevious = onSkipPrevious,
                             onTogglePlay = onTogglePlay,
                             onSkipNext = onSkipNext,
                             buttonHeight = 56.dp,
-                            showLabels = true,
-                            useRoundedRect = Settings.shared.useRoundedRectPlayButton,
+                            showLabels = false,
+                            useRoundedRect = false,
                             playPauseFocusRequester = if (isTv) playPauseFocusRequester else null,
+                        )
+                    }
+                }
+
+                if (canControlPlayback && volume != null) {
+                    Row(
+                        modifier =
+                            Modifier
+                                .align(Alignment.Center)
+                                .widthIn(max = 340.dp)
+                                .fillMaxWidth()
+                                .padding(top = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = MetrolistIcons.AutoMirrored.Filled.VolumeDown,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.7f),
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Slider(
+                            value = volume,
+                            onValueChange = onVolumeChange,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Icon(
+                            imageVector = MetrolistIcons.AutoMirrored.Filled.VolumeUp,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.7f),
+                            modifier = Modifier.size(16.dp),
                         )
                     }
                 }
@@ -555,16 +692,40 @@ private fun FullscreenControlsOverlay(
                         verticalAlignment = Alignment.Bottom,
                     ) {
                         Text(
-                            text = "${formatDuration(currentSecond * 1_000L)} /\u00a0${formatDuration(duration)}",
+                            text = formatDuration(currentSecond * 1_000L),
                             style = MaterialTheme.typography.labelLarge,
                             color = Color.White.copy(alpha = 0.8f),
                             modifier = Modifier.padding(bottom = 4.dp),
                         )
-
+                        if (isAutoMixing) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(bottom = 4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = MetrolistIcons.Outlined.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = Color.White.copy(alpha = 0.9f),
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = stringResource(Res.string.mixing),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Color.White.copy(alpha = 0.9f),
+                                )
+                            }
+                        }
                         Row(
+                            verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.padding(bottom = 4.dp),
                         ) {
+                            Text(
+                                text = "-${formatDuration((duration - currentSecond * 1_000L).coerceAtLeast(0L))}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White.copy(alpha = 0.8f),
+                            )
                             if (platform.supportsPictureInPicture) {
                                 IconButton(
                                     onClick = { platform.enterPictureInPicture(isPlaying = isPlaying, hasVideo = showVideoSurface) },
@@ -656,6 +817,7 @@ private fun FullscreenControlsOverlay(
                                 isCasting = isCasting,
                                 touchTarget = 40.dp,
                                 iconTint = Color.White,
+                                fabAccent = fabAccent,
                             )
                         }
 
@@ -830,6 +992,289 @@ internal fun SubtitleOverlay(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerCircleButton(
+    onClick: () -> Unit,
+    background: Color,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(background)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
+    }
+}
+
+// Apple Music-style split layout: artwork on top, then title row with circle buttons, slider,
+// times, plain transport glyphs, volume lane and the lyrics / cast / queue circle row.
+@Composable
+private fun AppleStyleSplitControls(
+    viewModel: PlayerViewModel,
+    displaySong: PlayerViewModel.SongUiModel?,
+    isPlaying: Boolean,
+    duration: Long,
+    isLiked: Boolean,
+    onToggleLike: () -> Unit,
+    onShowPlayerMenu: () -> Unit,
+    onShareSong: () -> Unit,
+    onToggleFullscreen: () -> Unit,
+    onToggleLyrics: () -> Unit,
+    onToggleQueue: () -> Unit,
+    onOpenCast: () -> Unit,
+    isCasting: Boolean,
+    canControlPlayback: Boolean,
+    isLyricsActive: Boolean,
+    isQueueActive: Boolean,
+    volume: Float?,
+    onVolumeChange: (Float) -> Unit,
+    onShowAutoMixEditor: (() -> Unit)?,
+    isAutoMixing: Boolean,
+    transitionPositionMs: Long?,
+    onNavigateToArtist: (String) -> Unit,
+) {
+    val currentSecond by viewModel.currentPosition.collectPlaybackDisplayState(true) { it.coerceAtLeast(0L) / 1_000L }
+    val isPlaybackLoading by viewModel.isPlaybackLoading.collectWhilePlayerActive()
+    val contentColor = MaterialTheme.colorScheme.onSurface
+    val mutedColor = contentColor.copy(alpha = 0.6f)
+    val chipBackground = contentColor.copy(alpha = 0.08f)
+    val accent = MaterialTheme.colorScheme.primary
+    val onAccent = MaterialTheme.colorScheme.onPrimary
+    val metadataUiState by viewModel.uiState.collectAsState()
+    val autoMixHandoff = rememberAutoMixMetadataHandoff(metadataUiState)
+    Box(Modifier.fillMaxSize()) {
+        // Sheet-style drag handle: tapping it dismisses the fullscreen player.
+        Box(
+            Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 10.dp)
+                .size(56.dp, 5.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(contentColor.copy(alpha = 0.25f))
+                .clickable(interactionSource = null, indication = null) { onToggleFullscreen() },
+        )
+        Row(
+            Modifier.align(Alignment.TopEnd).padding(top = 14.dp, end = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (onShowAutoMixEditor != null && Settings.shared.autoMixEnabled) {
+                PlayerCircleButton(onClick = onShowAutoMixEditor, background = chipBackground) {
+                    Icon(
+                        MetrolistIcons.Outlined.AutoAwesome,
+                        contentDescription = stringResource(Res.string.automix),
+                        tint = contentColor,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+            PlayerCircleButton(onClick = onShareSong, background = chipBackground) {
+                Icon(
+                    MetrolistIcons.Default.Share,
+                    contentDescription = stringResource(Res.string.share),
+                    tint = contentColor,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+        Column(
+            modifier =
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 28.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) {
+                    Column(Modifier.fillMaxWidth().graphicsLayer { alpha = autoMixHandoff.outgoingAlpha }) {
+                        Text(
+                            text = displaySong?.title ?: stringResource(Res.string.unknown),
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = contentColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        PlayerArtistLine(
+                            artists = displaySong?.artists,
+                            onNavigateToArtist = onNavigateToArtist,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = mutedColor,
+                            iterations = 0,
+                        )
+                    }
+                    if (autoMixHandoff.hasIncoming) {
+                        Column(Modifier.fillMaxWidth().graphicsLayer { alpha = autoMixHandoff.incomingAlpha }) {
+                            Text(
+                                text = autoMixHandoff.incomingTitle.orEmpty(),
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = contentColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = autoMixHandoff.incomingArtists.orEmpty(),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = mutedColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                PlayerCircleButton(onClick = onToggleLike, background = chipBackground) {
+                    Icon(
+                        if (isLiked) MetrolistIcons.Default.Favorite else MetrolistIcons.Outlined.FavoriteBorder,
+                        contentDescription = stringResource(Res.string.action_like),
+                        tint = contentColor,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                PlayerCircleButton(onClick = onShowPlayerMenu, background = chipBackground) {
+                    Icon(
+                        MetrolistIcons.Default.MoreHoriz,
+                        contentDescription = stringResource(Res.string.more_options),
+                        tint = contentColor,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+            PlayerProgressSlider(
+                viewModel = viewModel,
+                duration = duration,
+                positionMs = transitionPositionMs,
+                isPlaying = isPlaying,
+                textBackgroundColor = contentColor,
+                canSeek = canControlPlayback && transitionPositionMs == null,
+                isCasting = isCasting,
+                songId = displaySong?.id,
+                showTimers = false,
+                isLive = viewModel.uiState.value.isLive,
+            )
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(formatDuration(currentSecond * 1_000L), style = MaterialTheme.typography.labelLarge, color = mutedColor)
+                if (isAutoMixing) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(
+                            MetrolistIcons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            tint = contentColor,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(stringResource(Res.string.mixing), style = MaterialTheme.typography.labelLarge, color = contentColor)
+                    }
+                } else {
+                    Spacer(Modifier.width(1.dp))
+                }
+                Text(
+                    "-" + formatDuration((duration - currentSecond * 1_000L).coerceAtLeast(0L)),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = mutedColor,
+                )
+            }
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = { if (canControlPlayback) viewModel.previous() }, modifier = Modifier.size(52.dp)) {
+                    Icon(
+                        MetrolistIcons.Rounded.SkipPrevious,
+                        contentDescription = stringResource(Res.string.previous),
+                        tint = contentColor,
+                        modifier = Modifier.size(30.dp),
+                    )
+                }
+                Spacer(Modifier.width(28.dp))
+                IconButton(onClick = { if (canControlPlayback) viewModel.togglePlayPause() }, modifier = Modifier.size(64.dp)) {
+                    if (isPlaybackLoading) {
+                        LoadingIndicator(color = contentColor, modifier = Modifier.size(28.dp))
+                    } else {
+                        Icon(
+                            if (isPlaying) MetrolistIcons.Filled.Pause else MetrolistIcons.Filled.PlayArrow,
+                            contentDescription = stringResource(if (isPlaying) Res.string.pause else Res.string.play),
+                            tint = contentColor,
+                            modifier = Modifier.size(36.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(28.dp))
+                IconButton(onClick = { if (canControlPlayback) viewModel.next() }, modifier = Modifier.size(52.dp)) {
+                    Icon(
+                        MetrolistIcons.Rounded.SkipNext,
+                        contentDescription = stringResource(Res.string.next),
+                        tint = contentColor,
+                        modifier = Modifier.size(30.dp),
+                    )
+                }
+            }
+            if (volume != null) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        MetrolistIcons.AutoMirrored.Filled.VolumeDown,
+                        contentDescription = null,
+                        tint = mutedColor,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Slider(value = volume, onValueChange = onVolumeChange, modifier = Modifier.weight(1f))
+                    Icon(
+                        MetrolistIcons.AutoMirrored.Filled.VolumeUp,
+                        contentDescription = null,
+                        tint = mutedColor,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PlayerCircleButton(onClick = onToggleLyrics, background = if (isLyricsActive) accent else Color.Transparent) {
+                    Icon(
+                        MetrolistIcons.Default.Lyrics,
+                        contentDescription = stringResource(Res.string.lyrics),
+                        tint = if (isLyricsActive) onAccent else contentColor,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Spacer(Modifier.width(36.dp))
+                PlayerCircleButton(onClick = onOpenCast, background = if (isCasting) chipBackground else Color.Transparent) {
+                    Icon(
+                        if (isCasting) MetrolistIcons.Filled.Devices else MetrolistIcons.Outlined.Devices,
+                        contentDescription = stringResource(Res.string.cast),
+                        tint = contentColor,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Spacer(Modifier.width(36.dp))
+                PlayerCircleButton(onClick = onToggleQueue, background = if (isQueueActive) accent else Color.Transparent) {
+                    Icon(
+                        MetrolistIcons.AutoMirrored.Rounded.QueueMusic,
+                        contentDescription = stringResource(Res.string.queue),
+                        tint = if (isQueueActive) onAccent else contentColor,
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
             }
         }

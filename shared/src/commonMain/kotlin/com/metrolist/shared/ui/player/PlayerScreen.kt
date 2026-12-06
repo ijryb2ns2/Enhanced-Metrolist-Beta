@@ -16,8 +16,13 @@ import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -166,6 +171,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.metrolist.shared.BUILD_WATERMARK
 import com.metrolist.shared.api.artwork.CanvasArtworkState
 import com.metrolist.shared.api.artwork.CanvasContentSource
 import com.metrolist.shared.api.lyrics.LyricsUtils
@@ -200,6 +206,7 @@ import com.metrolist.shared.generated.resources.repeat_mode_one
 import com.metrolist.shared.generated.resources.seek_feedback_description
 import com.metrolist.shared.generated.resources.seek_feedback_seconds
 import com.metrolist.shared.generated.resources.share
+import com.metrolist.shared.generated.resources.shuffle
 import com.metrolist.shared.generated.resources.sleep_timer
 import com.metrolist.shared.generated.resources.small_album_art
 import com.metrolist.shared.generated.resources.song
@@ -229,7 +236,6 @@ import com.metrolist.shared.ui.components.EXPANDED_ANCHOR
 import com.metrolist.shared.ui.components.FloatingVocalControlPill
 import com.metrolist.shared.ui.components.LiquidBackground
 import com.metrolist.shared.ui.components.LoadingScreen
-import com.metrolist.shared.ui.components.LocalAppDeviceType
 import com.metrolist.shared.ui.components.LocalPlayerArtworkPrefetchUrls
 import com.metrolist.shared.ui.components.LocalPlayerControlBlendMode
 import com.metrolist.shared.ui.components.PlayerMenuAction
@@ -254,6 +260,7 @@ import com.metrolist.shared.ui.components.nextArtworkUrl
 import com.metrolist.shared.ui.components.playbackMarquee
 import com.metrolist.shared.ui.components.playerControlBlend
 import com.metrolist.shared.ui.components.previousArtworkUrl
+import com.metrolist.shared.ui.components.rememberAlbumFallbackGradient
 import com.metrolist.shared.ui.components.rememberBottomSheetState
 import com.metrolist.shared.ui.components.rememberTrackMarquee
 import com.metrolist.shared.ui.components.sheetBackContent
@@ -264,7 +271,9 @@ import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.navigation.NavigationBackHandler
 import com.metrolist.shared.ui.navigation.blockInput
 import com.metrolist.shared.ui.theme.ComponentShapes
+import com.metrolist.shared.ui.theme.DefaultThemeColor
 import com.metrolist.shared.ui.utils.AppDeviceType
+import com.metrolist.shared.ui.utils.LocalAppDeviceType
 import com.metrolist.shared.ui.utils.isAppleMobile
 import com.metrolist.shared.ui.utils.supportsNativeBlur
 import com.metrolist.shared.utils.Logger
@@ -1007,17 +1016,40 @@ fun PlayerScreen(
         derivedStateOf { bottomSheetState.progress > 0.2f && !bottomSheetState.isDismissed }
     }
 
+    // The lyric stage takes over the whole player while lyrics are on and nothing else needs the screen.
+    val lyricsStageRequested = Settings.shared.lyricsStageEnabled && uiState.isLyricsVisible
     NavigationBackHandler(enabled = isPlayerBackHandlerEnabled) {
         when {
             showVideoTheater -> {
                 showVideoTheater = false
                 playerConnection?.setVideoMode(false)
             }
-            showLyricsOffsetEditor -> showLyricsOffsetEditor = false
-            uiState.isLyricsExpanded -> viewModel.setLyricsExpanded(false)
-            uiState.isQueueVisible -> viewModel.setQueueVisible(false)
-            isFullscreen && !uiState.isLyricsVisible -> viewModel.toggleFullscreen()
-            else -> onClose()
+
+            showLyricsOffsetEditor -> {
+                showLyricsOffsetEditor = false
+            }
+
+            // The queue can sit on top of the stage now, so it takes the back press first and the
+            // lyrics stay open underneath it.
+            uiState.isQueueVisible -> {
+                viewModel.setQueueVisible(false)
+            }
+
+            lyricsStageRequested -> {
+                viewModel.setLyricsVisible(false)
+            }
+
+            uiState.isLyricsExpanded -> {
+                viewModel.setLyricsExpanded(false)
+            }
+
+            isFullscreen && !uiState.isLyricsVisible -> {
+                viewModel.toggleFullscreen()
+            }
+
+            else -> {
+                onClose()
+            }
         }
     }
 
@@ -1050,10 +1082,11 @@ fun PlayerScreen(
         !isInPipMode &&
             (
                 (isFullscreen && isPlayerContentVisible) ||
-                    (bottomSheetState.isExpanded && (isImmersive || uiState.isLyricsExpanded))
+                    (bottomSheetState.isExpanded && (isImmersive || uiState.isLyricsExpanded || lyricsStageRequested))
             )
 
-    val playerType = Settings.shared.playerType
+    // Single player design now: the Apple Music-style modern layout, everywhere.
+    val playerType = PlayerType.MODERN
     // Opt-in layout that moves the top bar actions into the bottom controls.
     val playerActionsAtBottom = Settings.shared.playerActionsAtBottom && playerType != PlayerType.CLASSIC
     val usesFullscreenThumbnail = playerThumbnailStyle == PlayerThumbnailStyle.FULLSCREEN
@@ -1122,12 +1155,23 @@ fun PlayerScreen(
         canvasLayers.failed = canvasLayers.failed.filterNot { it.first == CanvasContentSource.APPLE_MUSIC.name }.toSet()
     }
     val playerBackground = Settings.shared.playerBackgroundStyle
-    val useLyricsFrostedArtwork =
-        uiState.isLyricsVisible &&
-            Settings.shared.lyricsFrostedArtworkBackground &&
-            currentSong?.displayThumbnail != null
     val useRoundedRectPlayButton = Settings.shared.useRoundedRectPlayButton
     val playPauseFocusRequester = remember { FocusRequester() }
+    val glowPulseActive =
+        Settings.shared.ambientGlowEnabled &&
+            Settings.shared.ambientGlowPulse &&
+            uiState.isLyricsVisible &&
+            playerContentState.isPositionActive
+    val lyricsPulseKey by rememberLyricsPulseKey(
+        viewModel = viewModel,
+        lyrics = uiState.lyrics,
+        timingOffsetMs = uiState.lyricsOffsetMs,
+        isPlaying = isPlaying,
+        songId = currentSong?.id,
+        isCasting = castState.isConnected,
+        isBuffering = castState.isBuffering,
+        active = glowPulseActive,
+    )
     val lyricsFullscreen = uiState.isLyricsVisible && uiState.isLyricsExpanded
     val showControlsInFullscreen = !Settings.shared.lyricsHideStatusBarInFullscreen
     val controlsVisible = !uiState.isLyricsExpanded || showControlsInFullscreen
@@ -1147,7 +1191,17 @@ fun PlayerScreen(
         }
     }
 
-    val gradientColors = if (currentSong?.displayThumbnail != null) uiState.gradientColors else emptyList()
+    val fallbackGradient = rememberAlbumFallbackGradient(currentSong?.displayThumbnail)
+    val gradientColors =
+        if (currentSong?.displayThumbnail != null) {
+            if (uiState.dominantColor == DefaultThemeColor && !fallbackGradient.isNullOrEmpty()) {
+                fallbackGradient
+            } else {
+                uiState.gradientColors
+            }
+        } else {
+            emptyList()
+        }
 
     // Show video throughout visible sheet motion so reopening does not briefly expose static artwork.
     val shouldPresentMusicVideo =
@@ -1169,7 +1223,6 @@ fun PlayerScreen(
     val textBackgroundColor by animateColorAsState(
         targetValue =
             if (
-                useLyricsFrostedArtwork ||
                 isCanvasBackdropVisible ||
                 (
                     usesFullscreenThumbnail && currentSong?.displayThumbnail != null && !uiState.isLyricsVisible &&
@@ -1384,10 +1437,28 @@ fun PlayerScreen(
                 derivedStateOf { !useLandscapeLayout && queueSheetState.progress > 0.2f }
             }
             val landscapeQueueVisible = useLandscapeLayout && !queueSheetState.isCollapsed && !queueSheetState.isDismissed
+            // Tracks without lyrics used to park the player on a ghost page (artwork column plus an
+            // empty lyrics panel). Once the fetch settles empty, collapse the lyrics panel so the
+            // switch lands on the backdrop layout instead.
+            LaunchedEffect(uiState.isLyricsVisible, uiState.isLyricsLoading, uiState.lyrics.isEmpty(), currentSong?.id) {
+                if (uiState.isLyricsVisible && !uiState.isLyricsLoading && uiState.lyrics.isEmpty()) {
+                    delay(1200)
+                    if (uiState.isLyricsVisible && !uiState.isLyricsLoading && uiState.lyrics.isEmpty()) {
+                        viewModel.setLyricsVisible(false)
+                    }
+                }
+            }
             val controlsBesideArtwork = useLandscapeLayout && !useTabletLayout && !landscapeQueueVisible
             val playerMenuActions =
                 if (!isTv) {
                     buildList {
+                        add(
+                            PlayerMenuAction(
+                                icon = MetrolistIcons.Rounded.MusicNote,
+                                title = "build $BUILD_WATERMARK",
+                                onClick = { showPlayerMenu = false },
+                            ),
+                        )
                         if (!isListenTogetherGuest) {
                             add(
                                 PlayerMenuAction(
@@ -1443,7 +1514,7 @@ fun PlayerScreen(
                                 ),
                             )
                         }
-                        if (currentSong != null) {
+                        if (currentSong != null && Settings.shared.autoMixEnabled) {
                             add(
                                 PlayerMenuAction(
                                     icon = MetrolistIcons.Outlined.AutoAwesome,
@@ -1635,15 +1706,7 @@ fun PlayerScreen(
 
                     if (isPlayerContentVisible && !isInPipMode && !isFullscreen) {
                         Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (queueCoversPlayer) 0f else 1f }) {
-                            if (useLyricsFrostedArtwork && currentSong?.displayThumbnail != null) {
-                                PlayerBackgroundArtwork(currentSong.displayThumbnail!!, artworkCrossfade) { backgroundUrl ->
-                                    LyricsFrostedArtworkBackground(
-                                        thumbnailUrl = backgroundUrl,
-                                        isLandscape = useLandscapeLayout,
-                                        alpha = 1f,
-                                    )
-                                }
-                            } else if (playerBackground == PlayerBackgroundStyle.BLURRED_ARTWORK && currentSong?.displayThumbnail != null) {
+                            if (playerBackground == PlayerBackgroundStyle.BLURRED_ARTWORK && currentSong?.displayThumbnail != null) {
                                 PlayerBackgroundArtwork(currentSong.displayThumbnail!!, artworkCrossfade) { backgroundUrl ->
                                     PlayerBlurredArtworkBackground(
                                         thumbnailUrl = backgroundUrl,
@@ -1669,7 +1732,7 @@ fun PlayerScreen(
                                     artworkCrossfade = artworkCrossfade,
                                 )
                             }
-                            if (!useLyricsFrostedArtwork && playerBackground != PlayerBackgroundStyle.SOLID) {
+                            if (playerBackground != PlayerBackgroundStyle.SOLID) {
                                 val hasArtwork =
                                     playerBackground == PlayerBackgroundStyle.BLURRED_ARTWORK ||
                                         playerBackground == PlayerBackgroundStyle.LIQUID
@@ -1828,9 +1891,146 @@ fun PlayerScreen(
                                 },
                     ) {
                         val sharedTransitionScope = this
-                        if (isFullscreen) {
+                        val stageArtworkLuminance =
+                            remember(gradientColors) {
+                                gradientColors
+                                    .takeIf { it.isNotEmpty() }
+                                    ?.map { it.luminance() }
+                                    ?.average()
+                                    ?.toFloat() ?: 0.08f
+                            }
+                        // The stage is the only lyrics experience now; unsynced lyrics render in caption mode.
+                        val showLyricsStage = lyricsStageRequested && !showVideoTheater && !isInPipMode
+                        if (showLyricsStage) {
+                            val stageCanvasLayer =
+                                remember(
+                                    currentSong,
+                                    platform,
+                                    canvasLayers.failed,
+                                    artworkAllowedOnNetwork,
+                                    Settings.shared.enableAnimatedCovers,
+                                    Settings.shared.animatedCoverResolution,
+                                    Settings.shared.lyricsStageMotionBackground,
+                                    isLandscape,
+                                ) {
+                                    if (artworkAllowedOnNetwork && Settings.shared.lyricsStageMotionBackground) {
+                                        canvasLayers.select(
+                                            song = currentSong,
+                                            platform = platform,
+                                            preferTall = !isLandscape,
+                                            onlySource = CanvasContentSource.APPLE_MUSIC,
+                                        )
+                                    } else {
+                                        null
+                                    }
+                                }
+                            val renderStageCover =
+                                stageCanvasLayer != null && canvasLayers.shouldRender(stageCanvasLayer, playerContentState)
+                            val stageCoverReady = renderStageCover && stageCanvasLayer?.key in canvasLayers.ready
+                            Box(Modifier.fillMaxSize()) {
+                                LyricsStageScreen(
+                                    viewModel = viewModel,
+                                    lyrics = uiState.lyrics,
+                                    backdropUrl = currentSong?.displayThumbnail,
+                                    timingOffsetMs = uiState.lyricsOffsetMs,
+                                    isLoading = uiState.isLyricsLoading,
+                                    isPlaying = isPlaying,
+                                    duration = duration,
+                                    songId = currentSong?.id,
+                                    isLive = uiState.isLive,
+                                    isCasting = castState.isConnected,
+                                    isBuffering = castState.isBuffering,
+                                    canControlPlayback = !isListenTogetherGuest,
+                                    accentColor = MaterialTheme.colorScheme.primary,
+                                    playPauseFocusRequester = playPauseFocusRequester,
+                                    onClose = { if (isFullscreen) viewModel.toggleFullscreen() else onClose() },
+                                    onHideLyrics = { viewModel.setLyricsVisible(false) },
+                                    onShowPlayerMenu = { showPlayerMenu = true },
+                                    onToggleVideo =
+                                        if (showVideoButton) {
+                                            {
+                                                playerConnection?.setVideoMode(!isVideoModeActive)
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                    videoModeActive = isVideoModeActive,
+                                    onOpenQueue = { viewModel.setQueueVisible(true) },
+                                    onNavigateToArtist = onNavigateToArtist,
+                                    displaySong = displaySong,
+                                    crossfadeNextArtworkUrl = crossfadeNextArtworkUrl,
+                                    artworkCrossfadeProgress = artworkCrossfadeProgress,
+                                    onOpenCast = openCastDialog,
+                                    motionBackground =
+                                        if (renderStageCover) {
+                                            { backgroundModifier ->
+                                                canvasLayers.Render(
+                                                    current = stageCanvasLayer,
+                                                    playing = isPlaying,
+                                                    onError = { layer -> viewModel.retryMusicVideoCanvas(layer.songId, layer.url) },
+                                                    modifier = backgroundModifier,
+                                                )
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                    motionBackgroundReady = stageCoverReady,
+                                    artworkLuminance = stageArtworkLuminance,
+                                    washColors = gradientColors,
+                                    onShowAutoMixEditor = { showAutoMixEditor = true },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                                // The queue covers the lyrics in place (Apple style): the stage's
+                                // own queue button toggles it and the list slides over the words, so
+                                // there is no need to leave the expanded lyrics to see what is next.
+                                AnimatedVisibility(
+                                    visible = uiState.isQueueVisible,
+                                    enter =
+                                        fadeIn(tween(durationMillis = 180)) +
+                                            slideInVertically(tween(durationMillis = 240)) { it / 6 },
+                                    exit =
+                                        fadeOut(tween(durationMillis = 160)) +
+                                            slideOutVertically(tween(durationMillis = 220)) { it / 6 },
+                                    modifier = Modifier.fillMaxSize(),
+                                ) {
+                                    // QueueScreen paints no background of its own (its Scaffold is
+                                    // transparent), so the overlay needs an opaque sheet behind it.
+                                    Surface(
+                                        modifier = Modifier.fillMaxSize(),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                                    ) {
+                                        QueueScreen(
+                                            onClose = { viewModel.setQueueVisible(false) },
+                                            onShowSleepTimer = { showSleepTimerDialog = true },
+                                            // Leaving for another page also drops the overlay, so the
+                                            // stage is back to the lyrics when the player reopens.
+                                            onNavigateToAlbum = { albumId ->
+                                                viewModel.setQueueVisible(false)
+                                                onNavigateToAlbum(albumId)
+                                            },
+                                            onNavigateToArtist = { artistId ->
+                                                viewModel.setQueueVisible(false)
+                                                onNavigateToArtist(artistId)
+                                            },
+                                            onNavigateToListenTogether = {
+                                                viewModel.setQueueVisible(false)
+                                                onNavigateToListenTogether()
+                                            },
+                                            onAutoMixClick = { showAutoMixEditor = true },
+                                            modifier = Modifier.fillMaxSize(),
+                                            viewModel = viewModel,
+                                            session = queueSession,
+                                            backHandlerEnabled = isPlayerBackHandlerEnabled && uiState.isQueueVisible,
+                                            handleDismissalBack = false,
+                                        )
+                                    }
+                                }
+                            }
+                        } else if (isFullscreen) {
                             FullscreenPlayerContent(
                                 canControlPlayback = !isListenTogetherGuest,
+                                onShowAutoMixEditor = { showAutoMixEditor = true },
                                 backHandlerEnabled = isPlayerBackHandlerEnabled,
                                 viewModel = viewModel,
                                 currentSong = currentSong,
@@ -1906,6 +2106,13 @@ fun PlayerScreen(
                                     isVideoModeResolving = isVideoModeResolving,
                                     usesFullscreenThumbnail = showFullscreenThumbnailBackground,
                                     usesCanvasThumbnail = usesCanvasThumbnail,
+                                    onShowAutoMixEditor =
+                                        if (currentSong != null) {
+                                            { showAutoMixEditor = true }
+                                        } else {
+                                            null
+                                        },
+                                    isAutoMixEnabled = Settings.shared.autoMixEnabled,
                                 )
                             } else {
                                 LandscapePlayerContent(
@@ -1954,6 +2161,13 @@ fun PlayerScreen(
                                     isVideoModeResolving = isVideoModeResolving,
                                     usesFullscreenThumbnail = showFullscreenThumbnailBackground,
                                     usesCanvasThumbnail = usesCanvasThumbnail,
+                                    onShowAutoMixEditor =
+                                        if (currentSong != null) {
+                                            { showAutoMixEditor = true }
+                                        } else {
+                                            null
+                                        },
+                                    isAutoMixEnabled = Settings.shared.autoMixEnabled,
                                 )
                             }
                         } else {
@@ -2984,6 +3198,7 @@ fun PlayerScreen(
                                                         showLoadingIndicator = !hasVisibleVideoTransitionIndicator,
                                                         playText = stringResource(Res.string.play),
                                                         pauseText = stringResource(Res.string.pause),
+                                                        plainGlyphs = true,
                                                         onSkipPrevious = {
                                                             Logger.d("Haptics", "Trigger PlayerScreen previous click")
                                                             hapticManager.perform(HapticEvent.PRESS)
@@ -3160,6 +3375,13 @@ fun PlayerScreen(
                                             // The player menu also opens the sleep timer.
                                             showSleepTimerButton = !isAppleMobile && !playerActionsAtBottom,
                                             compactHandleSpace = usesCompactQueuePeek,
+                                            onAutoMixClick =
+                                                if (currentSong != null) {
+                                                    { showAutoMixEditor = true }
+                                                } else {
+                                                    null
+                                                },
+                                            isAutoMixActive = Settings.shared.autoMixEnabled,
                                         )
                                     }
                                 },
@@ -3205,6 +3427,10 @@ fun PlayerScreen(
                                                     nestedScrollConnection = queueSheetState.preUpPostDownNestedScrollConnection,
                                                     backHandlerEnabled = isPlayerBackHandlerEnabled && queueHandlesBack,
                                                     handleDismissalBack = false,
+                                                    onAutoMixClick = {
+                                                        queueSheetState.collapseSoft()
+                                                        showAutoMixEditor = true
+                                                    },
                                                 )
                                             }
                                         }
@@ -3288,6 +3514,10 @@ fun PlayerScreen(
                                             nestedScrollConnection = queueSheetState.preUpPostDownNestedScrollConnection,
                                             backHandlerEnabled = isPlayerBackHandlerEnabled,
                                             handleDismissalBack = false,
+                                            onAutoMixClick = {
+                                                queueSheetState.collapseSoft()
+                                                showAutoMixEditor = true
+                                            },
                                         )
                                     }
                                 }
@@ -3335,6 +3565,17 @@ fun PlayerScreen(
                         }
                     }
 
+                    if (Settings.shared.ambientGlowEnabled && playerContentState.isVisible && !isInPipMode) {
+                        AmbientRimGlow(
+                            colors = gradientColors,
+                            intensity = Settings.shared.ambientGlowIntensity,
+                            thickness = Settings.shared.ambientGlowThickness,
+                            pulseKey = lyricsPulseKey,
+                            pulseEnabled = Settings.shared.ambientGlowPulse,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+
                     PopupVisibility(visible = showPlayerMenu) {
                         platform.PlayerMenu(
                             viewModel = viewModel,
@@ -3354,7 +3595,9 @@ fun PlayerScreen(
                         platform.SongDetailsSheet(viewModel = viewModel, onDismiss = { showSongDetails = false })
                     }
 
-                    PopupVisibility(visible = showAutoMixEditor && currentSong != null) {
+                    // The dual-waveform transition deck belongs to AutoMix; keep it unmounted
+                    // while the feature is off so no waveform UI can surface.
+                    PopupVisibility(visible = showAutoMixEditor && currentSong != null && Settings.shared.autoMixEnabled) {
                         currentSong?.let { outgoing ->
                             val previewProgress = playerConnection?.autoMixPreviewProgress?.collectAsState()?.value
                             val previewLoading = playerConnection?.autoMixPreviewLoading?.collectAsState()?.value ?: false

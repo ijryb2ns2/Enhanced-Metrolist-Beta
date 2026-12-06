@@ -208,14 +208,12 @@ import com.metrolist.shared.ui.TokenLoginScreen
 import com.metrolist.shared.ui.YouTubeSyncSnackbar
 import com.metrolist.shared.ui.components.AccountPopupDialog
 import com.metrolist.shared.ui.components.AlertDialog
-import com.metrolist.shared.ui.components.AppArtworkBackdrop
 import com.metrolist.shared.ui.components.BottomSheet
 import com.metrolist.shared.ui.components.COLLAPSED_ANCHOR
 import com.metrolist.shared.ui.components.ChipShelf
 import com.metrolist.shared.ui.components.DynamicNotificationPill
 import com.metrolist.shared.ui.components.EXPANDED_ANCHOR
 import com.metrolist.shared.ui.components.HomeLoadingPlaceholder
-import com.metrolist.shared.ui.components.LocalAppArtworkBackdropActive
 import com.metrolist.shared.ui.components.MiniPlayer
 import com.metrolist.shared.ui.components.PopupContent
 import com.metrolist.shared.ui.components.PopupVisibility
@@ -223,8 +221,6 @@ import com.metrolist.shared.ui.components.RefreshIndicator
 import com.metrolist.shared.ui.components.SongSwipeActions
 import com.metrolist.shared.ui.components.SwipeBackLayout
 import com.metrolist.shared.ui.components.UnavailableSongSnackbar
-import com.metrolist.shared.ui.components.appBackdropSurfaceColor
-import com.metrolist.shared.ui.components.appBackdropTopBarContainerColor
 import com.metrolist.shared.ui.components.images.AsyncImage
 import com.metrolist.shared.ui.components.isLikedAsState
 import com.metrolist.shared.ui.components.lyrics.LyricsTranslationSnackbar
@@ -850,17 +846,11 @@ fun MobileApp(
                 onRejectPairing = deviceConnectManager::rejectPairing,
             )
         }
-        val appBackdropThumbnail =
-            playbackState.currentSong
-                ?.thumbnail
-                ?.takeIf { Settings.shared.blurredAppBackground && it.isNotBlank() }
-        val appBackdropActive = appBackdropThumbnail != null
         NavigationContentProvider(
             LocalNavigationContainerState provides containers,
             LocalPlaybackController provides playbackController,
             LocalContentObscured provides
                 (playerState.currentSong != null && playerSheetSettled),
-            LocalAppArtworkBackdropActive provides appBackdropActive,
         ) {
             val isTopLevelRoute =
                 routeStack.isEmpty() &&
@@ -870,12 +860,6 @@ fun MobileApp(
                             selectedTab == MobileRoute.AiAssistant ||
                             selectedTab == MobileRoute.EasterEgg
                     )
-            if (appBackdropActive) {
-                AppArtworkBackdrop(
-                    thumbnailUrl = appBackdropThumbnail,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
             AdaptiveNavigationScaffold(
                 layout = adaptiveLayout,
                 items = navigationItems,
@@ -887,7 +871,7 @@ fun MobileApp(
                 onFloatingNavigationHeightChanged = { floatingNavBarHeight = it },
                 navigationSuiteType = adaptiveLayout.navigationSuiteType,
                 navigationItemVerticalArrangement = Arrangement.Center,
-                containerColor = appBackdropSurfaceColor(),
+                containerColor = MaterialTheme.colorScheme.surface,
             ) {
                 Scaffold(
                     snackbarHost = {
@@ -905,7 +889,7 @@ fun MobileApp(
                     },
                     // The floating bar already reserves the bottom system inset.
                     modifier = Modifier.consumeWindowInsets(PaddingValues(bottom = floatingContentInset)),
-                    containerColor = appBackdropSurfaceColor(),
+                    containerColor = MaterialTheme.colorScheme.surface,
                     topBar = {
                         if (isTopLevelRoute) {
                             TopAppBar(
@@ -913,8 +897,9 @@ fun MobileApp(
                                     Text(
                                         text =
                                             when (selectedTab) {
+                                                // The time-of-day greeting below is the home header; no duplicate title.
                                                 MobileRoute.Home -> {
-                                                    stringResource(Res.string.home)
+                                                    ""
                                                 }
 
                                                 MobileRoute.Library -> {
@@ -1027,14 +1012,7 @@ fun MobileApp(
                                 },
                                 colors =
                                     TopAppBarDefaults.topAppBarColors(
-                                        containerColor =
-                                            appBackdropTopBarContainerColor(
-                                                if (pureBlack) {
-                                                    Color.Black
-                                                } else {
-                                                    MaterialTheme.colorScheme.surfaceContainer
-                                                },
-                                            ),
+                                        containerColor = MaterialTheme.colorScheme.surface,
                                         titleContentColor = MaterialTheme.colorScheme.onSurface,
                                         actionIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                     ),
@@ -1964,7 +1942,7 @@ fun MobileApp(
                     SwipeBackLayout(
                         enabled = routeStack.isNotEmpty(),
                         onBack = ::back,
-                        previousContent = { Box(Modifier.fillMaxSize().background(appBackdropSurfaceColor())) },
+                        previousContent = { Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) },
                     ) {
                         val navigationMotion = rememberNavigationMotion()
                         NavSharedTransitionLayout {

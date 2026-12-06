@@ -14,6 +14,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -135,7 +137,9 @@ internal fun computeArtworkSmartCropOffset(
             Offset(x = 0f, y = -alignment.biasY * overflow * 0.5f)
         }
 
-        else -> Offset.Zero
+        else -> {
+            Offset.Zero
+        }
     }
 }
 
@@ -602,4 +606,67 @@ internal fun rememberArtworkSmartMetrics(
     }
 
     return metrics
+}
+
+private val fallbackGradientCache = mutableMapOf<String, List<Color>>()
+
+/**
+ * Platform palette extraction can come back empty (network-gated artwork, decoder quirks), which
+ * leaves every accent at the default purple. Sample the artwork ourselves so accents still follow
+ * the album: three luminance-ordered stops from a tiny decode, cached per cover.
+ */
+@Composable
+internal fun rememberAlbumFallbackGradient(thumbnailUrl: String?): List<Color>? {
+    val context = LocalPlatformContext.current
+    var gradient by remember(thumbnailUrl) { mutableStateOf(thumbnailUrl?.let { fallbackGradientCache[it] }) }
+    LaunchedEffect(thumbnailUrl) {
+        if (thumbnailUrl.isNullOrBlank()) return@LaunchedEffect
+        fallbackGradientCache[thumbnailUrl]?.let {
+            gradient = it
+            return@LaunchedEffect
+        }
+        val sampled =
+            withContext(Dispatchers.IO) {
+                val bitmap =
+                    runCatching {
+                        val request =
+                            ImageRequest
+                                .Builder(context)
+                                .data(thumbnailUrl)
+                                .size(64, 64)
+                                .scale(Scale.FIT)
+                                .build()
+                        val result = SingletonImageLoader.get(context).execute(request)
+                        (result as? SuccessResult)?.image?.toImageBitmap()
+                    }.getOrNull() ?: return@withContext null
+                runCatching {
+                    val pixels = bitmap.toPixelMap()
+                    if (pixels.width < 4 || pixels.height < 4) return@runCatching null
+                    val stepX = maxOf(1, pixels.width / 8)
+                    val stepY = maxOf(1, pixels.height / 8)
+                    val samples = ArrayList<Color>(64)
+                    var y = 0
+                    while (y < pixels.height) {
+                        var x = 0
+                        while (x < pixels.width) {
+                            samples += pixels[x, y]
+                            x += stepX
+                        }
+                        y += stepY
+                    }
+                    if (samples.size < 8) return@runCatching null
+                    val sorted = samples.sortedBy { it.luminance() }
+                    listOf(
+                        sorted[(sorted.size * 0.75f).toInt().coerceIn(0, sorted.size - 1)],
+                        sorted[sorted.size / 2],
+                        sorted[(sorted.size * 0.25f).toInt().coerceIn(0, sorted.size - 1)],
+                    )
+                }.getOrNull()
+            }
+        if (sampled != null) {
+            fallbackGradientCache[thumbnailUrl] = sampled
+            gradient = sampled
+        }
+    }
+    return gradient
 }
