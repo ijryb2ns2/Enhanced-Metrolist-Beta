@@ -897,8 +897,9 @@ fun MobileApp(
                                     Text(
                                         text =
                                             when (selectedTab) {
+                                                // The time-of-day greeting below is the home header; no duplicate title.
                                                 MobileRoute.Home -> {
-                                                    stringResource(Res.string.home)
+                                                    ""
                                                 }
 
                                                 MobileRoute.Library -> {
@@ -1011,12 +1012,7 @@ fun MobileApp(
                                 },
                                 colors =
                                     TopAppBarDefaults.topAppBarColors(
-                                        containerColor =
-                                            if (pureBlack) {
-                                                Color.Black
-                                            } else {
-                                                MaterialTheme.colorScheme.surfaceContainer
-                                            },
+                                        containerColor = MaterialTheme.colorScheme.surface,
                                         titleContentColor = MaterialTheme.colorScheme.onSurface,
                                         actionIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                     ),
