@@ -1857,11 +1857,25 @@ fun PlayerScreen(
                                 },
                     ) {
                         val sharedTransitionScope = this
+                        // Swapping tracks empties `lyrics` a frame or two before `isLyricsLoading`
+                        // flips back on; without a grace window the stage collapses to the normal
+                        // player for a frame and snaps straight back. Hold it through the gap and
+                        // show the stage's own loading indicator meanwhile.
+                        val lyricsStageEligible = uiState.isLyricsLoading || LyricsUtils.hasPlaybackTiming(uiState.lyrics)
+                        var lyricsStageHeld by remember { mutableStateOf(false) }
+                        LaunchedEffect(lyricsStageEligible) {
+                            if (lyricsStageEligible) {
+                                lyricsStageHeld = true
+                            } else if (lyricsStageHeld) {
+                                delay(LYRICS_STAGE_HOLD_MS)
+                                lyricsStageHeld = false
+                            }
+                        }
                         val showLyricsStage =
                             lyricsStageRequested &&
                                 !showVideoTheater &&
                                 !isInPipMode &&
-                                (uiState.isLyricsLoading || LyricsUtils.hasPlaybackTiming(uiState.lyrics))
+                                (lyricsStageEligible || lyricsStageHeld)
                         if (showLyricsStage) {
                             val stageCanvasLayer =
                                 remember(
@@ -1900,7 +1914,7 @@ fun PlayerScreen(
                                 viewModel = viewModel,
                                 lyrics = uiState.lyrics,
                                 timingOffsetMs = uiState.lyricsOffsetMs,
-                                isLoading = uiState.isLyricsLoading,
+                                isLoading = uiState.isLyricsLoading || (lyricsStageHeld && !lyricsStageEligible),
                                 isPlaying = isPlaying,
                                 duration = duration,
                                 songId = currentSong?.id,
@@ -3600,7 +3614,9 @@ private fun SongItem.toTransitionSongUiModel(
         pendingCanvasSources = preloaded?.pendingCanvasSources.orEmpty(),
     )
 
-/** Static-album-art stand-in for the animated cover: smart-cropped, slowly breathing full-bleed. */
+private const val LYRICS_STAGE_HOLD_MS = 900L
+
+/** Static-album-art stand-in for the animated cover: centred, slowly breathing poster crop. */
 @Composable
 private fun StageStaticCover(
     url: String,
@@ -3608,14 +3624,17 @@ private fun StageStaticCover(
 ) {
     val breathing = rememberInfiniteTransition(label = "StageStaticCover")
     val scale by breathing.animateFloat(
-        initialValue = 1.04f,
-        targetValue = 1.14f,
+        initialValue = 1.0f,
+        targetValue = 1.06f,
         animationSpec = infiniteRepeatable(tween(durationMillis = 24000, easing = LinearEasing), RepeatMode.Reverse),
         label = "StageStaticCoverScale",
     )
     AsyncImage(
         url = url,
         contentDescription = null,
+        contentScale = ContentScale.Crop,
+        alignment = Alignment.Center,
+        smartCrop = false,
         modifier =
             modifier.graphicsLayer {
                 scaleX = scale

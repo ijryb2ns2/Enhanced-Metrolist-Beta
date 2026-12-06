@@ -45,7 +45,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -298,16 +297,19 @@ private fun StageVisualStack(
             val maxWidthPx = with(density) { maxWidth.toPx() }
             val maxHeightPx = with(density) { maxHeight.toPx() }
             val minPx = with(density) { 26.sp.toPx() }
-            var px = minOf(maxHeightPx / (words.size.coerceAtLeast(1) * 1.22f), maxWidthPx / 5f, with(density) { 104.sp.toPx() })
+            var px = minOf(maxHeightPx / (words.size.coerceAtLeast(1) * 1.34f), maxWidthPx / 5f, with(density) { 104.sp.toPx() })
             px = px.coerceAtLeast(minPx)
-            var style = TextStyle(fontSize = with(density) { px.toSp() }, fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic)
+            val stackSp = with(density) { px.toSp() }
+            var style =
+                TextStyle(fontSize = stackSp, lineHeight = stackSp * 1.18f, fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic)
             while (px > minPx &&
                 words.any { word ->
                     textMeasurer.measure(word.text, style, maxLines = 1, softWrap = false).size.width > maxWidthPx
                 }
             ) {
                 px = (px * 0.9f).coerceAtLeast(minPx)
-                style = style.copy(fontSize = with(density) { px.toSp() })
+                val shrunkSp = with(density) { px.toSp() }
+                style = style.copy(fontSize = shrunkSp, lineHeight = shrunkSp * 1.18f)
             }
             with(density) { px.toSp() }
         }
@@ -352,38 +354,35 @@ private fun StageVisualWord(
             shadow = stageWordGlow(textShadow, accentColor, current, fontSizePx),
         )
     val wordGap = with(density) { fontSize.toDp() } * 0.18f
-    val windowPad = with(density) { fontSize.toDp() } * 0.35f
-    val slidePx = fontSizePx * 1.6f
+    // Words rise a fraction of an em and fade in. The old masked slide (clipToBounds plus a
+    // 1.6em translation) read as a hard guillotine cut across the glyphs mid-arrival.
+    val risePx = fontSizePx * 0.3f
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(wordGap)) {
-        Box(modifier = Modifier.clipToBounds().padding(vertical = windowPad)) {
-            Text(
-                text = word.text,
-                style = style,
-                color = Color.Unspecified,
-                maxLines = 1,
-                softWrap = false,
-                modifier =
-                    Modifier.graphicsLayer {
-                        val scale = 0.92f + 0.08f * arrive + 0.10f * current
-                        scaleX = scale
-                        scaleY = scale
-                        translationY = (1f - arrive) * slidePx
-                    },
-            )
-        }
+        Text(
+            text = word.text,
+            style = style,
+            color = Color.Unspecified,
+            maxLines = 1,
+            softWrap = false,
+            modifier =
+                Modifier.graphicsLayer {
+                    val scale = 0.92f + 0.08f * arrive + 0.10f * current
+                    scaleX = scale
+                    scaleY = scale
+                    translationY = (1f - arrive) * risePx
+                },
+        )
         if (icons) {
             stageWordSymbol(word.text)?.let { symbol ->
-                Box(modifier = Modifier.clipToBounds().padding(vertical = windowPad)) {
-                    Text(
-                        text = symbol,
-                        style = style.copy(fontSize = fontSize * 0.72f),
-                        color = Color.Unspecified,
-                        modifier =
-                            Modifier.graphicsLayer {
-                                translationY = (1f - arrive) * slidePx * 0.8f
-                            },
-                    )
-                }
+                Text(
+                    text = symbol,
+                    style = style.copy(fontSize = fontSize * 0.72f),
+                    color = Color.Unspecified,
+                    modifier =
+                        Modifier.graphicsLayer {
+                            translationY = (1f - arrive) * risePx * 0.8f
+                        },
+                )
             }
         }
     }
@@ -535,27 +534,24 @@ private fun StageShipWord(
         label = "ShipWordCurrent",
     )
     val fontSizePx = with(density) { fontSize.toPx() }
-    val windowPad = with(density) { fontSize.toDp() } * 0.3f
-    Box(modifier = Modifier.clipToBounds().padding(vertical = windowPad)) {
-        Text(
-            text = word.text,
-            style =
-                stageWordStyle(fontSize, textShadow).copy(
-                    brush = stageWordBrush(textColor, lerp(accentColor, Color.White, 0.3f), accentColor, arrive, current, arrive),
-                    shadow = stageWordGlow(textShadow, accentColor, current, fontSizePx),
-                ),
-            color = Color.Unspecified,
-            maxLines = 1,
-            softWrap = false,
-            modifier =
-                Modifier.graphicsLayer {
-                    val lift = 1.02f + 0.08f * current
-                    scaleX = lift
-                    scaleY = lift
-                    translationY = (1f - arrive) * fontSizePx * 1.5f
-                },
-        )
-    }
+    Text(
+        text = word.text,
+        style =
+            stageWordStyle(fontSize, textShadow).copy(
+                brush = stageWordBrush(textColor, lerp(accentColor, Color.White, 0.3f), accentColor, arrive, current, arrive),
+                shadow = stageWordGlow(textShadow, accentColor, current, fontSizePx),
+            ),
+        color = Color.Unspecified,
+        maxLines = 1,
+        softWrap = false,
+        modifier =
+            Modifier.graphicsLayer {
+                val lift = 1.02f + 0.08f * current
+                scaleX = lift
+                scaleY = lift
+                translationY = (1f - arrive) * fontSizePx * 0.3f
+            },
+    )
 }
 
 private val CodeStringGreen = Color(0xFF7EE787)
@@ -1121,6 +1117,9 @@ internal fun stageWordStyle(
 ): TextStyle =
     TextStyle(
         fontSize = fontSize,
+        // Explicit line height: the row-pitch maths in stageLayoutFits() assumes it, and
+        // platform-default leading differs between iOS and Android.
+        lineHeight = fontSize * 1.18f,
         fontWeight = FontWeight.Black,
         letterSpacing = (-0.02).sp,
         shadow = shadow,
@@ -1165,7 +1164,7 @@ internal fun stageLayoutFits(
     fontPx: Float,
     maxWidthPx: Float,
     maxHeightPx: Float,
-): Boolean = rows.all { it.widthPx <= maxWidthPx } && rows.size * fontPx * 1.12f <= maxHeightPx
+): Boolean = rows.all { it.widthPx <= maxWidthPx } && rows.size * fontPx * 1.3f <= maxHeightPx
 
 internal fun wrapStageWords(
     words: List<StageWord>,

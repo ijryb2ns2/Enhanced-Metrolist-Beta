@@ -57,11 +57,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -104,6 +107,7 @@ import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.min
 import kotlin.random.Random
 
 /**
@@ -233,18 +237,44 @@ internal fun LyricsStageScreen(
             if (motionBackground != null) {
                 val driftXPx = with(density) { 10.dp.toPx() }
                 val driftYPx = with(density) { 6.dp.toPx() }
+                // Poster-fit: a centred, mildly over-scanned square of the artwork instead of an
+                // aspect-fill close-up that zooms a square cover several times on wide screens.
+                // The edges feather into the stage backdrop so the cover reads as a whole.
+                val posterSide = min(maxWidth, maxHeight) * 1.18f
                 Box(
                     modifier =
                         Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                scaleX = 1.06f
-                                scaleY = 1.06f
                                 translationX = drift * driftXPx
                                 translationY = -drift * driftYPx
                             },
+                    contentAlignment = Alignment.Center,
                 ) {
-                    motionBackground(Modifier.fillMaxSize())
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(posterSide)
+                                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                                .drawWithContent {
+                                    drawContent()
+                                    drawRect(
+                                        brush =
+                                            Brush.radialGradient(
+                                                colorStops =
+                                                    arrayOf(
+                                                        0.7f to Color.Black,
+                                                        1f to Color.Transparent,
+                                                    ),
+                                                center = Offset(size.width / 2f, size.height / 2f),
+                                                radius = min(size.width, size.height) / 2f,
+                                            ),
+                                        blendMode = BlendMode.DstIn,
+                                    )
+                                },
+                    ) {
+                        motionBackground(Modifier.fillMaxSize())
+                    }
                 }
             }
             Box(
@@ -344,7 +374,7 @@ internal fun LyricsStageScreen(
                             accentColor = accent,
                             onAccentColor = onAccentColor,
                             maxWidth = stageWidth,
-                            maxHeight = (stageHeight - 56.dp).coerceAtLeast(96.dp),
+                            maxHeight = (stageHeight - 24.dp).coerceAtLeast(96.dp),
                             textShadow = textShadow,
                         )
                     }
