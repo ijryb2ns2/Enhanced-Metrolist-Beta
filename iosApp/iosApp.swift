@@ -570,9 +570,11 @@ private final class IosNowPlayingAnimatedArtworkHost: NSObject, IosNowPlayingAni
         if fm.fileExists(atPath: cropURL.path),
            let attrs = try? fm.attributesOfItem(atPath: cropURL.path),
            let size = attrs[.size] as? NSNumber,
-           size.int64Value > 0,
-           await matchesVideoAspectRatio(fileURL: cropURL, targetAspectRatio: targetAspectRatio) {
-            return cropURL
+           size.int64Value > 0 {
+            if await matchesVideoAspectRatio(fileURL: cropURL, targetAspectRatio: targetAspectRatio) {
+                return cropURL
+            }
+            try? fm.removeItem(at: cropURL)
         }
 
         let asset = AVURLAsset(url: fileURL)
