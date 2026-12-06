@@ -221,6 +221,7 @@ import com.metrolist.shared.utils.isPullToRefreshSupported
 import com.metrolist.shared.utils.monthlyAudienceText
 import com.metrolist.shared.utils.parseAudienceCount
 import com.metrolist.shared.utils.withoutPlaybackCountLabel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -495,6 +496,14 @@ private fun ArtistScreenContent(
             }
 
         val heroActionsActive = (isMedium || isWide) && !isPlaceholder
+        // The action row stays out of the picture at rest; tapping the hero reveals it briefly.
+        var heroActionsVisible by remember { mutableStateOf(false) }
+        LaunchedEffect(heroActionsVisible) {
+            if (heroActionsVisible) {
+                delay(4_000)
+                heroActionsVisible = false
+            }
+        }
         val titleBottom = remember { mutableFloatStateOf(Float.POSITIVE_INFINITY) }
         val surface = MaterialTheme.colorScheme.surface
         val headerTop = contentPadding.calculateTopPadding()
@@ -506,7 +515,7 @@ private fun ArtistScreenContent(
             headerVideoLayer = headerVideoLayer,
             wordmark = if (heroActionsActive) artist.displayTitle else null,
             heroActions =
-                if (heroActionsActive) {
+                if (heroActionsActive && heroActionsVisible) {
                     {
                         ArtistHeroActionRow(
                             onAboutClick = onAboutClick,
@@ -520,13 +529,19 @@ private fun ArtistScreenContent(
                     null
                 },
             modifier =
-                Modifier.padding(top = headerTop).fillMaxWidth().height(headerImageHeight).clipToBounds().then(
-                    if (isPlaceholder && artist.banner == null && artist.thumbnail == null) {
-                        Modifier.loadingShimmer().background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    } else {
-                        Modifier
-                    },
-                ),
+                Modifier
+                    .padding(top = headerTop)
+                    .fillMaxWidth()
+                    .height(headerImageHeight)
+                    .clipToBounds()
+                    .clickable(interactionSource = null, indication = null) { heroActionsVisible = !heroActionsVisible }
+                    .then(
+                        if (isPlaceholder && artist.banner == null && artist.thumbnail == null) {
+                            Modifier.loadingShimmer().background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        } else {
+                            Modifier
+                        },
+                    ),
         )
         DragScrollableColumn(
             state = listState,

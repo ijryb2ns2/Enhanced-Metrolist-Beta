@@ -426,12 +426,21 @@ internal fun MobileArtistScreen(
             withTimeoutOrNull(10_000) {
                 var found: SongItem? = null
                 while (found == null) {
-                    found =
-                        latestPage.value
+                    val currentPage = latestPage.value
+                    // Mirror the artist UI: section title hints mark video shelves even when the
+                    // shelf mixes typed and untyped songs, which strict isVideoShelf() rejects.
+                    val shelf =
+                        currentPage
                             ?.sections
-                            ?.values
-                            ?.firstOrNull { it.isVideoShelf() }
-                            ?.firstOrNull() as? SongItem
+                            ?.entries
+                            ?.firstOrNull { (title, items) ->
+                                title in currentPage.videoSections || items.isVideoShelf()
+                            }?.value
+                    found =
+                        shelf
+                            ?.filterIsInstance<SongItem>()
+                            ?.firstOrNull { it.isVideoSong }
+                            ?: shelf?.filterIsInstance<SongItem>()?.firstOrNull()
                     if (found == null) delay(300)
                 }
                 found

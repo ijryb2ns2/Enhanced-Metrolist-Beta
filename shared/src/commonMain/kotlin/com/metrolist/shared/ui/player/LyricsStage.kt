@@ -520,16 +520,6 @@ private fun StageControlCluster(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (canSeek) {
-                StageCircleButton(
-                    icon = MetrolistIcons.Outlined.Replay,
-                    overlayText = "15",
-                    contentDescription = stringResource(Res.string.skip_back_15),
-                    size = circle,
-                    iconSize = glyph,
-                    onClick = { viewModel.seekToPosition((viewModel.currentPositionMs() - 15_000L).coerceAtLeast(0L)) },
-                )
-            }
             StageCircleButton(
                 icon = MetrolistIcons.Rounded.SkipPrevious,
                 contentDescription = stringResource(Res.string.previous),
@@ -567,68 +557,8 @@ private fun StageControlCluster(
                 enabled = canControlPlayback,
                 onClick = { viewModel.next() },
             )
-            if (canSeek) {
-                StageCircleButton(
-                    icon = MetrolistIcons.Outlined.Replay,
-                    iconModifier = Modifier.graphicsLayer { rotationY = 180f },
-                    overlayText = "15",
-                    contentDescription = stringResource(Res.string.skip_forward_15),
-                    size = circle,
-                    iconSize = glyph,
-                    onClick = { viewModel.seekToPosition(viewModel.currentPositionMs() + 15_000L) },
-                )
-            }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            StageCircleButton(
-                icon = MetrolistIcons.Outlined.Palette,
-                contentDescription = stringResource(Res.string.lyrics_stage_style),
-                size = circle,
-                iconSize = glyph,
-                tint = accentColor,
-                onClick = { Settings.shared.lyricsStageStyle = (Settings.shared.lyricsStageStyle + 1) % StageStyle.entries.size },
-            )
-            if (onShowAutoMixEditor != null) {
-                StageCircleButton(
-                    icon = MetrolistIcons.Outlined.AutoAwesome,
-                    contentDescription = stringResource(Res.string.automix),
-                    size = circle,
-                    iconSize = glyph,
-                    tint = accentColor,
-                    onClick = onShowAutoMixEditor,
-                )
-            }
-            StageCircleButton(
-                icon = MetrolistIcons.Outlined.LightMode,
-                contentDescription = stringResource(Res.string.ambient_glow),
-                size = circle,
-                iconSize = glyph,
-                tint = if (Settings.shared.ambientGlowEnabled) accentColor else Color.White,
-                active = Settings.shared.ambientGlowEnabled,
-                onClick = { Settings.shared.ambientGlowEnabled = !Settings.shared.ambientGlowEnabled },
-            )
-            StagePillButton(
-                label = stringResource(Res.string.settings),
-                onClick = onShowPlayerMenu,
-                height = circle,
-            )
-            if (onToggleVideo != null) {
-                StageCircleButton(
-                    icon = if (videoModeActive) MetrolistIcons.Outlined.Headphones else MetrolistIcons.Outlined.SmartDisplay,
-                    contentDescription =
-                        stringResource(if (videoModeActive) Res.string.switch_to_audio else Res.string.switch_to_video),
-                    size = circle,
-                    iconSize = glyph,
-                    onClick = onToggleVideo,
-                )
-            }
-            StageCircleButton(
-                icon = MetrolistIcons.AutoMirrored.Filled.QueueMusic,
-                contentDescription = stringResource(Res.string.queue),
-                size = circle,
-                iconSize = glyph,
-                onClick = onOpenQueue,
-            )
             StageCircleButton(
                 icon = MetrolistIcons.Default.Close,
                 contentDescription = stringResource(Res.string.close),
