@@ -780,6 +780,7 @@ fun YTListItem(
     compactSongSubtitle: Boolean = false,
     contentPadding: PaddingValues = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
     onAlbumPlay: (() -> Unit)? = null,
+    titleMaxLines: Int? = null,
 ) {
     val displayedSong = (item as? SongItem)?.let { SongMetadataState.displayed(it) }
     val pageArtwork = rememberAlbumArtworkSource(item, onClick)
@@ -868,7 +869,7 @@ fun YTListItem(
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
                 color = contentColor,
-                maxLines = if (item is SongItem && !item.isPodcast && Settings.shared.multilineSongTitles) 3 else 1,
+                maxLines = titleMaxLines ?: if (item is SongItem && !item.isPodcast && Settings.shared.multilineSongTitles) 3 else 1,
             )
 
             Row(

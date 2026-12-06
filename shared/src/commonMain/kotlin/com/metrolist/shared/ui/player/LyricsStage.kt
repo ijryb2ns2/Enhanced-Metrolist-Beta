@@ -252,7 +252,7 @@ internal fun LyricsStageScreen(
                 // Poster-fit: a centred, mildly over-scanned square of the artwork instead of an
                 // aspect-fill close-up that zooms a square cover several times on wide screens.
                 // The edges feather into the stage backdrop so the cover reads as a whole.
-                val posterSide = min(maxWidth, maxHeight) * 1.18f
+                val posterSide = minOf(maxWidth, maxHeight) * 1.18f
                 Box(
                     modifier =
                         Modifier
