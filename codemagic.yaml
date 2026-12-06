@@ -2,7 +2,7 @@ workflows:
   ios-unsigned-ipa:
     name: Metrolist iOS Unsigned IPA
     when:
-      branching:
+      branch:
         include:
           - main
           - arena/ae4fbed3-enhanced-metrolist-beta
