@@ -1,11 +1,6 @@
 workflows:
   ios-unsigned-ipa:
     name: Metrolist iOS Unsigned IPA
-    when:
-      branch:
-        include:
-          - main
-          - arena/ae4fbed3-enhanced-metrolist-beta
     max_build_duration: 90
     instance_type: mac_mini_m2
     environment:
