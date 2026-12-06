@@ -588,6 +588,7 @@ class AnimatedArtworkService internal constructor(
                                     cacheKey = cacheKey,
                                     sharedAlbumCacheKey = sharedAlbumCacheKey,
                                     generation = generation,
+                                    effectiveResolution = effectiveResolution,
                                 )
                             } finally {
                                 inFlightMutex.withLock {
@@ -608,6 +609,7 @@ class AnimatedArtworkService internal constructor(
         cacheKey: String,
         sharedAlbumCacheKey: String?,
         generation: Long,
+        effectiveResolution: AnimatedCoverResolution,
     ): AnimatedCoverResult? {
         val allowNegativeCache = !album.isNullOrBlank()
 
