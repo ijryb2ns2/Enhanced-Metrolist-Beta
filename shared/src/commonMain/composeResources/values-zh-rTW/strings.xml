@@ -792,7 +792,6 @@
     <string name="mono_white">白</string>
     <string name="artist_hero_preview_desc">開啟藝人頁時以全螢幕播放該藝人熱門曲目的 Spotify Canvas（循環，右上 X 關閉）；沒有 Canvas 時改播官方 MV 的副歌精華</string>
     <string name="artist_hero_mv_seconds">MV 精華時長</string>
-    <string name="artist_hero_pick_title">選擇頂部預覽片段</string>
     <string name="artist_hero_pick_auto">自動（第一個可用）</string>
     <string name="artist_hero_pick_row">藝人與片段</string>
     <string name="artist_hero_pick_row_desc">先選一位藝人，再指定打開他的頁面時要全螢幕播放哪個 MV 或 Spotify Canvas</string>
