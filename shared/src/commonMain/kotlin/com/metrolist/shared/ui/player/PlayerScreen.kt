@@ -1897,25 +1897,8 @@ fun PlayerScreen(
                                     ?.average()
                                     ?.toFloat() ?: 0.08f
                             }
-                        // Swapping tracks empties `lyrics` a frame or two before `isLyricsLoading`
-                        // flips back on; without a grace window the stage collapses to the normal
-                        // player for a frame and snaps straight back. Hold it through the gap and
-                        // show the stage's own loading indicator meanwhile.
-                        val lyricsStageEligible = uiState.isLyricsLoading || LyricsUtils.hasPlaybackTiming(uiState.lyrics)
-                        var lyricsStageHeld by remember { mutableStateOf(false) }
-                        LaunchedEffect(lyricsStageEligible) {
-                            if (lyricsStageEligible) {
-                                lyricsStageHeld = true
-                            } else if (lyricsStageHeld) {
-                                delay(LYRICS_STAGE_HOLD_MS)
-                                lyricsStageHeld = false
-                            }
-                        }
-                        val showLyricsStage =
-                            lyricsStageRequested &&
-                                !showVideoTheater &&
-                                !isInPipMode &&
-                                (lyricsStageEligible || lyricsStageHeld)
+                        // The stage is the only lyrics experience now; unsynced lyrics render in caption mode.
+                        val showLyricsStage = lyricsStageRequested && !showVideoTheater && !isInPipMode
                         if (showLyricsStage) {
                             val stageCanvasLayer =
                                 remember(
@@ -1947,7 +1930,7 @@ fun PlayerScreen(
                                 lyrics = uiState.lyrics,
                                 backdropUrl = currentSong?.displayThumbnail,
                                 timingOffsetMs = uiState.lyricsOffsetMs,
-                                isLoading = uiState.isLyricsLoading || (lyricsStageHeld && !lyricsStageEligible),
+                                isLoading = uiState.isLyricsLoading,
                                 isPlaying = isPlaying,
                                 duration = duration,
                                 songId = currentSong?.id,
@@ -3644,5 +3627,3 @@ private fun SongItem.toTransitionSongUiModel(
         canvasState = preloaded?.canvasState ?: CanvasArtworkState.NOT_REQUESTED,
         pendingCanvasSources = preloaded?.pendingCanvasSources.orEmpty(),
     )
-
-private const val LYRICS_STAGE_HOLD_MS = 900L

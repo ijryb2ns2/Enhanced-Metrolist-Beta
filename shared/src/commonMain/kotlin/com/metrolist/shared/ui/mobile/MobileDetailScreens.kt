@@ -58,12 +58,10 @@ import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.error
 import com.metrolist.shared.generated.resources.error_occurred
 import com.metrolist.shared.generated.resources.more_options
-import com.metrolist.shared.generated.resources.mute
 import com.metrolist.shared.generated.resources.playlist_removed_from_youtube
 import com.metrolist.shared.generated.resources.retry
 import com.metrolist.shared.generated.resources.unable_to_load_podcast
 import com.metrolist.shared.generated.resources.unable_to_update_podcast
-import com.metrolist.shared.generated.resources.unmute
 import com.metrolist.shared.model.AlbumItem
 import com.metrolist.shared.model.AlbumPage
 import com.metrolist.shared.model.ArtistItem
@@ -382,12 +380,7 @@ internal fun MobileArtistScreen(
     val heroPreviewEnabled by Settings.shared::artistHeroVideoPreview
     var previewPhase by remember(artistId) { mutableIntStateOf(0) }
     val latestPage = rememberUpdatedState(page)
-    var previewMuted by remember(artistId) { mutableStateOf(false) }
     var previewBaseVolume by remember { mutableFloatStateOf(1f) }
-    LaunchedEffect(previewMuted, previewPhase) {
-        val muteSession = previewSession ?: return@LaunchedEffect
-        if (previewPhase != 0) muteSession.setVolume(if (previewMuted) 0f else previewBaseVolume)
-    }
     val previewAlpha by
         animateFloatAsState(
             if (previewPhase == 2) 0f else 1f,
@@ -414,29 +407,33 @@ internal fun MobileArtistScreen(
         if (session.currentSong.value?.id == video.id) return@LaunchedEffect
         previewBaseVolume = session.volume.value
         val baseVolume = previewBaseVolume
+        playbackController.play(video, listOf(video))
+        session.setVideoMode(true)
+        val started =
+            withTimeoutOrNull(8_000) {
+                var ok = false
+                while (!ok) {
+                    ok = session.isPlaying.value && session.currentSong.value?.id == video.id
+                    if (!ok) delay(200)
+                }
+                true
+            } != null
+        // Only take over the screen once the MV is actually rolling: a failed start must never flash.
+        if (!started) {
+            session.setVideoMode(false)
+            session.setVolume(baseVolume)
+            return@LaunchedEffect
+        }
         previewPhase = 1
         try {
-            playbackController.play(video, listOf(video))
-            session.setVideoMode(true)
-            val started =
-                withTimeoutOrNull(8_000) {
-                    var ok = false
-                    while (!ok) {
-                        ok = session.isPlaying.value && session.currentSong.value?.id == video.id
-                        if (!ok) delay(200)
-                    }
-                    true
-                } != null
-            if (started) {
-                val durationSec = video.duration ?: (session.duration.value / 1000).takeIf { it > 0 } ?: 0L
-                val chorusMs = (durationSec * 35 / 100).coerceIn(20, 75) * 1000
-                session.seekTo(chorusMs)
-                delay(22_000)
-                previewPhase = 2
-                repeat(14) { step ->
-                    delay(200)
-                    session.setVolume(baseVolume * (1f - (step + 1) / 14f))
-                }
+            val durationSec = video.duration ?: (session.duration.value / 1000).takeIf { it > 0 } ?: 0L
+            val chorusMs = (durationSec * 35 / 100).coerceIn(20, 75) * 1000
+            session.seekTo(chorusMs)
+            delay(25_000)
+            previewPhase = 2
+            repeat(14) { step ->
+                delay(200)
+                session.setVolume(baseVolume * (1f - (step + 1) / 14f))
             }
         } finally {
             if (session.isPlaying.value && session.currentSong.value?.id == video.id) session.togglePlayPause()
@@ -533,63 +530,15 @@ internal fun MobileArtistScreen(
             modifier = modifier.fillMaxSize(),
         )
         if (previewPhase != 0) {
-            BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { alpha = previewAlpha }) {
-                // Phones get an edge-to-edge cinema; tablets/landscape get a centred 16:9 rounded card over a dim scrim.
-                val introCompact = maxWidth.widthBreakpoint < AdaptiveWidthBreakpoint.MEDIUM
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(if (introCompact) Color.Black else Color.Black.copy(alpha = 0.78f)),
-                ) {
-                    if (introCompact) {
-                        MobileMusicVideoSurface(
-                            modifier = Modifier.fillMaxSize(),
-                            cornerRadius = 0.dp,
-                            fillContainer = true,
-                            showControls = false,
-                            onFullscreenClick = null,
-                        )
-                    } else {
-                        Box(
-                            Modifier
-                                .align(Alignment.Center)
-                                .widthIn(max = 920.dp)
-                                .fillMaxWidth()
-                                .padding(horizontal = 40.dp)
-                                .aspectRatio(16f / 9f),
-                        ) {
-                            MobileMusicVideoSurface(
-                                modifier = Modifier.fillMaxSize(),
-                                cornerRadius = 24.dp,
-                                fillContainer = true,
-                                showControls = false,
-                                onFullscreenClick = null,
-                            )
-                        }
-                    }
-                    IconButton(
-                        onClick = { previewMuted = !previewMuted },
-                        modifier =
-                            Modifier
-                                .align(Alignment.TopStart)
-                                .windowInsetsPadding(WindowInsets.statusBars)
-                                .padding(8.dp)
-                                .size(44.dp),
-                        shapes = IconButtonDefaults.shapes(),
-                    ) {
-                        Icon(
-                            imageVector =
-                                if (previewMuted) {
-                                    MetrolistIcons.AutoMirrored.Filled.VolumeOff
-                                } else {
-                                    MetrolistIcons.AutoMirrored.Filled.VolumeUp
-                                },
-                            contentDescription = stringResource(if (previewMuted) Res.string.unmute else Res.string.mute),
-                            tint = Color.White,
-                            modifier = Modifier.size(24.dp),
-                        )
-                    }
-                }
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = previewAlpha }.background(Color.Black)) {
+                // Reference: the chorus teaser owns the whole screen, edge to edge, with no controls at all.
+                MobileMusicVideoSurface(
+                    modifier = Modifier.fillMaxSize(),
+                    cornerRadius = 0.dp,
+                    fillContainer = true,
+                    showControls = false,
+                    onFullscreenClick = null,
+                )
             }
         }
     }

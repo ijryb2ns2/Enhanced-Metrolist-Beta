@@ -461,6 +461,12 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                         description = stringResource(Res.string.appearance_floating_top_bar_description),
                         checked = settings.floatingTopBar,
                     ) { settings.floatingTopBar = it }
+                    switch(
+                        id = "hideTopPillBar",
+                        title = stringResource(Res.string.hide_top_pill_bar),
+                        description = stringResource(Res.string.hide_top_pill_bar_desc),
+                        checked = settings.hideTopPillBar,
+                    ) { settings.hideTopPillBar = it }
                 }
                 if (host.platform == SettingsPlatform.ANDROID) {
                     switch(
@@ -579,10 +585,10 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
     }
 
     if (SettingsPageId.PLAYER_STYLE in host.availablePages) {
+        // Single Apple Music-style cover presentation; the legacy shape choices are gone.
         val thumbnailChoices =
             listOf(
-                SettingsChoice(PlayerThumbnailStyle.COMPACT.name, stringResource(Res.string.compact_rounded)),
-                SettingsChoice(PlayerThumbnailStyle.FULLSCREEN.name, stringResource(Res.string.full_screen)),
+                SettingsChoice(PlayerThumbnailStyle.COMPACT.name, stringResource(Res.string.apple_music_mode)),
             )
         val selectedThumbnailStyle =
             settings.playerThumbnailStyle.takeIf { style -> thumbnailChoices.any { it.id == style.name } }

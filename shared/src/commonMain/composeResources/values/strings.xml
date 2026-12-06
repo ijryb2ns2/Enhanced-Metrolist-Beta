@@ -6010,4 +6010,7 @@
     <string name="skip_forward_15">Forward 15 seconds</string>
     <string name="album_unfold_enter">Collection unfold entrance</string>
     <string name="album_unfold_enter_desc">Opening an album, playlist or artist grows its picture to the centre, then unfolds the page out of it</string>
+    <string name="apple_music_mode">Apple Music mode</string>
+    <string name="hide_top_pill_bar">Hide top navigation bar</string>
+    <string name="hide_top_pill_bar_desc">Frees the top of the screen for artwork. Tap the top edge to bring the Home, Search and Library bar back.</string>
 </resources>

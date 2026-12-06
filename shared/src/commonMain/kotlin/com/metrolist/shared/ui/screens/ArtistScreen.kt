@@ -484,8 +484,8 @@ private fun ArtistScreenContent(
         val headerImageHeight =
             when {
                 squareHeader -> minOf(maxWidth, maxHeight * 0.6f)
-                isIpad || isWide -> minOf(maxHeight * 0.48f, 380.dp).coerceAtLeast(300.dp)
-                else -> minOf(maxHeight * 0.48f, 360.dp)
+                isIpad || isWide -> minOf(maxHeight * 0.62f, 560.dp).coerceAtLeast(340.dp)
+                else -> minOf(maxHeight * 0.55f, 420.dp)
             }
         val actionSize =
             when {
@@ -640,7 +640,10 @@ private fun ArtistScreenContent(
         if (onBackClick != null || barMenuClick != null || onRefreshClick != null) {
             val appBarBottom = remember { mutableFloatStateOf(0f) }
             val showAppBar by remember(listState) {
-                derivedStateOf { listState.firstVisibleItemIndex > 0 || titleBottom.floatValue <= appBarBottom.floatValue }
+                derivedStateOf {
+                    listState.firstVisibleItemIndex > 0 ||
+                        (!heroActionsActive && titleBottom.floatValue <= appBarBottom.floatValue)
+                }
             }
             LaunchedEffect(showAppBar) { onAppBarVisibleChange(showAppBar) }
             val progress by animateFloatAsState(if (showAppBar) 1f else 0f, MaterialTheme.motionScheme.fastEffectsSpec())

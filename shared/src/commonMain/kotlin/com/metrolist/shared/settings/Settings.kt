@@ -134,6 +134,7 @@ import com.metrolist.shared.constants.HideNonMusicalVideosKey
 import com.metrolist.shared.constants.HidePlaylistRecommendationsKey
 import com.metrolist.shared.constants.HideRecentSearchesKey
 import com.metrolist.shared.constants.HideShortSongsKey
+import com.metrolist.shared.constants.HideTopPillBarKey
 import com.metrolist.shared.constants.HistoryPlaylistsEnabledKey
 import com.metrolist.shared.constants.IosCustomFontFileKey
 import com.metrolist.shared.constants.IosCustomFontNameKey
@@ -581,6 +582,7 @@ class Settings(
     var activeLyricsAboveArtwork by preference(ActiveLyricsAboveArtworkKey, false)
     var lyricsActiveByRealTiming by preference(LyricsActiveByRealTimingKey, false)
     var lyricsProgressiveBlur by preference(LyricsProgressiveBlurKey, false)
+    var hideTopPillBar by preference(HideTopPillBarKey, false)
     var lyricsStageEnabled by preference(LyricsStageEnabledKey, true)
     var lyricsStageMotionBackground by preference(LyricsStageMotionBackgroundKey, true)
     var lyricsStageStyle by preference(LyricsStageStyleKey, 2)

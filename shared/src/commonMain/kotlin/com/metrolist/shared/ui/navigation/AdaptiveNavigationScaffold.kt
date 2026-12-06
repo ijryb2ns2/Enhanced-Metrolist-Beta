@@ -99,6 +99,7 @@ import com.metrolist.shared.constants.WideNavigationRailExpandedWidth
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.drag_to_reorder_x
 import com.metrolist.shared.generated.resources.expand_sidebar
+import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.haptics.HapticEvent
 import com.metrolist.shared.ui.haptics.rememberMetrolistHaptics
 import com.metrolist.shared.ui.icons.MetrolistIcons
@@ -449,17 +450,40 @@ fun <T> AdaptiveNavigationScaffold(
                         }
                     }
                     if (topPillBar) {
-                        Box(
-                            Modifier
-                                .align(Alignment.TopCenter)
-                                .windowInsetsPadding(WindowInsets.statusBars)
-                                .padding(top = 8.dp),
+                        val autoHidePill = Settings.shared.hideTopPillBar
+                        var pillVisible by remember { mutableStateOf(!Settings.shared.hideTopPillBar) }
+                        LaunchedEffect(autoHidePill) { pillVisible = !autoHidePill }
+                        AnimatedVisibility(
+                            visible = pillVisible,
+                            enter = fadeIn() + expandVertically(),
+                            exit = fadeOut() + shrinkVertically(),
+                            modifier = Modifier.align(Alignment.TopCenter),
                         ) {
-                            TopPillNavigation(
-                                items = visibleItems,
-                                selectedKey = selectedKey,
-                                onSelect = onSelect,
-                                itemModifier = itemModifier,
+                            Box(
+                                Modifier
+                                    .windowInsetsPadding(WindowInsets.statusBars)
+                                    .padding(top = 8.dp),
+                            ) {
+                                TopPillNavigation(
+                                    items = visibleItems,
+                                    selectedKey = selectedKey,
+                                    onSelect = { key ->
+                                        onSelect(key)
+                                        if (autoHidePill) pillVisible = false
+                                    },
+                                    itemModifier = itemModifier,
+                                )
+                            }
+                        }
+                        if (autoHidePill && !pillVisible) {
+                            // Re-trigger: tapping the bare top edge brings the bar back.
+                            Box(
+                                Modifier
+                                    .align(Alignment.TopCenter)
+                                    .windowInsetsPadding(WindowInsets.statusBars)
+                                    .fillMaxWidth()
+                                    .height(44.dp)
+                                    .clickable(interactionSource = null, indication = null) { pillVisible = true },
                             )
                         }
                     }
