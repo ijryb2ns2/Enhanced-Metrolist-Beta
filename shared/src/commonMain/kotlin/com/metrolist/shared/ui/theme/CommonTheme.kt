@@ -18,11 +18,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
 import coil3.BitmapImage
+import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
+import coil3.request.Scale
 import coil3.request.SuccessResult
 import com.materialkolor.PaletteStyle
 import com.materialkolor.dynamiccolor.ColorSpec
@@ -311,7 +315,58 @@ fun rememberArtworkSeedColor(url: String?): Color? {
                     val bitmap = (result?.image as? BitmapImage)?.bitmap
                     withContext(Dispatchers.Default) { bitmap?.let(ThemeColorExtractor()::extractSeedColor) }
                 }.getOrNull()
-            }
+            } ?: url?.let { sampledSeedColor(context, it) }
     }
     return color
 }
+
+private val seedFallbackCache = mutableMapOf<String, Color>()
+
+/**
+ * Sampled stand-in seed color for devices where the platform artwork-colors pipeline comes back
+ * empty - without it the whole app sits on the plain default seed while a song plays.
+ */
+private suspend fun sampledSeedColor(
+    context: PlatformContext,
+    url: String,
+): Color? =
+    withContext(Dispatchers.IO) {
+        seedFallbackCache[url]?.let { return@withContext it }
+        val picked =
+            runCatching {
+                val request =
+                    ImageRequest
+                        .Builder(context)
+                        .data(url)
+                        .size(64, 64)
+                        .scale(Scale.FIT)
+                        .build()
+                val result = SingletonImageLoader.get(context).execute(request) as? SuccessResult
+                val bitmap = result?.image?.toImageBitmap() ?: return@runCatching null
+                val pixels = bitmap.toPixelMap()
+                if (pixels.width < 4 || pixels.height < 4) return@runCatching null
+                val stepX = maxOf(1, pixels.width / 8)
+                val stepY = maxOf(1, pixels.height / 8)
+                var best: Color? = null
+                var bestScore = -1f
+                var y = 0
+                while (y < pixels.height) {
+                    var x = 0
+                    while (x < pixels.width) {
+                        val c = pixels[x, y]
+                        val max = maxOf(c.red, c.green, c.blue)
+                        val min = minOf(c.red, c.green, c.blue)
+                        val saturation = if (max < 0.001f) 0f else (max - min) / max
+                        val score = saturation * c.luminance().coerceIn(0.12f, 0.9f)
+                        if (score > bestScore) {
+                            bestScore = score
+                            best = c
+                        }
+                        x += stepX
+                    }
+                    y += stepY
+                }
+                best
+            }.getOrNull()
+        picked?.also { seedFallbackCache[url] = it }
+    }
