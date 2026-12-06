@@ -24,6 +24,7 @@ import coil3.request.ImageRequest
 import com.metrolist.shared.playback.LocalPlayerSession
 import com.metrolist.shared.ui.components.images.AsyncImage
 import com.metrolist.shared.viewmodels.PlayerViewModel.PlayerUiState
+import com.metrolist.shared.viewmodels.PlayerViewModel.QueueItemUiModel
 import kotlinx.coroutines.launch
 
 internal val LocalPlayerArtworkPrefetchUrls = compositionLocalOf { emptyList<String>() }
@@ -49,6 +50,9 @@ internal fun PlayerUiState.hasPreviousTrack(): Boolean = currentQueueIndex in 0 
 
 // Preview URLs are best-effort; URL deduplication for prefetching lives in artworkPrefetchRequests.
 internal fun PlayerUiState.nextArtworkUrl(): String? = nextQueueIndex()?.let { queueItems[it].thumbnail?.takeIf(String::isNotBlank) }
+
+// The metadata hand-off needs the very same "next track" the artwork overlay glides in.
+internal fun PlayerUiState.autoMixNextMetadata(): QueueItemUiModel? = nextQueueIndex()?.let { queueItems.getOrNull(it) }
 
 internal fun PlayerUiState.previousArtworkUrl(): String? =
     previousQueueIndex()?.let { queueItems[it].thumbnail?.takeIf(String::isNotBlank) }

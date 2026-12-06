@@ -329,6 +329,7 @@ internal fun TabletPlayerContent(
         val sectionGap = if (compactHeight) 10.dp else 16.dp
         val metaHeight = if (compactHeight) TabletPlayerCompactMetaHeight else TabletPlayerMetaHeight
         val metaActionSize = if (compactHeight) 40.dp else 44.dp
+        val autoMixHandoff = rememberAutoMixMetadataHandoff(uiState)
         val titleStyle =
             if (compactHeight) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium
         val artistStyle =
@@ -545,43 +546,69 @@ internal fun TabletPlayerContent(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = displaySong?.title ?: stringResource(Res.string.unknown),
-                                            style = titleStyle,
-                                            fontWeight = FontWeight.Bold,
-                                            color = textBackgroundColor,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier =
-                                                Modifier
-                                                    .fillMaxWidth()
-                                                    .clipToBounds()
-                                                    .clickable(enabled = displaySong?.albumId != null) {
-                                                        displaySong?.albumId?.let(onNavigateToAlbum)
-                                                    }.then(
-                                                        displaySong?.let { song ->
-                                                            rememberTrackMarquee(
-                                                                trackId = song.id,
-                                                                enabled = LocalPlayerContentActive.current,
-                                                                initialDelayMillis = 3000L,
-                                                            )
-                                                        } ?: Modifier,
-                                                    ),
-                                        )
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        Column(modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = autoMixHandoff.outgoingAlpha }) {
+                                            Text(
+                                                text = displaySong?.title ?: stringResource(Res.string.unknown),
+                                                style = titleStyle,
+                                                fontWeight = FontWeight.Bold,
+                                                color = textBackgroundColor,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier =
+                                                    Modifier
+                                                        .fillMaxWidth()
+                                                        .clipToBounds()
+                                                        .clickable(enabled = displaySong?.albumId != null) {
+                                                            displaySong?.albumId?.let(onNavigateToAlbum)
+                                                        }.then(
+                                                            displaySong?.let { song ->
+                                                                rememberTrackMarquee(
+                                                                    trackId = song.id,
+                                                                    enabled = LocalPlayerContentActive.current,
+                                                                    initialDelayMillis = 3000L,
+                                                                )
+                                                            } ?: Modifier,
+                                                        ),
+                                            )
 
-                                        Spacer(modifier = Modifier.height(2.dp))
+                                            Spacer(modifier = Modifier.height(2.dp))
 
-                                        PlayerArtistLine(
-                                            artists = displaySong?.artists,
-                                            onNavigateToArtist = onNavigateToArtist,
-                                            iterations = if (LocalPlayerContentActive.current) 1 else 0,
-                                            style = artistStyle,
-                                            color = textBackgroundColor.copy(alpha = 0.72f),
-                                            centered = false,
-                                            modifier = Modifier.fillMaxWidth(),
-                                        )
+                                            PlayerArtistLine(
+                                                artists = displaySong?.artists,
+                                                onNavigateToArtist = onNavigateToArtist,
+                                                iterations = if (LocalPlayerContentActive.current) 1 else 0,
+                                                style = artistStyle,
+                                                color = textBackgroundColor.copy(alpha = 0.72f),
+                                                centered = false,
+                                                modifier = Modifier.fillMaxWidth(),
+                                            )
+                                        }
+                                        if (autoMixHandoff.hasIncoming) {
+                                            Column(
+                                                modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = autoMixHandoff.incomingAlpha },
+                                            ) {
+                                                Text(
+                                                    text = autoMixHandoff.incomingTitle.orEmpty(),
+                                                    style = titleStyle,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = textBackgroundColor,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                Spacer(modifier = Modifier.height(2.dp))
+                                                Text(
+                                                    text = autoMixHandoff.incomingArtists.orEmpty(),
+                                                    style = artistStyle,
+                                                    color = textBackgroundColor.copy(alpha = 0.72f),
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
                                     }
 
                                     Spacer(modifier = Modifier.width(4.dp))
@@ -1300,6 +1327,7 @@ internal fun LandscapePlayerContent(
 ) {
     val repeatMode = uiState.repeatMode
     val isShuffleOn = uiState.isShuffleOn
+    val autoMixHandoff = rememberAutoMixMetadataHandoff(uiState)
     val isTv = LocalIsTv.current
     val isAppleMobile = LocalAppDeviceType.current.isAppleMobile
     val artworkBehindControls =
@@ -1828,53 +1856,87 @@ internal fun LandscapePlayerContent(
                                         Spacer(modifier = Modifier.width(12.dp))
                                     }
                                 }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = displaySong?.title ?: stringResource(Res.string.unknown),
-                                        style =
-                                            if (compactHeight) {
-                                                MaterialTheme.typography.titleLarge
-                                            } else {
-                                                MaterialTheme.typography.headlineSmall
-                                            },
-                                        color = controlsColor,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier =
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .clipToBounds()
-                                                .clickable(enabled = displaySong?.albumId != null) {
-                                                    displaySong?.albumId?.let(onNavigateToAlbum)
-                                                }.then(
-                                                    displaySong?.let { song ->
-                                                        rememberTrackMarquee(
-                                                            trackId = song.id,
-                                                            enabled = LocalPlayerContentActive.current,
-                                                            initialDelayMillis = 3000L,
+                                Box(modifier = Modifier.weight(1f)) {
+                                    Column(modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = autoMixHandoff.outgoingAlpha }) {
+                                        Text(
+                                            text = displaySong?.title ?: stringResource(Res.string.unknown),
+                                            style =
+                                                if (compactHeight) {
+                                                    MaterialTheme.typography.titleLarge
+                                                } else {
+                                                    MaterialTheme.typography.headlineSmall
+                                                },
+                                            color = controlsColor,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier =
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .clipToBounds()
+                                                    .clickable(enabled = displaySong?.albumId != null) {
+                                                        displaySong?.albumId?.let(onNavigateToAlbum)
+                                                    }.then(
+                                                        displaySong?.let { song ->
+                                                            rememberTrackMarquee(
+                                                                trackId = song.id,
+                                                                enabled = LocalPlayerContentActive.current,
+                                                                initialDelayMillis = 3000L,
+                                                            )
+                                                        } ?: Modifier,
+                                                    ),
+                                        )
+                                        PlayerArtistLine(
+                                            artists = displaySong?.artists,
+                                            onNavigateToArtist = onNavigateToArtist,
+                                            iterations = if (LocalPlayerContentActive.current) 1 else 0,
+                                            style =
+                                                if (compactHeight) {
+                                                    MaterialTheme.typography.bodyMedium
+                                                } else {
+                                                    MaterialTheme.typography.bodyLarge.copy(
+                                                        fontSize = 18.sp,
+                                                    )
+                                                },
+                                            color = controlsColor.copy(alpha = 0.9f),
+                                            modifier =
+                                                Modifier
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .padding(vertical = 4.dp),
+                                        )
+                                    }
+                                    if (autoMixHandoff.hasIncoming) {
+                                        Column(modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = autoMixHandoff.incomingAlpha }) {
+                                            Text(
+                                                text = autoMixHandoff.incomingTitle.orEmpty(),
+                                                style =
+                                                    if (compactHeight) {
+                                                        MaterialTheme.typography.titleLarge
+                                                    } else {
+                                                        MaterialTheme.typography.headlineSmall
+                                                    },
+                                                color = controlsColor,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = autoMixHandoff.incomingArtists.orEmpty(),
+                                                style =
+                                                    if (compactHeight) {
+                                                        MaterialTheme.typography.bodyMedium
+                                                    } else {
+                                                        MaterialTheme.typography.bodyLarge.copy(
+                                                            fontSize = 18.sp,
                                                         )
-                                                    } ?: Modifier,
-                                                ),
-                                    )
-                                    PlayerArtistLine(
-                                        artists = displaySong?.artists,
-                                        onNavigateToArtist = onNavigateToArtist,
-                                        iterations = if (LocalPlayerContentActive.current) 1 else 0,
-                                        style =
-                                            if (compactHeight) {
-                                                MaterialTheme.typography.bodyMedium
-                                            } else {
-                                                MaterialTheme.typography.bodyLarge.copy(
-                                                    fontSize = 18.sp,
-                                                )
-                                            },
-                                        color = controlsColor.copy(alpha = 0.9f),
-                                        modifier =
-                                            Modifier
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .padding(vertical = 4.dp),
-                                    )
+                                                    },
+                                                color = controlsColor.copy(alpha = 0.9f),
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
                                 }
 
                                 Spacer(modifier = Modifier.width(12.dp))

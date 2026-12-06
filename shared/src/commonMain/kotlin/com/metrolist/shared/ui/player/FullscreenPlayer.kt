@@ -491,6 +491,7 @@ private fun FullscreenControlsOverlay(
 
     val isPlaybackLoading by viewModel.isPlaybackLoading.collectWhilePlayerActive()
     val contentActive = LocalPlayerContentActive.current
+    val autoMixHandoff = rememberAutoMixMetadataHandoff(uiState)
     LaunchedEffect(isPlaying, isPlaybackLoading, visible, remoteInteractionVersion, contentActive) {
         if (isPlaying && !isPlaybackLoading && visible && contentActive) {
             delay(5000.milliseconds)
@@ -587,21 +588,42 @@ private fun FullscreenControlsOverlay(
 
                     Spacer(modifier = Modifier.width(16.dp))
 
-                    Column {
-                        Text(
-                            text = displaySong?.title ?: stringResource(Res.string.unknown),
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            maxLines = 1,
-                        )
-                        PlayerArtistLine(
-                            artists = displaySong?.artists,
-                            onNavigateToArtist = onNavigateToArtist,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color.White.copy(alpha = 0.7f),
-                            iterations = 0,
-                        )
+                    Box {
+                        Column(Modifier.graphicsLayer { alpha = autoMixHandoff.outgoingAlpha }) {
+                            Text(
+                                text = displaySong?.title ?: stringResource(Res.string.unknown),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1,
+                            )
+                            PlayerArtistLine(
+                                artists = displaySong?.artists,
+                                onNavigateToArtist = onNavigateToArtist,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color.White.copy(alpha = 0.7f),
+                                iterations = 0,
+                            )
+                        }
+                        if (autoMixHandoff.hasIncoming) {
+                            Column(Modifier.graphicsLayer { alpha = autoMixHandoff.incomingAlpha }) {
+                                Text(
+                                    text = autoMixHandoff.incomingTitle.orEmpty(),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = autoMixHandoff.incomingArtists.orEmpty(),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = Color.White.copy(alpha = 0.7f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -1027,6 +1049,8 @@ private fun AppleStyleSplitControls(
     val chipBackground = contentColor.copy(alpha = 0.08f)
     val accent = MaterialTheme.colorScheme.primary
     val onAccent = MaterialTheme.colorScheme.onPrimary
+    val metadataUiState by viewModel.uiState.collectAsState()
+    val autoMixHandoff = rememberAutoMixMetadataHandoff(metadataUiState)
     Box(Modifier.fillMaxSize()) {
         // Sheet-style drag handle: tapping it dismisses the fullscreen player.
         Box(
@@ -1070,22 +1094,43 @@ private fun AppleStyleSplitControls(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = displaySong?.title ?: stringResource(Res.string.unknown),
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = contentColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    PlayerArtistLine(
-                        artists = displaySong?.artists,
-                        onNavigateToArtist = onNavigateToArtist,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = mutedColor,
-                        iterations = 0,
-                    )
+                Box(Modifier.weight(1f)) {
+                    Column(Modifier.fillMaxWidth().graphicsLayer { alpha = autoMixHandoff.outgoingAlpha }) {
+                        Text(
+                            text = displaySong?.title ?: stringResource(Res.string.unknown),
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = contentColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        PlayerArtistLine(
+                            artists = displaySong?.artists,
+                            onNavigateToArtist = onNavigateToArtist,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = mutedColor,
+                            iterations = 0,
+                        )
+                    }
+                    if (autoMixHandoff.hasIncoming) {
+                        Column(Modifier.fillMaxWidth().graphicsLayer { alpha = autoMixHandoff.incomingAlpha }) {
+                            Text(
+                                text = autoMixHandoff.incomingTitle.orEmpty(),
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = contentColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = autoMixHandoff.incomingArtists.orEmpty(),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = mutedColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
                 PlayerCircleButton(onClick = onToggleLike, background = chipBackground) {
                     Icon(
