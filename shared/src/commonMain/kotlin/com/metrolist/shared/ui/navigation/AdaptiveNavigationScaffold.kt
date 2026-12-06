@@ -936,6 +936,7 @@ private fun PillBarVisibility(
         visible = visible,
         enter = fadeIn() + expandVertically(),
         exit = fadeOut() + shrinkVertically(),
-        content = content,
-    )
+    ) {
+        content()
+    }
 }
