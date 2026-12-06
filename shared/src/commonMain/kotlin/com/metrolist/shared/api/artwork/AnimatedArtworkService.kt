@@ -517,16 +517,19 @@ class AnimatedArtworkService internal constructor(
         album: String? = null,
         explicit: Boolean? = null,
         includeTallVariant: Boolean = true,
+        resolution: AnimatedCoverResolution? = null,
     ): AnimatedCoverResult? {
         if (title.length > MAX_METADATA_CHARS || artist.length > MAX_METADATA_CHARS || (album?.length ?: 0) > MAX_METADATA_CHARS) {
             return null
         }
         if (!Settings.shared.enableAnimatedCovers || !Settings.shared.isAnimatedArtworkAllowedOnNetwork()) return null
+        // Callers that present the artwork full-bleed (artist hero) ask for ORIGINAL explicitly.
+        val effectiveResolution = resolution ?: Settings.shared.animatedCoverResolution
 
         cacheLoadJob.join()
 
         val artworkExplicitness = resolveArtworkExplicitness(album, explicit)
-        val fullCacheKey = buildCacheKey(title, artist, album, artworkExplicitness)
+        val fullCacheKey = buildCacheKey(title, artist, album, artworkExplicitness, effectiveResolution)
         val cacheKey = if (includeTallVariant) fullCacheKey else "$fullCacheKey|square"
         val sharedAlbumCacheKey =
             buildSharedAlbumCacheKey(artist, album)?.let { base ->
@@ -626,7 +629,10 @@ class AnimatedArtworkService internal constructor(
         try {
             YtLogger.d(TAG, "Fetching animated artwork")
 
-            val country = Settings.shared.lastResolvedContentCountry.lowercase().ifBlank { "us" }
+            val country =
+                Settings.shared.lastResolvedContentCountry
+                    .lowercase()
+                    .ifBlank { "us" }
             // Obtain dev token first if already cached (0ms), otherwise fetch token + iTunes candidates in parallel.
             val cachedToken =
                 tokenMutex.withLock {
@@ -679,7 +685,7 @@ class AnimatedArtworkService internal constructor(
             }
 
             suspend fun resolveMotionVideos(motionVideo: MotionVideos): AnimatedCoverResult? {
-                val resolution = Settings.shared.animatedCoverResolution
+                val resolution = effectiveResolution
                 val (mp4Url, tallResult) =
                     coroutineScope {
                         val squareDeferred =
@@ -700,7 +706,7 @@ class AnimatedArtworkService internal constructor(
                                     !includeTallVariant -> Result.success(null)
                                     motionVideo.tallUrl == null -> Result.success(null)
                                     motionVideo.tallUrl == motionVideo.url -> Result.success(null)
-                                    else -> resolveTallVariant(motionVideo.tallUrl)
+                                    else -> resolveTallVariant(motionVideo.tallUrl, effectiveResolution)
                                 }
                             }
                         squareDeferred.await() to tallDeferred.await()
@@ -760,12 +766,13 @@ class AnimatedArtworkService internal constructor(
                 for (batch in collectionIds.chunked(PARALLEL_CANDIDATE_BATCH_SIZE)) {
                     val motionBatch =
                         coroutineScope {
-                            batch.map { collectionId ->
-                                async {
-                                    fetchMotionVideo(collectionId, token, country)
-                                        ?: if (country != "us") fetchMotionVideo(collectionId, token, "us") else null
-                                }
-                            }.awaitAll()
+                            batch
+                                .map { collectionId ->
+                                    async {
+                                        fetchMotionVideo(collectionId, token, country)
+                                            ?: if (country != "us") fetchMotionVideo(collectionId, token, "us") else null
+                                    }
+                                }.awaitAll()
                         }
                     for (motionVideo in motionBatch) {
                         if (motionVideo == null) continue
@@ -855,6 +862,7 @@ class AnimatedArtworkService internal constructor(
         artist: String,
         album: String?,
         explicit: Boolean? = null,
+        resolution: AnimatedCoverResolution = Settings.shared.animatedCoverResolution,
     ): String {
         val cleanArtist = escapeCacheComponent(artist.lowercase().trim())
         val cleanAlbum = normalizeAlbumOrNull(album)
@@ -878,7 +886,7 @@ class AnimatedArtworkService internal constructor(
                 }
             }
         val explicitKey = explicit?.let { if (it) "|E" else "|C" }.orEmpty()
-        return "$CACHE_KEY_VERSION|$key$explicitKey|R${Settings.shared.animatedCoverResolution.name}" +
+        return "$CACHE_KEY_VERSION|$key$explicitKey|R${resolution.name}" +
             "|C${Settings.shared.lastResolvedContentCountry}"
     }
 
@@ -1656,7 +1664,12 @@ class AnimatedArtworkService internal constructor(
 
             // 1. Check matching albums directly from search results (editorialVideo may be inline,
             //    or may require a direct /albums/{id}?extend=editorialVideo probe on edition siblings like Deluxe).
-            val albums = results["albums"]?.jsonObject?.get("data")?.jsonArray.orEmpty()
+            val albums =
+                results["albums"]
+                    ?.jsonObject
+                    ?.get("data")
+                    ?.jsonArray
+                    .orEmpty()
             var editionSiblingHit: MotionVideos? = null
             val exactAlbumProbeIds = LinkedHashSet<Long>()
             val siblingAlbumProbeIds = LinkedHashSet<Long>()
@@ -1703,7 +1716,12 @@ class AnimatedArtworkService internal constructor(
 
             // 2. Check matching songs (some releases attach editorialVideo directly, otherwise resolve album
             //    via song relationships.albums.data[0].id or song albumName).
-            val songs = results["songs"]?.jsonObject?.get("data")?.jsonArray.orEmpty()
+            val songs =
+                results["songs"]
+                    ?.jsonObject
+                    ?.get("data")
+                    ?.jsonArray
+                    .orEmpty()
             var fallbackAlbumName: String? = null
             val relatedAlbumIds = LinkedHashSet<Long>()
             for (item in songs) {
@@ -1725,11 +1743,14 @@ class AnimatedArtworkService internal constructor(
                 if (songAlbum != null && !compilationAlbumPattern.containsMatchIn(songAlbum)) {
                     if (fallbackAlbumName == null) fallbackAlbumName = songAlbum
                     val relAlbumId =
-                        ((((songObj["relationships"] as? JsonObject)
-                            ?.get("albums") as? JsonObject)
-                            ?.get("data") as? JsonArray)
-                            ?.firstOrNull() as? JsonObject)
-                            ?.get("id")
+                        (
+                            (
+                                (
+                                    (songObj["relationships"] as? JsonObject)
+                                        ?.get("albums") as? JsonObject
+                                )?.get("data") as? JsonArray
+                            )?.firstOrNull() as? JsonObject
+                        )?.get("id")
                             ?.let { it as? JsonPrimitive }
                             ?.content
                             ?.toLongOrNull()
@@ -1832,10 +1853,13 @@ class AnimatedArtworkService internal constructor(
         return null
     }
 
-    private suspend fun resolveTallVariant(masterUrl: String?): Result<String?> {
+    private suspend fun resolveTallVariant(
+        masterUrl: String?,
+        resolution: AnimatedCoverResolution = Settings.shared.animatedCoverResolution,
+    ): Result<String?> {
         masterUrl ?: return Result.success(null)
         return try {
-            Result.success(resolveBestVariant(masterUrl, Settings.shared.animatedCoverResolution)?.takeIf { isTrustedArtworkUrl(it) })
+            Result.success(resolveBestVariant(masterUrl, resolution)?.takeIf { isTrustedArtworkUrl(it) })
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
             Result.failure(e)
@@ -1942,7 +1966,10 @@ class AnimatedArtworkService internal constructor(
             }
 
             val selected = bestVariant ?: fallbackVariant ?: return null
-            YtLogger.d(TAG, "Selected HLS variant: tier=${if (bestVariant != null) bestTier else fallbackTier}, pixels=${if (bestVariant != null) bestPixels else fallbackPixels}")
+            YtLogger.d(
+                TAG,
+                "Selected HLS variant: tier=${if (bestVariant != null) bestTier else fallbackTier}, pixels=${if (bestVariant != null) bestPixels else fallbackPixels}",
+            )
             return selected
         } catch (e: TimeoutCancellationException) {
             YtLogger.w(TAG, "M3U8 request timed out")

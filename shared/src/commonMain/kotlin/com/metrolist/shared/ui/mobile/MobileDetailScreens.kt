@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.metrolist.shared.api.PlaylistNotFoundException
+import com.metrolist.shared.api.artwork.AnimatedArtworkService
 import com.metrolist.shared.api.playlistSongs
 import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.db.cacheRemotePlaylist
@@ -94,11 +95,13 @@ import com.metrolist.shared.playlist.PlaylistChanges
 import com.metrolist.shared.playlist.addSongToStoredPlaylist
 import com.metrolist.shared.playlist.moveSongInStoredPlaylist
 import com.metrolist.shared.playlist.removeSongsFromStoredPlaylist
+import com.metrolist.shared.settings.AnimatedCoverResolution
 import com.metrolist.shared.settings.BlockedContent
 import com.metrolist.shared.settings.SavedPlaylistSongSorting
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.state.AlbumLikeState
 import com.metrolist.shared.state.AlbumLikeToggleAlreadyInProgressException
+import com.metrolist.shared.state.GlobalYouTube
 import com.metrolist.shared.state.GlobalYouTubeRepository
 import com.metrolist.shared.state.PodcastLibrary
 import com.metrolist.shared.state.SongLikeState
@@ -119,6 +122,7 @@ import com.metrolist.shared.ui.navigation.navigationPopupSource
 import com.metrolist.shared.ui.navigation.widthBreakpoint
 import com.metrolist.shared.ui.playback.PlaybackController
 import com.metrolist.shared.ui.playback.listState
+import com.metrolist.shared.ui.player.AnimatedCoverVideo
 import com.metrolist.shared.ui.screens.AboutArtistContent
 import com.metrolist.shared.ui.screens.AlbumContent
 import com.metrolist.shared.ui.screens.ArtistScreen
@@ -146,6 +150,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.stringResource
+import org.koin.mp.KoinPlatform
 import kotlin.time.TimeSource
 
 private const val DETAIL_LOADING_SPINNER_DELAY_MS = 400L
@@ -399,100 +404,58 @@ internal fun MobileArtistScreen(
                 .distinctBy { it.id }
         }
 
-    // Apple-style artist hero teaser: play the chorus of the artist's most popular MV, then fade out.
-    val previewSession = LocalPlayerSession.current
+    // Artist hero highlight: loop the Spotify Canvas of one of the artist's top tracks inside the
+    // hero picture. Artists without a canvas show nothing at all, and playback is never touched.
     val heroPreviewEnabled by Settings.shared::artistHeroVideoPreview
-    var previewPhase by remember(artistId) { mutableIntStateOf(0) }
-    val latestPage = rememberUpdatedState(page)
-    var previewBaseVolume by remember { mutableFloatStateOf(1f) }
-    var previewMuted by remember(artistId) { mutableStateOf(false) }
-    var teaserControls by remember { mutableStateOf(false) }
-    val previewSkipSignals = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
-    LaunchedEffect(previewPhase) {
-        if (previewPhase == 0) teaserControls = false
-    }
-    LaunchedEffect(previewMuted, previewPhase) {
-        val muteSession = previewSession ?: return@LaunchedEffect
-        if (previewPhase != 0) muteSession.setVolume(if (previewMuted) 0f else previewBaseVolume)
-    }
-    val previewAlpha by
-        animateFloatAsState(
-            if (previewPhase == 2) 0f else 1f,
-            animationSpec = tween(2_800),
-            label = "heroPreviewAlpha",
-        )
-    LaunchedEffect(artistId, heroPreviewEnabled) {
-        if (!heroPreviewEnabled) return@LaunchedEffect
-        val session = previewSession ?: return@LaunchedEffect
-        val video =
-            withTimeoutOrNull(10_000) {
-                var found: SongItem? = null
-                while (found == null) {
-                    val currentPage = latestPage.value
-                    // Mirror the artist UI: section title hints mark video shelves even when the
-                    // shelf mixes typed and untyped songs, which strict isVideoShelf() rejects.
-                    val shelf =
-                        currentPage
-                            ?.sections
-                            ?.entries
-                            ?.firstOrNull { (title, items) ->
-                                title in currentPage.videoSections || items.isVideoShelf()
-                            }?.value
-                    found =
-                        shelf
-                            ?.filterIsInstance<SongItem>()
-                            ?.firstOrNull { it.isVideoSong }
-                            ?: shelf?.filterIsInstance<SongItem>()?.firstOrNull()
-                            ?: currentPage
-                                ?.sections
-                                ?.values
-                                ?.flatten()
-                                ?.filterIsInstance<SongItem>()
-                                ?.let { songs ->
-                                    songs.firstOrNull { it.isOfficialMusicVideo }
-                                        ?: songs.firstOrNull { it.isVideoSong }
-                                }
-                    if (found == null) delay(300)
-                }
-                found
-            } ?: return@LaunchedEffect
-        if (session.currentSong.value?.id == video.id) return@LaunchedEffect
-        previewBaseVolume = session.volume.value
-        val baseVolume = previewBaseVolume
-        playbackController.play(video, listOf(video))
-        session.setVideoMode(true)
-        val started =
-            withTimeoutOrNull(8_000) {
-                var ok = false
-                while (!ok) {
-                    ok = session.isPlaying.value && session.currentSong.value?.id == video.id
-                    if (!ok) delay(200)
-                }
-                true
-            } != null
-        // Only take over the screen once the MV is actually rolling: a failed start must never flash.
-        if (!started) {
-            session.setVideoMode(false)
-            session.setVolume(baseVolume)
-            return@LaunchedEffect
+    val heroCanvasService =
+        remember {
+            KoinPlatform.getKoinOrNull()?.getOrNull<AnimatedArtworkService>()
+                ?: AnimatedArtworkService(GlobalYouTube.client)
         }
-        previewPhase = 1
-        try {
-            val durationSec = video.duration ?: (session.duration.value / 1000).takeIf { it > 0 } ?: 0L
-            val chorusMs = (durationSec * 35 / 100).coerceIn(20, 75) * 1000
-            session.seekTo(chorusMs)
-            // Hidden skip control: the tap-revealed button ends the highlight early.
-            withTimeoutOrNull(25_000) { previewSkipSignals.first() }
-            previewPhase = 2
-            repeat(14) { step ->
-                delay(200)
-                session.setVolume(baseVolume * (1f - (step + 1) / 14f))
+    var heroCanvasUrl by remember(artistId) { mutableStateOf<String?>(null) }
+    var heroCanvasReady by remember(artistId) { mutableStateOf(false) }
+    var heroCanvasFailed by remember(artistId) { mutableStateOf(false) }
+    val heroCanvasAlpha by
+        animateFloatAsState(
+            if (heroCanvasReady) 1f else 0f,
+            animationSpec = tween(600),
+            label = "heroCanvasAlpha",
+        )
+    val latestPage = rememberUpdatedState(page)
+    LaunchedEffect(artistId, heroPreviewEnabled) {
+        heroCanvasUrl = null
+        heroCanvasReady = false
+        heroCanvasFailed = false
+        if (!heroPreviewEnabled) return@LaunchedEffect
+        val artistName = artist?.title ?: fallbackTitle ?: return@LaunchedEffect
+        withTimeoutOrNull(15_000) {
+            var songs: List<SongItem> = emptyList()
+            while (songs.isEmpty()) {
+                songs =
+                    latestPage.value
+                        ?.sections
+                        ?.values
+                        ?.flatten()
+                        ?.filterIsInstance<SongItem>()
+                        ?.distinctBy { it.id }
+                        .orEmpty()
+                if (songs.isEmpty()) delay(300)
             }
-        } finally {
-            if (session.isPlaying.value && session.currentSong.value?.id == video.id) session.togglePlayPause()
-            session.setVolume(baseVolume)
-            session.setVideoMode(false)
-            previewPhase = 0
+            for (song in songs.take(10)) {
+                val result =
+                    heroCanvasService.fetchAnimatedCover(
+                        title = song.title,
+                        artist = artistName,
+                        album = song.album?.name,
+                        explicit = song.isExplicit,
+                        resolution = AnimatedCoverResolution.ORIGINAL,
+                    )
+                val url = result?.url?.takeIf(String::isNotBlank)
+                if (url != null) {
+                    heroCanvasUrl = url
+                    return@withTimeoutOrNull
+                }
+            }
         }
     }
 
@@ -579,72 +542,23 @@ internal fun MobileArtistScreen(
             onMixClick = {
                 allSongs.firstOrNull { !it.isUnavailable }?.let { playbackController.startRadio(it) }
             },
+            headerVideoLayer =
+                heroCanvasUrl
+                    ?.takeUnless { heroCanvasFailed }
+                    ?.let { url ->
+                        { heroModifier: Modifier ->
+                            AnimatedCoverVideo(
+                                url = url,
+                                playing = true,
+                                onReadyChanged = { heroCanvasReady = it },
+                                onError = { heroCanvasFailed = true },
+                                modifier = heroModifier.graphicsLayer { alpha = heroCanvasAlpha },
+                            )
+                        }
+                    },
             contentPadding = PaddingValues(bottom = 88.dp),
             modifier = modifier.fillMaxSize(),
         )
-        if (previewPhase != 0) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { alpha = previewAlpha }
-                    .background(Color.Black)
-                    .clickable(interactionSource = null, indication = null) { teaserControls = !teaserControls },
-            ) {
-                // Reference: the chorus teaser owns the whole screen; its controls stay hidden until tapped.
-                MobileMusicVideoSurface(
-                    modifier = Modifier.fillMaxSize(),
-                    cornerRadius = 0.dp,
-                    fillContainer = true,
-                    showControls = false,
-                    onFullscreenClick = null,
-                )
-                if (teaserControls) {
-                    IconButton(
-                        onClick = { previewMuted = !previewMuted },
-                        modifier =
-                            Modifier
-                                .align(Alignment.TopStart)
-                                .windowInsetsPadding(WindowInsets.statusBars)
-                                .padding(8.dp)
-                                .size(44.dp),
-                        shapes = IconButtonDefaults.shapes(),
-                    ) {
-                        Icon(
-                            imageVector =
-                                if (previewMuted) {
-                                    MetrolistIcons.AutoMirrored.Filled.VolumeOff
-                                } else {
-                                    MetrolistIcons.AutoMirrored.Filled.VolumeUp
-                                },
-                            contentDescription = stringResource(if (previewMuted) Res.string.unmute else Res.string.mute),
-                            tint = Color.White,
-                            modifier = Modifier.size(24.dp),
-                        )
-                    }
-                    IconButton(
-                        onClick = { previewSkipSignals.tryEmit(Unit) },
-                        modifier =
-                            Modifier
-                                .align(Alignment.TopEnd)
-                                .windowInsetsPadding(WindowInsets.statusBars)
-                                .padding(8.dp)
-                                .size(44.dp),
-                        shapes = IconButtonDefaults.shapes(),
-                    ) {
-                        Icon(
-                            imageVector = MetrolistIcons.Default.Close,
-                            contentDescription = stringResource(Res.string.close),
-                            tint = Color.White,
-                            modifier = Modifier.size(24.dp),
-                        )
-                    }
-                    LaunchedEffect(Unit) {
-                        delay(3_000)
-                        teaserControls = false
-                    }
-                }
-            }
-        }
     }
 }
 
