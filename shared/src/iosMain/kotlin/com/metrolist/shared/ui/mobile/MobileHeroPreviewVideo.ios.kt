@@ -32,10 +32,69 @@ import platform.UIKit.UIApplicationWillResignActiveNotification
 import platform.UIKit.UIColor
 import platform.UIKit.UIView
 
+private data class PrewarmedHeroPreview(
+    val stream: HeroPreviewStream,
+    val startMs: Long,
+    val player: IosMusicVideoSurfacePlayer,
+)
+
+private var prewarmedHeroPreview: PrewarmedHeroPreview? = null
+
 internal actual suspend fun resolveHeroPreviewStream(
     controller: PlaybackController,
     song: SongItem,
 ): HeroPreviewStream? = (controller as? IosPlaybackController)?.resolveHeroPreviewStream(song)
+
+internal actual fun prewarmHeroPreview(
+    stream: HeroPreviewStream,
+    startMs: Long,
+) {
+    val targetMs = startMs.coerceAtLeast(0L)
+    val existing = prewarmedHeroPreview
+    if (existing != null && existing.stream == stream) {
+        existing.player.prepareStandaloneAt(targetMs)
+        return
+    }
+    releasePrewarmedHeroPreview()
+    val player =
+        IosMusicVideoSurfacePlayer(
+            url = stream.url,
+            headers = stream.headers,
+            withAudio = true,
+            audioUrl = stream.audioUrl,
+            startMuted = true,
+        )
+    player.setForeground(UIApplication.sharedApplication.applicationState == UIApplicationState.UIApplicationStateActive)
+    player.setFillContainer(true)
+    player.prepareStandaloneAt(targetMs)
+    prewarmedHeroPreview = PrewarmedHeroPreview(stream = stream, startMs = targetMs, player = player)
+}
+
+internal actual fun releasePrewarmedHeroPreview() {
+    val existing = prewarmedHeroPreview ?: return
+    prewarmedHeroPreview = null
+    existing.player.close()
+}
+
+private fun acquireHeroPreviewPlayer(
+    stream: HeroPreviewStream,
+    audioEnabled: Boolean,
+): IosMusicVideoSurfacePlayer {
+    val existing = prewarmedHeroPreview
+    if (existing != null && existing.stream == stream) {
+        prewarmedHeroPreview = null
+        existing.player.setStandaloneAudioEnabled(audioEnabled)
+        return existing.player
+    }
+    releasePrewarmedHeroPreview()
+    return IosMusicVideoSurfacePlayer(
+        url = stream.url,
+        headers = stream.headers,
+        withAudio = true,
+        audioUrl = stream.audioUrl,
+        startMuted = !audioEnabled,
+    )
+}
 
 @OptIn(ExperimentalForeignApi::class)
 @Composable
@@ -48,24 +107,23 @@ internal actual fun MobileHeroPreviewVideo(
     onFailed: () -> Unit,
     endMs: Long?,
     onEnded: () -> Unit,
+    audioEnabled: Boolean,
+    allowSurfaceMount: Boolean,
 ) {
-    // The surface player ships muted (the session owns audio there); this preview is standalone,
-    // so it asks for its own audio track (plus companion audioUrl when only split adaptive exists).
+    // Adopt any player already prewarmed right after resolveHeroPreviewStream hit, avoiding a
+    // second asset fetch/seek cycle while staying muted until the caller reveals frame 1.
     val video =
         remember(stream) {
-            IosMusicVideoSurfacePlayer(
-                url = stream.url,
-                headers = stream.headers,
-                withAudio = true,
-                audioUrl = stream.audioUrl,
-            )
+            acquireHeroPreviewPlayer(stream = stream, audioEnabled = audioEnabled)
         }
     var foreground by remember {
         mutableStateOf(UIApplication.sharedApplication.applicationState == UIApplicationState.UIApplicationStateActive)
     }
-    val latestStartMs by rememberUpdatedState(startMs)
+    var surfaceReady by remember(video) { mutableStateOf(false) }
+    var playbackStarted by remember(video) { mutableStateOf(false) }
     val latestEndMs by rememberUpdatedState(endMs)
     val latestPlaying by rememberUpdatedState(playing)
+    val latestAllowSurfaceMount by rememberUpdatedState(allowSurfaceMount)
     val latestOnReady by rememberUpdatedState(onReadyChanged)
     val latestOnFailed by rememberUpdatedState(onFailed)
     val latestOnEnded by rememberUpdatedState(onEnded)
@@ -89,76 +147,108 @@ internal actual fun MobileHeroPreviewVideo(
         }
     }
     LaunchedEffect(video) { video.setFillContainer(true) }
-    LaunchedEffect(video, foreground) {
-        var appliedStartMs: Long? = null
+    LaunchedEffect(video, audioEnabled) { video.setStandaloneAudioEnabled(audioEnabled) }
+    LaunchedEffect(video, startMs) {
+        val targetStartMs = startMs.coerceAtLeast(0L)
+        surfaceReady = false
+        playbackStarted = false
+        latestOnReady(false)
+        video.prepareStandaloneAt(targetStartMs)
         var readyReported = false
         while (isActive) {
             if (video.hasFailed() || video.driftRecoveryFailed) {
                 latestOnFailed()
                 break
             }
-            val targetStartMs = latestStartMs.coerceAtLeast(0L)
-            if (video.ready && appliedStartMs != targetStartMs) {
-                appliedStartMs = targetStartMs
-                video.startStandaloneAt(targetStartMs, latestPlaying && foreground)
-            } else if (appliedStartMs != null) {
-                val clipEndMs = latestEndMs
-                val currentMs = video.currentPositionMs()
-                val reachedTrimEnd =
-                    clipEndMs != null &&
-                        latestPlaying &&
-                        foreground &&
-                        !video.isStandaloneSeeking &&
-                        currentMs != null &&
-                        currentMs >= clipEndMs
-                if (video.ended || reachedTrimEnd) {
-                    video.setStandalonePlaying(false)
-                    latestOnEnded()
-                    break
+            video.pollStandalonePreparation()
+            if (!surfaceReady && video.standaloneSurfaceReady) {
+                surfaceReady = true
+            }
+            val surfaceMounted = surfaceReady && latestAllowSurfaceMount
+            if (surfaceMounted) {
+                val shouldPlay = latestPlaying && foreground
+                if (!playbackStarted) {
+                    playbackStarted = true
+                    video.setStandalonePlaying(shouldPlay)
+                } else {
+                    val clipEndMs = latestEndMs
+                    val currentMs = video.currentPositionMs()
+                    val reachedTrimEnd =
+                        clipEndMs != null &&
+                            shouldPlay &&
+                            !video.isStandaloneSeeking &&
+                            currentMs != null &&
+                            currentMs >= clipEndMs
+                    if (video.ended || reachedTrimEnd) {
+                        video.setStandalonePlaying(false)
+                        latestOnEnded()
+                        break
+                    }
+                    video.setStandalonePlaying(shouldPlay)
                 }
-                video.setStandalonePlaying(latestPlaying && foreground)
+                if (!readyReported && foreground && video.firstFrameReady) {
+                    readyReported = true
+                    latestOnReady(true)
+                }
             }
-            if (video.ready && appliedStartMs != null && !video.isStandaloneSeeking && foreground && !readyReported) {
-                readyReported = true
-                latestOnReady(true)
-            }
-            delay(80)
+            delay(50)
         }
     }
     Box(modifier) {
-        key(video) {
-            UIKitView(
-                factory = {
-                    object : UIView(frame = CGRectMake(0.0, 0.0, 0.0, 0.0)) {
-                        init {
-                            backgroundColor = UIColor.blackColor
-                            clipsToBounds = true
-                            video.layer.removeFromSuperlayer()
-                            layer.addSublayer(video.layer)
-                        }
+        // Hold off mounting UIKitView until prepare + seek buffer are ready AND the Compose cover
+        // above it is fully opaque. Once mounted, keep the host view opaque black (per Compose iOS
+        // BlendMode.Clear rules) so Light Mode UIWindow never bleeds behind the cover layer.
+        if (surfaceReady && allowSurfaceMount) {
+            key(video) {
+                UIKitView(
+                    factory = {
+                        object : UIView(frame = CGRectMake(0.0, 0.0, 0.0, 0.0)) {
+                            init {
+                                opaque = true
+                                alpha = 1.0
+                                backgroundColor = UIColor.blackColor
+                                clipsToBounds = true
+                                video.layer.removeFromSuperlayer()
+                                layer.addSublayer(video.layer)
+                            }
 
-                        override fun layoutSubviews() {
-                            super.layoutSubviews()
-                            CATransaction.begin()
-                            CATransaction.setDisableActions(true)
-                            video.layer.frame = bounds
-                            CATransaction.commit()
+                            override fun didMoveToWindow() {
+                                super.didMoveToWindow()
+                                if (window != null) {
+                                    if (video.layer.superlayer != layer) {
+                                        video.layer.removeFromSuperlayer()
+                                        layer.addSublayer(video.layer)
+                                    }
+                                    CATransaction.begin()
+                                    CATransaction.setDisableActions(true)
+                                    video.layer.frame = bounds
+                                    CATransaction.commit()
+                                }
+                            }
+
+                            override fun layoutSubviews() {
+                                super.layoutSubviews()
+                                CATransaction.begin()
+                                CATransaction.setDisableActions(true)
+                                video.layer.frame = bounds
+                                CATransaction.commit()
+                            }
                         }
-                    }
-                },
-                update = { view ->
-                    if (video.layer.superlayer != view.layer) {
-                        video.layer.removeFromSuperlayer()
-                        view.layer.addSublayer(video.layer)
-                    }
-                    CATransaction.begin()
-                    CATransaction.setDisableActions(true)
-                    video.layer.frame = view.bounds
-                    CATransaction.commit()
-                },
-                modifier = Modifier.fillMaxSize(),
-                properties = UIKitInteropProperties(interactionMode = null, isNativeAccessibilityEnabled = false),
-            )
+                    },
+                    update = { view ->
+                        if (video.layer.superlayer != view.layer) {
+                            video.layer.removeFromSuperlayer()
+                            view.layer.addSublayer(video.layer)
+                        }
+                        CATransaction.begin()
+                        CATransaction.setDisableActions(true)
+                        video.layer.frame = view.bounds
+                        CATransaction.commit()
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                    properties = UIKitInteropProperties(interactionMode = null, isNativeAccessibilityEnabled = false),
+                )
+            }
         }
     }
 }

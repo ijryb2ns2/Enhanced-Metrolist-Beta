@@ -13,6 +13,13 @@ internal actual suspend fun resolveHeroPreviewStream(
     song: SongItem,
 ): HeroPreviewStream? = null
 
+internal actual fun prewarmHeroPreview(
+    stream: HeroPreviewStream,
+    startMs: Long,
+) = Unit
+
+internal actual fun releasePrewarmedHeroPreview() = Unit
+
 @Composable
 internal actual fun MobileHeroPreviewVideo(
     stream: HeroPreviewStream,
@@ -23,6 +30,8 @@ internal actual fun MobileHeroPreviewVideo(
     onFailed: () -> Unit,
     endMs: Long?,
     onEnded: () -> Unit,
+    audioEnabled: Boolean,
+    allowSurfaceMount: Boolean,
 ) {
     Box(modifier)
 }

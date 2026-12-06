@@ -22,10 +22,22 @@ internal expect suspend fun resolveHeroPreviewStream(
 ): HeroPreviewStream?
 
 /**
+ * Starts asset preparation and initial seek to [startMs] immediately after stream resolution,
+ * before the fullscreen overlay mounts a video surface.
+ */
+internal expect fun prewarmHeroPreview(
+    stream: HeroPreviewStream,
+    startMs: Long,
+)
+
+/** Disposes any unconsumed prewarmed hero preview player (e.g. on cancellation or timeout). */
+internal expect fun releasePrewarmedHeroPreview()
+
+/**
  * Plays [stream] from [startMs] (stopping at [endMs] when set) in a self-contained player with its
  * own audio. [playing] pauses the clip (the fade-out holds the last frame), [onReadyChanged]
- * reports the first rendered frame so the caller can fade the layer in without a black flash, and
- * [onEnded] fires when the trimmed range or media finishes naturally.
+ * reports when the first actual decoded video frame is ready to present, [onEnded] fires when the
+ * trimmed range or media finishes naturally, and [audioEnabled] gates audio unmuting until reveal.
  */
 @Composable
 internal expect fun MobileHeroPreviewVideo(
@@ -37,4 +49,6 @@ internal expect fun MobileHeroPreviewVideo(
     onFailed: () -> Unit,
     endMs: Long? = null,
     onEnded: () -> Unit = {},
+    audioEnabled: Boolean = true,
+    allowSurfaceMount: Boolean = true,
 )
