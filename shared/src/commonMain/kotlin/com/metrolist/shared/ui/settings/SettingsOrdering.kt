@@ -168,6 +168,7 @@ internal fun List<SettingsGroupRegistration>.prioritized(page: SettingsPageId): 
                 SettingsPageId.PLAYER_STYLE to "layout" -> {
                     listOf(
                         "playerActionsAtBottom",
+                        "artistHeroVideoPreview",
                         "playerThumbnailStyle",
                         "roundedPlayButton",
                         "immersivePlayer",

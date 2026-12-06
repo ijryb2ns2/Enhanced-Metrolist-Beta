@@ -694,6 +694,14 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                 }
                 if (host.platform != SettingsPlatform.DESKTOP) {
                     switch(
+                        id = "artistHeroVideoPreview",
+                        title = stringResource(Res.string.artist_hero_preview),
+                        description = stringResource(Res.string.artist_hero_preview_desc),
+                        checked = settings.artistHeroVideoPreview,
+                    ) { settings.artistHeroVideoPreview = it }
+                }
+                if (host.platform != SettingsPlatform.DESKTOP) {
+                    switch(
                         id = "immersivePlayer",
                         title = stringResource(Res.string.immersive_player),
                         description = stringResource(Res.string.immersive_player_description),

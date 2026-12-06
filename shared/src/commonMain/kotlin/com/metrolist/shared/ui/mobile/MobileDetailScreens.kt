@@ -2,6 +2,8 @@
 
 package com.metrolist.shared.ui.mobile
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,8 +32,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.metrolist.shared.api.PlaylistNotFoundException
@@ -62,11 +66,13 @@ import com.metrolist.shared.model.canEdit
 import com.metrolist.shared.model.filterForPlaylistSearch
 import com.metrolist.shared.model.indexOfPlaylistOccurrence
 import com.metrolist.shared.model.isReordering
+import com.metrolist.shared.model.isVideoShelf
 import com.metrolist.shared.model.playlistOccurrenceKey
 import com.metrolist.shared.model.playlistSearchIndices
 import com.metrolist.shared.model.sortedForPlaylist
 import com.metrolist.shared.model.toSongItem
 import com.metrolist.shared.model.withDownloadsPlayable
+import com.metrolist.shared.playback.LocalPlayerSession
 import com.metrolist.shared.playback.fullArtistShelfQueue
 import com.metrolist.shared.playlist.PlaylistChanges
 import com.metrolist.shared.playlist.addSongToStoredPlaylist
@@ -113,11 +119,13 @@ import com.metrolist.shared.viewmodels.artistCatalogTitles
 import com.metrolist.shared.youtube.playback.PlaybackNetworkStateStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.stringResource
 import kotlin.time.TimeSource
 
@@ -355,6 +363,59 @@ internal fun MobileArtistScreen(
                 .distinctBy { it.id }
         }
 
+    // Apple-style artist hero teaser: play the chorus of the artist's most popular MV, then fade out.
+    val previewSession = LocalPlayerSession.current
+    val heroPreviewEnabled by Settings.shared::artistHeroVideoPreview
+    var previewPhase by remember(artistId) { mutableIntStateOf(0) }
+    val previewAlpha by
+        animateFloatAsState(
+            if (previewPhase == 2) 0f else 1f,
+            animationSpec = tween(2_800),
+            label = "heroPreviewAlpha",
+        )
+    LaunchedEffect(artistId, heroPreviewEnabled) {
+        if (!heroPreviewEnabled) return@LaunchedEffect
+        val session = previewSession ?: return@LaunchedEffect
+        val video =
+            withTimeoutOrNull(10_000) {
+                snapshotFlow { page }
+                    .mapNotNull { result ->
+                        result
+                            ?.sections
+                            ?.values
+                            ?.firstOrNull { it.isVideoShelf() }
+                            ?.firstOrNull() as? SongItem
+                    }.firstOrNull { it.duration != null }
+            } ?: return@LaunchedEffect
+        if (session.currentSong.value?.id == video.id) return@LaunchedEffect
+        val baseVolume = session.volume.value
+        previewPhase = 1
+        try {
+            playbackController.play(video, listOf(video))
+            session.setVideoMode(true)
+            val started =
+                withTimeoutOrNull(8_000) {
+                    snapshotFlow { session.isPlaying.value && session.currentSong.value?.id == video.id }.first { it }
+                } != null
+            if (started) {
+                val durationSec = video.duration ?: (session.duration.value / 1000).takeIf { it > 0 } ?: 0L
+                val chorusMs = (durationSec * 35 / 100).coerceIn(20, 75) * 1000
+                session.seekTo(chorusMs)
+                delay(22_000)
+                previewPhase = 2
+                repeat(14) { step ->
+                    delay(200)
+                    session.setVolume(baseVolume * (1f - (step + 1) / 14f))
+                }
+            }
+        } finally {
+            if (session.isPlaying.value && session.currentSong.value?.id == video.id) session.togglePlayPause()
+            session.setVolume(baseVolume)
+            session.setVideoMode(false)
+            previewPhase = 0
+        }
+    }
+
     fun playArtistSongs(shuffle: Boolean) {
         scope.launch {
             val songs = GlobalYouTubeRepository.instance.getArtistSongs(artistId, page) { operationError = errorText }
@@ -380,6 +441,20 @@ internal fun MobileArtistScreen(
         artist = artist,
         artistId = artistId,
         initialArtistName = fallbackTitle,
+        headerVideoLayer =
+            if (previewPhase != 0) {
+                { heroModifier ->
+                    MobileMusicVideoSurface(
+                        modifier = heroModifier.alpha(previewAlpha),
+                        cornerRadius = 0.dp,
+                        fillContainer = true,
+                        showControls = false,
+                        onFullscreenClick = null,
+                    )
+                }
+            } else {
+                null
+            },
         sections = sections,
         sectionBrowseIds = page?.sectionBrowseIds.orEmpty(),
         isLoading = isLoading,
