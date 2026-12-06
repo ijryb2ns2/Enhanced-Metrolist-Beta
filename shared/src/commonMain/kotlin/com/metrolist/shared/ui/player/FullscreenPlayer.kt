@@ -251,7 +251,7 @@ fun FullscreenPlayerContent(
                                 .clip(RoundedCornerShape(uiEnhanced(16.dp, 28.dp)))
                                 .shadow(24.dp, RoundedCornerShape(uiEnhanced(16.dp, 28.dp)))
                                 .cyclingGlowEdge(
-                                    accent = uiState.gradientColors.firstOrNull() ?: MaterialTheme.colorScheme.primary,
+                                    accent = washColors.firstOrNull() ?: MaterialTheme.colorScheme.primary,
                                     cornerRadius = uiEnhanced(16.dp, 28.dp),
                                 ),
                         contentScale = ContentScale.Crop,
