@@ -15,6 +15,7 @@ import com.metrolist.shared.api.artwork.isEnabled
 import com.metrolist.shared.listentogether.PlaybackReadiness
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.artworkExplicitness
+import com.metrolist.shared.settings.AnimatedCoverResolution
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.state.GlobalYouTube
 import com.metrolist.shared.state.GlobalYouTubeRepository
@@ -2834,7 +2835,7 @@ class MusicPlayer internal constructor(
         val rawArtworkUrl = song.thumbnail ?: return
         val artworkUrl =
             if (rawArtworkUrl.contains("googleusercontent.com") || rawArtworkUrl.contains("ggpht.com")) {
-                rawArtworkUrl.replace(Regex("=w\\d+-h\\d+"), "=w1200-h1200")
+                rawArtworkUrl.replace(Regex("=w\\d+-h\\d+"), "=w2048-h2048")
             } else {
                 rawArtworkUrl
             }
@@ -2845,8 +2846,8 @@ class MusicPlayer internal constructor(
                     ImageRequest
                         .Builder(context)
                         .data(artworkUrl)
-                        .size(1200, 1200)
-                        .maxBitmapSize(Size(1200, 1200))
+                        .size(2048, 2048)
+                        .maxBitmapSize(Size(2048, 2048))
                         .precision(Precision.INEXACT)
                         .build()
                 val bitmap =
@@ -2864,7 +2865,7 @@ class MusicPlayer internal constructor(
                     } ?: return@launch
                 if (_currentSong.value?.id != song.id) return@launch
                 nowPlayingArtworkImage = image
-                nowPlayingArtwork = MPMediaItemArtwork(CGSizeMake(1200.0, 1200.0)) { image }
+                nowPlayingArtwork = MPMediaItemArtwork(CGSizeMake(2048.0, 2048.0)) { image }
                 updateNowPlayingInfo()
             }
     }
@@ -2931,6 +2932,9 @@ class MusicPlayer internal constructor(
                                 artist = artist,
                                 album = song.album?.name,
                                 explicit = song.artworkExplicitness,
+                                // The lock screen is the showcase surface: always take the top
+                                // variant even when the player square honors a lower setting.
+                                resolution = AnimatedCoverResolution.ORIGINAL,
                             )
                         }
                     } catch (error: CancellationException) {
