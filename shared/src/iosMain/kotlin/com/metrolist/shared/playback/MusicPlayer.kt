@@ -327,6 +327,8 @@ class MusicPlayer internal constructor(
             field = value
             _autoMixTransitioning.value = value != null
         }
+    private var cachedAutoMixPlanKey: String? = null
+    private var cachedAutoMixPlan: AutoMixPlan? = null
     private var previewAutoMixConfig: AutoMixTransitionConfig? = null
     private var previewPlan: AutoMixPlan? = null
     private var previewLeadInMs: Long = 0L
@@ -541,6 +543,7 @@ class MusicPlayer internal constructor(
                     if (!Settings.shared.crossfadeEnabled && !Settings.shared.autoMixEnabled && !isAutoMixPreviewActive) {
                         cancelActiveCrossfade()
                     }
+                    invalidateAutoMixPlanCache()
                     sampleChanges.trySend(Unit)
                 }
         }
@@ -1694,6 +1697,7 @@ class MusicPlayer internal constructor(
         crossfadeEndMs = null
         crossfadeAwaitingIncoming = false
         activeAutoMixPlan = null
+        invalidateAutoMixPlanCache()
         audioTapAutoMixDsp.value = AutoMixDeckDspState.BYPASS
         applyPlaybackVolume()
         sampleChanges.trySend(Unit)
@@ -1708,6 +1712,8 @@ class MusicPlayer internal constructor(
         // AutoMix outranks same-album gapless: the gapless toggle only applies to plain crossfade mode,
         // otherwise playing a single album would silently disable every mix during normal playback.
         if (previewOverride == null && !Settings.shared.autoMixEnabled) return null
+        // A track shorter than the mix window would spend its whole life fading; hand off cleanly instead.
+        if (previewOverride == null && durationMs in 1L until AUTOMIX_MIN_OUTGOING_MS) return null
         val incomingDuration = CMTimeGetSeconds(prepared.item.duration)
         val knownIncomingDurationMs =
             if (!incomingDuration.isFinite() || incomingDuration <= 0.0) {
@@ -1715,13 +1721,28 @@ class MusicPlayer internal constructor(
             } else {
                 (incomingDuration * 1000).toLong()
             }
-        return AutoMixTransitionStore.planTransition(
-            outgoing = outgoingSong,
-            incoming = prepared.song,
-            outgoingDurationMs = durationMs,
-            incomingDurationMs = knownIncomingDurationMs,
-            overrideConfig = previewOverride,
-        )
+        // The plan is re-evaluated on every fade tick (20 ms while mixing), so identical inputs reuse the
+        // cached plan instead of re-running key/tempo/loudness analysis and reallocating it mid-transition.
+        val planKey =
+            "${outgoingSong.id}|${prepared.song.id}|$durationMs|$knownIncomingDurationMs|" +
+                (previewOverride?.hashCode() ?: 0)
+        if (planKey == cachedAutoMixPlanKey) return cachedAutoMixPlan
+        return AutoMixTransitionStore
+            .planTransition(
+                outgoing = outgoingSong,
+                incoming = prepared.song,
+                outgoingDurationMs = durationMs,
+                incomingDurationMs = knownIncomingDurationMs,
+                overrideConfig = previewOverride,
+            ).also {
+                cachedAutoMixPlanKey = planKey
+                cachedAutoMixPlan = it
+            }
+    }
+
+    private fun invalidateAutoMixPlanCache() {
+        cachedAutoMixPlanKey = null
+        cachedAutoMixPlan = null
     }
 
     internal fun isPreparedPlaybackReady(songId: String): Boolean {
