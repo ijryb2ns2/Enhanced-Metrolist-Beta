@@ -789,7 +789,7 @@
     <string name="mixing">混音中</string>
     <string name="artist_hero_preview">藝人 MV 預覽</string>
     <string name="mono_white">白</string>
-    <string name="artist_hero_preview_desc">開啟藝人頁時，在最上方的大圖區循環播放該藝人熱門曲目的 Spotify Canvas；沒有 Canvas 時改播官方 MV 的副歌精華</string>
+    <string name="artist_hero_preview_desc">開啟藝人頁時以全螢幕播放該藝人熱門曲目的 Spotify Canvas（循環，右上 X 關閉）；沒有 Canvas 時改播官方 MV 的副歌精華</string>
     <string name="artist_hero_mv_seconds">MV 精華時長</string>
     <string name="artist_hero_pick_title">選擇頂部預覽片段</string>
     <string name="artist_hero_pick_auto">自動（第一個可用）</string>

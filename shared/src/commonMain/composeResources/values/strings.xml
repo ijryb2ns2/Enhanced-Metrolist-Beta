@@ -3151,7 +3151,7 @@
     <string name="mixing">Mixing</string>
     <string name="artist_hero_preview">Artist MV preview</string>
     <string name="mono_white">White</string>
-    <string name="artist_hero_preview_desc">Opening an artist page loops the Spotify Canvas of one of their top tracks in the large artwork area at the top; without a canvas it plays the chorus of an official music video instead</string>
+    <string name="artist_hero_preview_desc">Opening an artist page plays the Spotify Canvas of one of their top tracks fullscreen (looping, close with the X at the top right); without a canvas it plays the chorus of an official music video instead</string>
     <string name="artist_hero_mv_seconds">MV highlight length</string>
     <string name="artist_hero_pick_title">Choose the top preview</string>
     <string name="artist_hero_pick_auto">Automatic (first available)</string>

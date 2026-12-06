@@ -422,9 +422,11 @@ internal fun MobileArtistScreen(
     var heroCanvasUrl by remember(artistId) { mutableStateOf<String?>(null) }
     var heroCanvasReady by remember(artistId) { mutableStateOf(false) }
     var heroCanvasFailed by remember(artistId) { mutableStateOf(false) }
+    // The canvas owns the whole screen until the viewer closes it; the MV closes itself on its timer.
+    var heroCanvasDismissed by remember(artistId) { mutableStateOf(false) }
     val heroCanvasAlpha by
         animateFloatAsState(
-            if (heroCanvasReady) 1f else 0f,
+            if (heroCanvasReady && !heroCanvasDismissed) 1f else 0f,
             animationSpec = tween(600),
             label = "heroCanvasAlpha",
         )
@@ -449,6 +451,7 @@ internal fun MobileArtistScreen(
         heroCanvasUrl = null
         heroCanvasReady = false
         heroCanvasFailed = false
+        heroCanvasDismissed = false
         heroMvActive = false
         heroMvEnding = false
         heroCanvasCandidates = emptyList()
@@ -657,55 +660,93 @@ internal fun MobileArtistScreen(
             onMixClick = {
                 allSongs.firstOrNull { !it.isUnavailable }?.let { playbackController.startRadio(it) }
             },
-            headerVideoLayer =
-                when {
-                    heroMvActive || heroMvAlpha > 0.01f -> { heroModifier: Modifier ->
-                        Box(modifier = heroModifier.graphicsLayer { alpha = heroMvAlpha }) {
-                            MobileMusicVideoSurface(
-                                modifier = Modifier.fillMaxSize(),
-                                cornerRadius = 0.dp,
-                                fillContainer = true,
-                                showControls = false,
-                                onFullscreenClick = null,
-                            )
-                            if (heroMvActive) {
-                                IconButton(
-                                    onClick = { heroSkipSignals.tryEmit(Unit) },
-                                    modifier =
-                                        Modifier
-                                            .align(Alignment.TopEnd)
-                                            .padding(top = 10.dp, end = 56.dp)
-                                            .size(40.dp)
-                                            .background(Color.Black.copy(alpha = 0.35f), CircleShape),
-                                    shapes = IconButtonDefaults.shapes(),
-                                ) {
-                                    Icon(
-                                        imageVector = MetrolistIcons.Rounded.SkipNext,
-                                        contentDescription = stringResource(Res.string.skip),
-                                        tint = Color.White,
-                                        modifier = Modifier.size(22.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    heroCanvasUrlNow != null && !heroCanvasFailed -> { heroModifier: Modifier ->
-                        AnimatedCoverVideo(
-                            url = heroCanvasUrlNow,
-                            playing = true,
-                            onReadyChanged = { heroCanvasReady = it },
-                            onError = { heroCanvasFailed = true },
-                            modifier = heroModifier.graphicsLayer { alpha = heroCanvasAlpha },
-                        )
-                    }
-
-                    else -> null
-                },
             contentPadding = PaddingValues(bottom = 88.dp),
             modifier = modifier.fillMaxSize(),
         )
-        if ((heroMvActive || heroCanvasUrlNow != null) &&
+        val heroMvOverlay = heroMvActive || heroMvAlpha > 0.01f
+        // Compose the canvas layer as soon as the URL is known (it fades in when the decoder reports
+        // ready, and stays composed while it fades out after a close), otherwise it never loads.
+        val heroCanvasOverlay =
+            !heroMvOverlay &&
+                heroCanvasUrlNow != null &&
+                !heroCanvasFailed &&
+                (!heroCanvasDismissed || heroCanvasAlpha > 0.01f)
+        if (heroMvOverlay || heroCanvasOverlay) {
+            // Reference: the preview owns the entire screen, not just the hero picture. It only
+            // appears once the video is actually rolling, so there is never a black flash.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .graphicsLayer { alpha = if (heroMvOverlay) heroMvAlpha else heroCanvasAlpha }
+                    .clickable(interactionSource = null, indication = null) {},
+            ) {
+                if (heroMvOverlay) {
+                    MobileMusicVideoSurface(
+                        modifier = Modifier.fillMaxSize(),
+                        cornerRadius = 0.dp,
+                        fillContainer = true,
+                        showControls = false,
+                        onFullscreenClick = null,
+                    )
+                } else if (heroCanvasUrlNow != null) {
+                    AnimatedCoverVideo(
+                        url = heroCanvasUrlNow,
+                        playing = !heroCanvasDismissed,
+                        onReadyChanged = { heroCanvasReady = it },
+                        onError = { heroCanvasFailed = true },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                Row(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .windowInsetsPadding(WindowInsets.statusBars)
+                        .padding(top = 6.dp, end = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (heroPick != null || heroCanvasCandidates.size + heroMvCandidates.size > 1) {
+                        IconButton(
+                            onClick = { heroPickSheet = true },
+                            modifier =
+                                Modifier
+                                    .size(40.dp)
+                                    .background(Color.Black.copy(alpha = 0.35f), CircleShape),
+                            shapes = IconButtonDefaults.shapes(),
+                        ) {
+                            Icon(
+                                imageVector = MetrolistIcons.Outlined.Tune,
+                                contentDescription = stringResource(Res.string.artist_hero_pick_title),
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = {
+                            if (heroMvOverlay) heroSkipSignals.tryEmit(Unit) else heroCanvasDismissed = true
+                        },
+                        modifier =
+                            Modifier
+                                .size(40.dp)
+                                .background(Color.Black.copy(alpha = 0.35f), CircleShape),
+                        shapes = IconButtonDefaults.shapes(),
+                    ) {
+                        Icon(
+                            imageVector = MetrolistIcons.Default.Close,
+                            contentDescription = stringResource(Res.string.close),
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
+            }
+        }
+        // The fullscreen takeover carries its own picker button; this one is for the artist page
+        // itself, so it stays hidden while the preview owns the screen (otherwise the two overlap).
+        if (!heroMvOverlay &&
+            !heroCanvasOverlay &&
+            (heroMvActive || heroCanvasUrlNow != null) &&
             (heroPick != null || heroCanvasCandidates.size + heroMvCandidates.size > 1)
         ) {
             IconButton(
