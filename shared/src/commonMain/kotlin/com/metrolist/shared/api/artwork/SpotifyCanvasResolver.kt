@@ -261,7 +261,7 @@ object SpotifyCanvasResolver {
             ?.text("canvasUrl")
     }
 
-    private fun trustedMedia(url: String?): Boolean {
+    internal fun trustedMedia(url: String?): Boolean {
         if (url.isNullOrBlank()) return false
         val parsed = runCatching { Url(url) }.getOrNull() ?: return false
         return parsed.protocol == URLProtocol.HTTPS &&
@@ -312,6 +312,12 @@ object SpotifyCanvasResolver {
             (album.isNullOrBlank() || foundAlbum.isNullOrBlank() || similarity(album, foundAlbum) >= 0.5)
     }
 }
+
+/**
+ * True for the https `scdn.co` hosts Spotify Canvas videos are served from. Lock Screen animated
+ * artwork downloads canvas masters through the same trusted-media pipeline as Apple motion artwork.
+ */
+internal fun isTrustedCanvasVideoUrl(url: String?): Boolean = SpotifyCanvasResolver.trustedMedia(url)
 
 private fun JsonObject.obj(key: String): JsonObject? = this[key] as? JsonObject
 

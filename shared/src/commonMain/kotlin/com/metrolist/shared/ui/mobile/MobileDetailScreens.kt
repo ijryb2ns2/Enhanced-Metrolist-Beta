@@ -487,7 +487,7 @@ internal fun MobileArtistScreen(
                     title = song.title,
                     artist = artistName,
                     album = song.album?.name,
-                    durationMs = song.duration,
+                    durationMs = song.duration?.takeIf { it > 0 }?.times(1000L),
                     primaryArtist = song.artists.firstOrNull()?.name,
                 )
                     ?: heroCanvasService
