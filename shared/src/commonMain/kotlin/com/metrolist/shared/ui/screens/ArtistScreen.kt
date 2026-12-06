@@ -671,11 +671,13 @@ private fun ArtistScreenContent(
                     .focusProperties { if (isTv) down = contentFocusRequester }
             TopAppBar(
                 title = {
+                    // Tablets keep the wordmark inside the hero picture, so repeating it in the
+                    // collapsed bar made the scrolled state read as a different design.
                     Text(
                         artist.displayTitle,
                         modifier =
                             Modifier
-                                .graphicsLayer { alpha = progress }
+                                .graphicsLayer { alpha = if (heroActionsActive) 0f else progress }
                                 .then(if (isPlaceholder) Modifier.clearAndSetSemantics {} else Modifier),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

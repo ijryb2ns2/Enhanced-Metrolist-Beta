@@ -86,6 +86,7 @@ import com.metrolist.shared.generated.resources.automix
 import com.metrolist.shared.generated.resources.close
 import com.metrolist.shared.generated.resources.lyrics
 import com.metrolist.shared.generated.resources.lyrics_not_found
+import com.metrolist.shared.generated.resources.lyrics_show_translations
 import com.metrolist.shared.generated.resources.lyrics_stage_style
 import com.metrolist.shared.generated.resources.next
 import com.metrolist.shared.generated.resources.pause
@@ -512,6 +513,7 @@ private fun StageControlCluster(
     onExitStage: () -> Unit,
 ) {
     val onLight = LocalStageOnLight.current
+    val showTranslations = Settings.shared.lyricsShowTranslations
     val circle = if (compact) 40.dp else 48.dp
     val glyph = if (compact) 18.dp else 22.dp
     val playSize = if (compact) 52.dp else 62.dp
@@ -559,6 +561,14 @@ private fun StageControlCluster(
             )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            StageCircleButton(
+                icon = MetrolistIcons.Outlined.Translate,
+                contentDescription = stringResource(Res.string.lyrics_show_translations),
+                size = circle,
+                iconSize = glyph,
+                active = showTranslations,
+                onClick = { Settings.shared.lyricsShowTranslations = !showTranslations },
+            )
             StageCircleButton(
                 icon = MetrolistIcons.Default.Close,
                 contentDescription = stringResource(Res.string.close),

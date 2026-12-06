@@ -79,6 +79,7 @@ import com.metrolist.shared.model.YTItem
 import com.metrolist.shared.model.canEdit
 import com.metrolist.shared.model.filterForPlaylistSearch
 import com.metrolist.shared.model.indexOfPlaylistOccurrence
+import com.metrolist.shared.model.isOfficialMusicVideo
 import com.metrolist.shared.model.isReordering
 import com.metrolist.shared.model.isVideoShelf
 import com.metrolist.shared.model.isVideoSong
@@ -442,6 +443,15 @@ internal fun MobileArtistScreen(
                             ?.filterIsInstance<SongItem>()
                             ?.firstOrNull { it.isVideoSong }
                             ?: shelf?.filterIsInstance<SongItem>()?.firstOrNull()
+                            ?: currentPage
+                                ?.sections
+                                ?.values
+                                ?.flatten()
+                                ?.filterIsInstance<SongItem>()
+                                ?.let { songs ->
+                                    songs.firstOrNull { it.isOfficialMusicVideo }
+                                        ?: songs.firstOrNull { it.isVideoSong }
+                                }
                     if (found == null) delay(300)
                 }
                 found
