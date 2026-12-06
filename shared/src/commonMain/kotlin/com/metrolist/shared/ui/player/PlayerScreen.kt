@@ -1945,6 +1945,7 @@ fun PlayerScreen(
                             LyricsStageScreen(
                                 viewModel = viewModel,
                                 lyrics = uiState.lyrics,
+                                backdropUrl = currentSong?.displayThumbnail,
                                 timingOffsetMs = uiState.lyricsOffsetMs,
                                 isLoading = uiState.isLyricsLoading || (lyricsStageHeld && !lyricsStageEligible),
                                 isPlaying = isPlaying,

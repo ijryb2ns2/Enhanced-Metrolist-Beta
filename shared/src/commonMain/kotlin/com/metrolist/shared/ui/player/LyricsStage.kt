@@ -100,6 +100,7 @@ import com.metrolist.shared.generated.resources.switch_to_video
 import com.metrolist.shared.model.LyricsEntry
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.LocalIsTv
+import com.metrolist.shared.ui.components.BlurredArtworkBackground
 import com.metrolist.shared.ui.components.FloatingVocalControlPill
 import com.metrolist.shared.ui.components.cyclingGlowEdge
 import com.metrolist.shared.ui.components.lyrics.rememberCaptionLyricsPositionState
@@ -145,6 +146,7 @@ internal fun LyricsStageScreen(
     motionBackgroundReady: Boolean = false,
     artworkLuminance: Float = 0.08f,
     washColors: List<Color> = emptyList(),
+    backdropUrl: String? = null,
     onShowAutoMixEditor: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -269,7 +271,18 @@ internal fun LyricsStageScreen(
     ) {
         val density = LocalDensity.current
         CompositionLocalProvider(LocalStageOnLight provides onLight) {
-            AlbumColorWashBackground(colors = washColors, modifier = Modifier.fillMaxSize())
+            if (backdropUrl.isNullOrBlank()) {
+                AlbumColorWashBackground(colors = washColors, modifier = Modifier.fillMaxSize())
+            } else {
+                BlurredArtworkBackground(
+                    url = backdropUrl,
+                    modifier = Modifier.fillMaxSize(),
+                    blurRadiusPx = with(density) { 64.dp.toPx() },
+                    scrimAlpha = 0.2f,
+                    verticalBias = -0.12f,
+                    crossfade = true,
+                )
+            }
             if (motionBackground != null) {
                 val driftXPx = with(density) { 10.dp.toPx() }
                 val driftYPx = with(density) { 6.dp.toPx() }

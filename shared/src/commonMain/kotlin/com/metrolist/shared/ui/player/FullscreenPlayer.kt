@@ -207,25 +207,20 @@ fun FullscreenPlayerContent(
             } else {
                 fallbackWash ?: uiState.gradientColors
             }
-        // Portrait iPad follows the Apple reference: pure black stage with a soft halo behind the
-        // cover card; every other panel keeps the album-color wash.
-        val portraitTablet = LocalAppDeviceType.current == AppDeviceType.IPAD && maxHeight > maxWidth
-        if (portraitTablet) {
-            val haloColor = washColors.firstOrNull()?.let { lerp(it, Color.White, 0.45f) } ?: Color.White
-            Box(Modifier.fillMaxSize().background(Color.Black))
-            Box(
-                Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .fillMaxHeight(0.72f)
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(haloColor.copy(alpha = 0.22f), Color.Transparent),
-                        ),
-                    ),
-            )
-        } else {
+        // User preference: the blurred original artwork reads richer than the clean gradient wash,
+        // so the wash now only backs the player while artwork is unavailable.
+        val backdropUrl = currentSong?.displayThumbnail
+        if (backdropUrl.isNullOrBlank()) {
             AlbumColorWashBackground(colors = washColors, modifier = Modifier.fillMaxSize())
+        } else {
+            BlurredArtworkBackground(
+                url = backdropUrl,
+                modifier = Modifier.fillMaxSize(),
+                blurRadiusPx = with(LocalDensity.current) { 64.dp.toPx() },
+                scrimAlpha = 0.32f,
+                verticalBias = -0.12f,
+                crossfade = true,
+            )
         }
         val playerSession = LocalPlayerSession.current
         val sessionVolume = playerSession?.volume?.collectAsState()
