@@ -324,6 +324,10 @@ class MusicPlayer internal constructor(
     private var audioTapAutoMixDsp = MutableStateFlow(AutoMixDeckDspState.BYPASS)
     private val _autoMixTransitioning = MutableStateFlow(false)
     internal val autoMixTransitioning: StateFlow<Boolean> = _autoMixTransitioning.asStateFlow()
+
+    // Published while a plan exists so the UI can mark the mix zone on the progress bar.
+    private val _autoMixWindow = MutableStateFlow<AutoMixWindow?>(null)
+    val autoMixWindow: StateFlow<AutoMixWindow?> = _autoMixWindow.asStateFlow()
     private var activeAutoMixPlan: AutoMixPlan? = null
         set(value) {
             field = value
@@ -1947,6 +1951,14 @@ class MusicPlayer internal constructor(
             autoMixPlan?.let { (endMs - it.outgoingStartMs).coerceAtLeast(it.fadeDurationMs) }
                 ?: preparedPlayback?.let { preparedFadeDurationMs(it, endMs) }
                 ?: 0L
+        _autoMixWindow.value =
+            if (Settings.shared.autoMixEnabled || isAutoMixPreviewActive) {
+                autoMixPlan?.let {
+                    AutoMixWindow(it.outgoingStartMs, (it.outgoingStartMs + it.fadeDurationMs).coerceAtMost(endMs))
+                }
+            } else {
+                null
+            }
         val boundary =
             if (wantsPlayback && !isPositionSeekPending && !isResourceReloadSeekPending) {
                 nextIosPlaybackBoundaryMs(

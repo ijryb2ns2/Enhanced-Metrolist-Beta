@@ -1012,7 +1012,10 @@ private fun ArtistHeaderImage(
         )
     // Upper-center portrait bias (-0.22f) preserves full head, eyes, face, and shoulders on every artist cover.
     val imageAlignment = if (square) Alignment.Center else BiasAlignment(0f, -0.22f)
-    val foregroundMaxWidth = if (square) ContentMaxWidth else minOf(ContentMaxWidth, imageHeight * 1.95f)
+    // Phones keep the square profile picture inside the content column; tablets and wide layouts
+    // run the picture full-bleed so it grows into the empty side space instead of being cropped
+    // down to a narrow strip.
+    val foregroundMaxWidth = if (square) ContentMaxWidth else Dp.Unspecified
     val surface = MaterialTheme.colorScheme.surface
     Box(modifier) {
         BlurredArtworkBackground(

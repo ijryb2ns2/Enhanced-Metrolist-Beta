@@ -147,6 +147,7 @@ interface PlayerSession {
     val autoMixPreviewProgress: StateFlow<Float?> get() = NoOpSessionAutoMixPreviewProgress
     val autoMixPreviewLoading: StateFlow<Boolean> get() = NoOpSessionAutoMixPreviewLoading
     val isAutoMixTransitioning: StateFlow<Boolean> get() = NoOpSessionAutoMixTransitioning
+    val autoMixWindow: StateFlow<AutoMixWindow?> get() = NoOpSessionAutoMixWindow
     val videoModeError: StateFlow<String?> get() = NoOpSessionVideoModeError
     val vocalLevel: StateFlow<Float> get() = VocalControlStore.vocalLevel
     val isVocalControlAvailable: StateFlow<Boolean> get() = DefaultVocalControlAvailable
@@ -163,6 +164,7 @@ interface PlayerSession {
 private val NoOpSessionAutoMixPreviewProgress: StateFlow<Float?> = MutableStateFlow(null)
 private val NoOpSessionAutoMixPreviewLoading: StateFlow<Boolean> = MutableStateFlow(false)
 private val NoOpSessionAutoMixTransitioning: StateFlow<Boolean> = MutableStateFlow(false)
+private val NoOpSessionAutoMixWindow: StateFlow<AutoMixWindow?> = MutableStateFlow(null)
 private val NoOpSessionVideoModeError: StateFlow<String?> = MutableStateFlow(null)
 private val DefaultVocalControlAvailable: StateFlow<Boolean> = MutableStateFlow(true)
 

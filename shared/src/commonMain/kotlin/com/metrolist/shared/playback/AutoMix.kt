@@ -208,6 +208,14 @@ data class AutoMixFrame(
     val incomingDsp: AutoMixDeckDspState,
 )
 
+// Where the AutoMix hand-over runs inside the outgoing track's own timeline, in milliseconds.
+// The player publishes it as soon as a plan exists so the progress bar can mark the mix zone
+// before the fade actually starts.
+data class AutoMixWindow(
+    val startMs: Long,
+    val endMs: Long,
+)
+
 /**
  * Planned beat-matched transition modeled directly after amandev11/music_ios `MixPlan`.
  */

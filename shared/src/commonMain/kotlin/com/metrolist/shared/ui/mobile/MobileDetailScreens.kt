@@ -130,7 +130,6 @@ import com.metrolist.shared.ui.navigation.navigationPopupSource
 import com.metrolist.shared.ui.navigation.widthBreakpoint
 import com.metrolist.shared.ui.playback.PlaybackController
 import com.metrolist.shared.ui.playback.listState
-import com.metrolist.shared.ui.player.AnimatedCoverVideo
 import com.metrolist.shared.ui.screens.AboutArtistContent
 import com.metrolist.shared.ui.screens.AlbumContent
 import com.metrolist.shared.ui.screens.ArtistScreen
@@ -678,11 +677,16 @@ internal fun MobileArtistScreen(
                         )
                     }
                 } else if (heroCanvasUrlNow != null) {
-                    AnimatedCoverVideo(
+                    // Call the mobile expect/actual directly: this page lives outside the player
+                    // sheet subtree, where LocalPlayerPlatform is never provided. Going through the
+                    // player wrapper threw "No PlayerPlatform provided" during composition and took
+                    // the whole process down the moment a canvas resolved.
+                    MobileAnimatedCoverVideo(
                         url = heroCanvasUrlNow,
+                        headers = emptyMap(),
                         playing = !heroCanvasDismissed,
-                        onReadyChanged = { heroCanvasReady = it },
                         onError = { heroCanvasFailed = true },
+                        onReadyChanged = { heroCanvasReady = it },
                         modifier = Modifier.fillMaxSize(),
                     )
                 }

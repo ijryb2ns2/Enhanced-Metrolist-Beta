@@ -1029,16 +1029,18 @@ fun PlayerScreen(
                 showLyricsOffsetEditor = false
             }
 
+            // The queue can sit on top of the stage now, so it takes the back press first and the
+            // lyrics stay open underneath it.
+            uiState.isQueueVisible -> {
+                viewModel.setQueueVisible(false)
+            }
+
             lyricsStageRequested -> {
                 viewModel.setLyricsVisible(false)
             }
 
             uiState.isLyricsExpanded -> {
                 viewModel.setLyricsExpanded(false)
-            }
-
-            uiState.isQueueVisible -> {
-                viewModel.setQueueVisible(false)
             }
 
             isFullscreen && !uiState.isLyricsVisible -> {
@@ -1925,58 +1927,106 @@ fun PlayerScreen(
                             val renderStageCover =
                                 stageCanvasLayer != null && canvasLayers.shouldRender(stageCanvasLayer, playerContentState)
                             val stageCoverReady = renderStageCover && stageCanvasLayer?.key in canvasLayers.ready
-                            LyricsStageScreen(
-                                viewModel = viewModel,
-                                lyrics = uiState.lyrics,
-                                backdropUrl = currentSong?.displayThumbnail,
-                                timingOffsetMs = uiState.lyricsOffsetMs,
-                                isLoading = uiState.isLyricsLoading,
-                                isPlaying = isPlaying,
-                                duration = duration,
-                                songId = currentSong?.id,
-                                isLive = uiState.isLive,
-                                isCasting = castState.isConnected,
-                                isBuffering = castState.isBuffering,
-                                canControlPlayback = !isListenTogetherGuest,
-                                accentColor = MaterialTheme.colorScheme.primary,
-                                playPauseFocusRequester = playPauseFocusRequester,
-                                onClose = { if (isFullscreen) viewModel.toggleFullscreen() else onClose() },
-                                onHideLyrics = { viewModel.setLyricsVisible(false) },
-                                onShowPlayerMenu = { showPlayerMenu = true },
-                                onToggleVideo =
-                                    if (showVideoButton) {
-                                        {
-                                            playerConnection?.setVideoMode(!isVideoModeActive)
-                                        }
-                                    } else {
-                                        null
-                                    },
-                                videoModeActive = isVideoModeActive,
-                                onOpenQueue = { viewModel.setQueueVisible(true) },
-                                onNavigateToArtist = onNavigateToArtist,
-                                displaySong = displaySong,
-                                crossfadeNextArtworkUrl = crossfadeNextArtworkUrl,
-                                artworkCrossfadeProgress = artworkCrossfadeProgress,
-                                onOpenCast = openCastDialog,
-                                motionBackground =
-                                    if (renderStageCover) {
-                                        { backgroundModifier ->
-                                            canvasLayers.Render(
-                                                current = stageCanvasLayer,
-                                                playing = isPlaying,
-                                                onError = { layer -> viewModel.retryMusicVideoCanvas(layer.songId, layer.url) },
-                                                modifier = backgroundModifier,
-                                            )
-                                        }
-                                    } else {
-                                        null
-                                    },
-                                motionBackgroundReady = stageCoverReady,
-                                artworkLuminance = stageArtworkLuminance,
-                                washColors = gradientColors,
-                                onShowAutoMixEditor = { showAutoMixEditor = true },
-                                modifier = Modifier.fillMaxSize(),
-                            )
+                            Box(Modifier.fillMaxSize()) {
+                                LyricsStageScreen(
+                                    viewModel = viewModel,
+                                    lyrics = uiState.lyrics,
+                                    backdropUrl = currentSong?.displayThumbnail,
+                                    timingOffsetMs = uiState.lyricsOffsetMs,
+                                    isLoading = uiState.isLyricsLoading,
+                                    isPlaying = isPlaying,
+                                    duration = duration,
+                                    songId = currentSong?.id,
+                                    isLive = uiState.isLive,
+                                    isCasting = castState.isConnected,
+                                    isBuffering = castState.isBuffering,
+                                    canControlPlayback = !isListenTogetherGuest,
+                                    accentColor = MaterialTheme.colorScheme.primary,
+                                    playPauseFocusRequester = playPauseFocusRequester,
+                                    onClose = { if (isFullscreen) viewModel.toggleFullscreen() else onClose() },
+                                    onHideLyrics = { viewModel.setLyricsVisible(false) },
+                                    onShowPlayerMenu = { showPlayerMenu = true },
+                                    onToggleVideo =
+                                        if (showVideoButton) {
+                                            {
+                                                playerConnection?.setVideoMode(!isVideoModeActive)
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                    videoModeActive = isVideoModeActive,
+                                    onOpenQueue = { viewModel.setQueueVisible(true) },
+                                    onNavigateToArtist = onNavigateToArtist,
+                                    displaySong = displaySong,
+                                    crossfadeNextArtworkUrl = crossfadeNextArtworkUrl,
+                                    artworkCrossfadeProgress = artworkCrossfadeProgress,
+                                    onOpenCast = openCastDialog,
+                                    motionBackground =
+                                        if (renderStageCover) {
+                                            { backgroundModifier ->
+                                                canvasLayers.Render(
+                                                    current = stageCanvasLayer,
+                                                    playing = isPlaying,
+                                                    onError = { layer -> viewModel.retryMusicVideoCanvas(layer.songId, layer.url) },
+                                                    modifier = backgroundModifier,
+                                                )
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                    motionBackgroundReady = stageCoverReady,
+                                    artworkLuminance = stageArtworkLuminance,
+                                    washColors = gradientColors,
+                                    onShowAutoMixEditor = { showAutoMixEditor = true },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                                // The queue covers the lyrics in place (Apple style): the stage's
+                                // own queue button toggles it and the list slides over the words, so
+                                // there is no need to leave the expanded lyrics to see what is next.
+                                AnimatedVisibility(
+                                    visible = uiState.isQueueVisible,
+                                    enter =
+                                        fadeIn(tween(durationMillis = 180)) +
+                                            slideInVertically(tween(durationMillis = 240)) { it / 6 },
+                                    exit =
+                                        fadeOut(tween(durationMillis = 160)) +
+                                            slideOutVertically(tween(durationMillis = 220)) { it / 6 },
+                                    modifier = Modifier.fillMaxSize(),
+                                ) {
+                                    // QueueScreen paints no background of its own (its Scaffold is
+                                    // transparent), so the overlay needs an opaque sheet behind it.
+                                    Surface(
+                                        modifier = Modifier.fillMaxSize(),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                                    ) {
+                                        QueueScreen(
+                                            onClose = { viewModel.setQueueVisible(false) },
+                                            onShowSleepTimer = { showSleepTimerDialog = true },
+                                            // Leaving for another page also drops the overlay, so the
+                                            // stage is back to the lyrics when the player reopens.
+                                            onNavigateToAlbum = { albumId ->
+                                                viewModel.setQueueVisible(false)
+                                                onNavigateToAlbum(albumId)
+                                            },
+                                            onNavigateToArtist = { artistId ->
+                                                viewModel.setQueueVisible(false)
+                                                onNavigateToArtist(artistId)
+                                            },
+                                            onNavigateToListenTogether = {
+                                                viewModel.setQueueVisible(false)
+                                                onNavigateToListenTogether()
+                                            },
+                                            onAutoMixClick = { showAutoMixEditor = true },
+                                            modifier = Modifier.fillMaxSize(),
+                                            viewModel = viewModel,
+                                            session = queueSession,
+                                            backHandlerEnabled = isPlayerBackHandlerEnabled && uiState.isQueueVisible,
+                                            handleDismissalBack = false,
+                                        )
+                                    }
+                                }
+                            }
                         } else if (isFullscreen) {
                             FullscreenPlayerContent(
                                 canControlPlayback = !isListenTogetherGuest,

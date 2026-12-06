@@ -637,12 +637,12 @@ internal fun LyricsStageScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    Text(
-                                        text = splitSong?.artists?.joinToString(", ") { it.name }.orEmpty(),
+                                    PlayerArtistLine(
+                                        artists = splitSong?.artists,
+                                        onNavigateToArtist = onNavigateToArtist,
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = splitText.copy(alpha = 0.7f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                        iterations = 0,
                                     )
                                 }
                                 StageCircleButton(
