@@ -793,6 +793,7 @@ private fun HomeCarouselShelf(
                     .fillMaxWidth()
                     .padding(horizontal = if (isWide) 24.dp else 16.dp)
                     .shadow(2.dp, RoundedCornerShape(CarouselItemCornerRadius))
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow, RoundedCornerShape(CarouselItemCornerRadius))
                     .clip(RoundedCornerShape(CarouselItemCornerRadius))
                     .carouselScroll(state, carouselFling),
         ) { index ->
@@ -856,11 +857,25 @@ private fun CarouselItem(
             artworkModifier = artworkModifier,
             carouselItemDrawInfo = carouselItemDrawInfo,
             contentPadding = 0.dp,
+            titleMaxLines = 1,
             largeText = isWide,
             clickableMetadata = isWide && !LocalIsTv.current,
+            titleMaxLines = 1,
         )
     }
 }
+
+@Composable
+private fun homeShelfCaptionHeight(isWide: Boolean): Dp =
+    with(LocalDensity.current) {
+        val titleStyle = if (isWide) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall
+        val subtitleStyle =
+            MaterialTheme.typography.labelSmall.copy(
+                fontSize = if (isWide) 12.sp else 10.sp,
+                lineHeight = if (isWide) 16.sp else 12.sp,
+            )
+        4.dp + titleStyle.lineHeight.toDp() + subtitleStyle.lineHeight.toDp() + GridCaptionSafeSpace
+    }
 
 @Composable
 private fun HomeGridShelf(
@@ -877,6 +892,7 @@ private fun HomeGridShelf(
 ) {
     val rows = shelf.rows ?: 2
     val useCards = rows == 2 && !shelf.compactRows
+    val captionHeight = homeShelfCaptionHeight(isWide)
     if (useCards && shelf.items.any { it is AlbumItem || it is PlaylistItem || it is ArtistItem }) {
         HomeCarouselShelf(
             shelf,
@@ -895,7 +911,7 @@ private fun HomeGridShelf(
     val imageSize = if (isWide) 180.dp else currentGridThumbnailHeight()
     val rowHeight =
         if (useCards) {
-            imageSize + gridCaptionHeight(isWide)
+            imageSize + captionHeight
         } else {
             maxOf(48.dp, with(LocalDensity.current) { 36.sp.toDp() })
         }
@@ -914,6 +930,8 @@ private fun HomeGridShelf(
             itemWidth,
             rowHeight,
             if (useCards) (if (isWide) 10.dp else GridTileSpacing) else 18.dp,
+            captionHeight = captionHeight,
+            carded = true,
             isWide = isWide,
         ) { _, item ->
             if (useCards) {
@@ -980,6 +998,7 @@ private fun GridShelfItem(
             isPlaying = playback.isPlaying,
             enabled = enabled,
             clickableMetadata = isWide && !LocalIsTv.current,
+            titleMaxLines = 1,
         )
     }
 }
@@ -1046,35 +1065,37 @@ private fun HomeGallery(
     pageSpacing: Dp,
     rowSpacing: Dp = 8.dp,
     isWide: Boolean,
+    captionHeight: Dp? = null,
+    carded: Boolean = false,
     content: @Composable (Int, YTItem) -> Unit,
 ) {
     val pageCount = (shelf.items.size + rows - 1) / rows
-    val standardCaptionHeight = gridCaptionHeight(isWide)
-    val artworkHeight = (rowHeight - standardCaptionHeight).coerceAtLeast(0.dp)
-    val multilineCaptionHeight =
-        with(LocalDensity.current) {
-            val titleStyle = if (isWide) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall
-            val subtitleStyle =
-                MaterialTheme.typography.labelSmall.copy(
-                    fontSize = if (isWide) 12.sp else 10.sp,
-                    lineHeight = if (isWide) 16.sp else 12.sp,
-                )
-            titleStyle.lineHeight.toDp() * 3 + subtitleStyle.lineHeight.toDp() +
-                4.dp +
-                GridCaptionSafeSpace
-        }
-    val multilineRowHeight = artworkHeight + multilineCaptionHeight
-    val effectiveRowHeight =
-        if (Settings.shared.multilineSongTitles &&
-            shelf.items.any { it is SongItem && !it.isPodcast }
-        ) {
-            rowHeight.coerceAtLeast(multilineRowHeight)
-        } else {
-            rowHeight
-        }
+    val standardCaptionHeight = captionHeight ?: gridCaptionHeight(isWide)
+    val effectiveRowHeight = rowHeight
+    val cardShape = RoundedCornerShape(CarouselItemCornerRadius)
     val galleryModifier =
-        Modifier.fillMaxWidth().height(effectiveRowHeight * rows + rowSpacing * (rows - 1)).clipToBounds()
-    val contentPadding = PaddingValues(horizontal = if (isWide) 24.dp else GridScreenPadding)
+        Modifier
+            .fillMaxWidth()
+            .then(if (carded) Modifier.padding(horizontal = if (isWide) 24.dp else GridScreenPadding) else Modifier)
+            .then(
+                if (carded) {
+                    Modifier.shadow(2.dp, cardShape).background(MaterialTheme.colorScheme.surfaceContainerLow, cardShape).clip(cardShape)
+                } else {
+                    Modifier
+                },
+            ).height(effectiveRowHeight * rows + rowSpacing * (rows - 1))
+            .clipToBounds()
+    val contentPadding =
+        PaddingValues(
+            horizontal =
+                if (carded) {
+                    10.dp
+                } else if (isWide) {
+                    24.dp
+                } else {
+                    GridScreenPadding
+                },
+        )
     val pageContent: @Composable (Int) -> Unit = { page ->
         Column(Modifier.width(itemWidth), verticalArrangement = Arrangement.spacedBy(rowSpacing)) {
             repeat(rows) { row ->

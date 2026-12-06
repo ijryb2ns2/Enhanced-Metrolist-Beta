@@ -37,10 +37,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -102,6 +104,9 @@ internal enum class StageStyle(
     }
 }
 
+/** True while the stage sits on a bright backdrop: chrome and glow flip to dark-on-light. */
+internal val LocalStageOnLight = staticCompositionLocalOf { false }
+
 /** One motion grammar for every style: a single spring family, one easing curve, one stagger. */
 internal val StageWordSpring = spring<Float>(dampingRatio = 0.72f, stiffness = 420f)
 internal val StageLineSpringOffset =
@@ -151,14 +156,22 @@ private fun stageWordBrush(
         ),
     )
 
+@Composable
+@ReadOnlyComposable
 private fun stageWordGlow(
     textShadow: Shadow?,
     accentColor: Color,
     current: Float,
     fontSizePx: Float,
 ): Shadow {
-    val glowColor = lerp(Color.Black.copy(alpha = 0.55f), accentColor.copy(alpha = 0.8f), current)
-    val glowBlur = fontSizePx * 0.45f
+    val onLight = LocalStageOnLight.current
+    val glowColor =
+        if (onLight) {
+            lerp(Color.Transparent, accentColor.copy(alpha = 0.45f), current)
+        } else {
+            lerp(Color.Black.copy(alpha = 0.55f), accentColor.copy(alpha = 0.8f), current)
+        }
+    val glowBlur = fontSizePx * if (onLight) 0.12f else 0.45f
     return if (textShadow == null) {
         Shadow(color = glowColor, blurRadius = glowBlur)
     } else {
