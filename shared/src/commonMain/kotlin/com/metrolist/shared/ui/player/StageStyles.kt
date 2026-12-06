@@ -174,9 +174,12 @@ private fun stageWordGlow(
         if (onLight) {
             lerp(Color.Transparent, accentColor.copy(alpha = 0.30f + 0.24f * pulse), current)
         } else {
-            lerp(Color.Black.copy(alpha = 0.5f), accentColor.copy(alpha = 0.62f + 0.3f * pulse), current)
+            // Alpha ramps with `current`: an unsung word must not project a blurred silhouette.
+            lerp(Color.Black.copy(alpha = 0.5f * current), accentColor.copy(alpha = 0.62f + 0.3f * pulse), current)
         }
-    val glowBlur = fontSizePx * if (onLight) (0.10f + 0.10f * pulse) else (0.38f + 0.24f * pulse * current)
+    val glowBlur =
+        fontSizePx *
+            (if (onLight) (0.10f + 0.10f * pulse) else (0.14f + 0.26f * current) * (0.85f + 0.3f * pulse))
     return if (textShadow == null) {
         Shadow(color = glowColor, blurRadius = glowBlur)
     } else {
@@ -501,14 +504,17 @@ private fun StageShipWall(
     val drift = rememberInfiniteTransition(label = "ShipDrift")
     val yaw by drift.animateFloat(0f, 1f, infiniteRepeatable(tween(durationMillis = 9000), RepeatMode.Reverse), label = "ShipYaw")
     val pitch by drift.animateFloat(0f, 1f, infiniteRepeatable(tween(durationMillis = 6500), RepeatMode.Reverse), label = "ShipPitch")
+    val driftXPx = with(density) { 7.dp.toPx() }
+    val driftYPx = with(density) { 4.dp.toPx() }
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(layout.rowGap),
+        // Plain 2D drift: a perspective-rotated layer rasterises soft on Skiko/iOS and turned
+        // the whole wall into mush.
         modifier =
             Modifier.graphicsLayer {
-                rotationY = -6f + 12f * yaw
-                rotationX = 3f - 6f * pitch
-                cameraDistance = 12f * size.width.coerceAtLeast(1f)
+                translationX = (yaw - 0.5f) * 2f * driftXPx
+                translationY = (pitch - 0.5f) * 2f * driftYPx
             },
     ) {
         layout.rows.forEach { row ->
