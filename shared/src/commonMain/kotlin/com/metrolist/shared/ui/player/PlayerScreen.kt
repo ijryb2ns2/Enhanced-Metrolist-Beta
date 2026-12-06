@@ -171,6 +171,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.metrolist.shared.BUILD_WATERMARK
 import com.metrolist.shared.api.artwork.CanvasArtworkState
 import com.metrolist.shared.api.artwork.CanvasContentSource
 import com.metrolist.shared.api.lyrics.LyricsUtils
@@ -1425,6 +1426,13 @@ fun PlayerScreen(
             val playerMenuActions =
                 if (!isTv) {
                     buildList {
+                        add(
+                            PlayerMenuAction(
+                                icon = MetrolistIcons.Rounded.MusicNote,
+                                title = "build $BUILD_WATERMARK",
+                                onClick = { showPlayerMenu = false },
+                            ),
+                        )
                         if (!isListenTogetherGuest) {
                             add(
                                 PlayerMenuAction(

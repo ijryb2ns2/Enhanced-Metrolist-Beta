@@ -22,6 +22,11 @@ workflows:
           git submodule sync --recursive
           git submodule update --init --recursive
 
+      - name: Stamp build watermark
+        script: |
+          set -euo pipefail
+          python3 scripts/write_build_watermark.py
+
       - name: Set up JDK 25.0.5.1+ and Gradle memory
         script: |
           set -euo pipefail
