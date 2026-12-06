@@ -649,7 +649,6 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                         title = stringResource(Res.string.player_actions_at_bottom),
                         description = stringResource(Res.string.player_actions_at_bottom_description),
                         checked = settings.playerActionsAtBottom,
-                        enabled = selectedPlayerType != PlayerType.CLASSIC,
                     ) { settings.playerActionsAtBottom = it }
                 }
                 if (host.platform != SettingsPlatform.DESKTOP) {

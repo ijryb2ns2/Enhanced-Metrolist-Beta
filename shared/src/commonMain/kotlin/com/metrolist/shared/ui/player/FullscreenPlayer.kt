@@ -87,6 +87,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
@@ -105,6 +106,7 @@ import com.metrolist.shared.generated.resources.album_art
 import com.metrolist.shared.generated.resources.close
 import com.metrolist.shared.generated.resources.enter_pip
 import com.metrolist.shared.generated.resources.exit_fullscreen
+import com.metrolist.shared.generated.resources.mixing
 import com.metrolist.shared.generated.resources.more_options
 import com.metrolist.shared.generated.resources.pause
 import com.metrolist.shared.generated.resources.play

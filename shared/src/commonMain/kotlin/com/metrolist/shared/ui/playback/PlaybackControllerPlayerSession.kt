@@ -303,6 +303,7 @@ class PlaybackControllerPlayerSession(
     override fun castTo(device: CastDevice) = controller.castTo(device)
 
     override val autoMixPreviewProgress: StateFlow<Float?> get() = controller.autoMixPreviewProgress
+    override val isAutoMixTransitioning: StateFlow<Boolean> get() = controller.isAutoMixTransitioning
     override val autoMixPreviewLoading: StateFlow<Boolean> get() = controller.autoMixPreviewLoading
     override val videoModeError: StateFlow<String?> get() = controller.videoModeError
 

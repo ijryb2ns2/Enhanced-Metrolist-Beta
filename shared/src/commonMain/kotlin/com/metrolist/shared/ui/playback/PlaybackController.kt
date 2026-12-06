@@ -233,6 +233,7 @@ interface PlaybackController {
     fun castTo(device: CastDevice) = Unit
 
     val autoMixPreviewProgress: StateFlow<Float?> get() = NoOpAutoMixPreviewProgress
+    val isAutoMixTransitioning: StateFlow<Boolean> get() = NoOpAutoMixTransitioning
     val autoMixPreviewLoading: StateFlow<Boolean> get() = NoOpAutoMixPreviewLoading
     val videoModeError: StateFlow<String?> get() = NoOpVideoModeError
 
@@ -244,6 +245,7 @@ interface PlaybackController {
 }
 
 private val NoOpAutoMixPreviewProgress: StateFlow<Float?> = MutableStateFlow(null)
+private val NoOpAutoMixTransitioning: StateFlow<Boolean> = MutableStateFlow(false)
 private val NoOpAutoMixPreviewLoading: StateFlow<Boolean> = MutableStateFlow(false)
 private val NoOpVideoModeError: StateFlow<String?> = MutableStateFlow(null)
 
