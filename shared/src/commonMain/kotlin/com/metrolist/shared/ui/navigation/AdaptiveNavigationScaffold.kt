@@ -481,7 +481,6 @@ fun <T> AdaptiveNavigationScaffold(
 }
 
 @Composable
-@Composable
 private fun <T> TopPillNavigation(
     items: List<AdaptiveNavigationItem<T>>,
     selectedKey: T?,

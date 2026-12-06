@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -37,6 +38,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -56,10 +58,12 @@ import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.error
 import com.metrolist.shared.generated.resources.error_occurred
 import com.metrolist.shared.generated.resources.more_options
+import com.metrolist.shared.generated.resources.mute
 import com.metrolist.shared.generated.resources.playlist_removed_from_youtube
 import com.metrolist.shared.generated.resources.retry
 import com.metrolist.shared.generated.resources.unable_to_load_podcast
 import com.metrolist.shared.generated.resources.unable_to_update_podcast
+import com.metrolist.shared.generated.resources.unmute
 import com.metrolist.shared.model.AlbumItem
 import com.metrolist.shared.model.AlbumPage
 import com.metrolist.shared.model.ArtistItem
@@ -377,6 +381,7 @@ internal fun MobileArtistScreen(
     val previewSession = LocalPlayerSession.current
     val heroPreviewEnabled by Settings.shared::artistHeroVideoPreview
     var previewPhase by remember(artistId) { mutableIntStateOf(0) }
+    val latestPage = rememberUpdatedState(page)
     var previewMuted by remember(artistId) { mutableStateOf(false) }
     var previewBaseVolume by remember { mutableFloatStateOf(1f) }
     LaunchedEffect(previewMuted, previewPhase) {
@@ -394,14 +399,17 @@ internal fun MobileArtistScreen(
         val session = previewSession ?: return@LaunchedEffect
         val video =
             withTimeoutOrNull(10_000) {
-                snapshotFlow { page }
-                    .mapNotNull { result ->
-                        result
+                var found: SongItem? = null
+                while (found == null) {
+                    found =
+                        latestPage.value
                             ?.sections
                             ?.values
                             ?.firstOrNull { it.isVideoShelf() }
                             ?.firstOrNull() as? SongItem
-                    }.firstOrNull { it.duration != null }
+                    if (found == null) delay(300)
+                }
+                found
             } ?: return@LaunchedEffect
         if (session.currentSong.value?.id == video.id) return@LaunchedEffect
         previewBaseVolume = session.volume.value
@@ -412,7 +420,12 @@ internal fun MobileArtistScreen(
             session.setVideoMode(true)
             val started =
                 withTimeoutOrNull(8_000) {
-                    snapshotFlow { session.isPlaying.value && session.currentSong.value?.id == video.id }.first { it }
+                    var ok = false
+                    while (!ok) {
+                        ok = session.isPlaying.value && session.currentSong.value?.id == video.id
+                        if (!ok) delay(200)
+                    }
+                    true
                 } != null
             if (started) {
                 val durationSec = video.duration ?: (session.duration.value / 1000).takeIf { it > 0 } ?: 0L

@@ -1074,7 +1074,7 @@ private fun ArtistHeaderImage(
                 if (!wordmark.isNullOrBlank()) {
                     Text(
                         text = wordmark,
-                        fontFamily = remember { FontFamily(Font(Res.font.wrapped_flex)) },
+                        fontFamily = FontFamily(Font(Res.font.wrapped_flex)),
                         style =
                             TextStyle(
                                 fontSize = 40.sp,
