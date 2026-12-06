@@ -659,9 +659,14 @@ class MusicPlayer internal constructor(
                         }
                         _bufferedPosition.value = loadedPlaybackBufferEndMs(currentMs, durationMs, loadedRanges)
                         if (currentSec != null && !isResourceReloadSeekPending && !isPositionSeekPending) {
-                            _currentPosition.value = currentMs.coerceAtMost(_duration.value.takeIf { it > 0L } ?: Long.MAX_VALUE)
-                            skipDetectedSilence(currentMs)
-                            if (!isPositionSeekPending) updatePreparedPlayback(currentMs, nativeEndMs.takeIf { it > 0L } ?: durationMs)
+                            // The dual-deck AutoMix audition is pure listening: the visible position,
+                            // lyrics, progress bar and play history stay frozen where the user left
+                            // them, while the preview ticker drives its own waveform clock.
+                            if (!isAutoMixPreviewActive) {
+                                _currentPosition.value = currentMs.coerceAtMost(_duration.value.takeIf { it > 0L } ?: Long.MAX_VALUE)
+                                skipDetectedSilence(currentMs)
+                                if (!isPositionSeekPending) updatePreparedPlayback(currentMs, nativeEndMs.takeIf { it > 0L } ?: durationMs)
+                            }
                             if (player == activePlayer && nativeEndMs != actualDurMs && currentMs >= nativeEndMs) {
                                 notifyPlaybackEnded()
                             }
@@ -1850,7 +1855,8 @@ class MusicPlayer internal constructor(
                 launchIfBothCued()
             }
         }
-        _currentPosition.value = leadInMs
+        // Keep the frozen UI position at the audition's return point, not at the deck's lead-in.
+        _currentPosition.value = previewReturnPositionMs ?: leadInMs
         updatePlaybackObservation()
         sampleChanges.trySend(Unit)
         return true

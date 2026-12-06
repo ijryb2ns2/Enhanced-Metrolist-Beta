@@ -728,6 +728,41 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                     checked = settings.artworkAutoCenter,
                 ) { settings.artworkAutoCenter = it }
             }
+            group("glow", stringResource(Res.string.ambient_glow)) {
+                switch(
+                    id = "ambientGlow",
+                    title = stringResource(Res.string.ambient_glow),
+                    description = stringResource(Res.string.ambient_glow_desc),
+                    checked = settings.ambientGlowEnabled,
+                ) { settings.ambientGlowEnabled = it }
+                inlineSlider(
+                    id = "ambientGlowIntensity",
+                    enabled = settings.ambientGlowEnabled,
+                    title = stringResource(Res.string.ambient_glow_intensity),
+                    valueLabel = "${(settings.ambientGlowIntensity * 100).roundToInt()}%",
+                    value = settings.ambientGlowIntensity.coerceIn(0.1f, 1f),
+                    defaultValue = 0.65f,
+                    range = 0.1f..1f,
+                    steps = 8,
+                ) { settings.ambientGlowIntensity = it }
+                inlineSlider(
+                    id = "ambientGlowThickness",
+                    enabled = settings.ambientGlowEnabled,
+                    title = stringResource(Res.string.ambient_glow_thickness),
+                    valueLabel = "${(settings.ambientGlowThickness * 100).roundToInt()}%",
+                    value = settings.ambientGlowThickness.coerceIn(0.04f, 0.3f),
+                    defaultValue = 0.14f,
+                    range = 0.04f..0.3f,
+                    steps = 12,
+                ) { settings.ambientGlowThickness = it }
+                switch(
+                    id = "ambientGlowPulse",
+                    enabled = settings.ambientGlowEnabled,
+                    title = stringResource(Res.string.ambient_glow_pulse),
+                    description = stringResource(Res.string.ambient_glow_pulse_desc),
+                    checked = settings.ambientGlowPulse,
+                ) { settings.ambientGlowPulse = it }
+            }
             group("progress", stringResource(Res.string.progress_bar)) {
                 choice(
                     id = "sliderStyle",
