@@ -647,7 +647,8 @@ private final class IosNowPlayingAnimatedArtworkHost: NSObject, IosNowPlayingAni
             presetName: AVAssetExportPresetHighestQuality
         ) else { return nil }
         exportSession.videoComposition = videoComposition
-        exportSession.outputFileType = .mp4
+        // The async export(to:as:) takes the file type; the outputFileType setter is redundant
+        // and deprecated as of the iOS 27 SDK.
         exportSession.shouldOptimizeForNetworkUse = true
         let tempURL = fileURL
             .deletingLastPathComponent()
