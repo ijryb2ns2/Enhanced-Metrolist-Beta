@@ -4,6 +4,7 @@ package com.metrolist.shared.ui.mobile
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Button
@@ -27,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,6 +39,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.metrolist.shared.api.PlaylistNotFoundException
@@ -367,6 +372,12 @@ internal fun MobileArtistScreen(
     val previewSession = LocalPlayerSession.current
     val heroPreviewEnabled by Settings.shared::artistHeroVideoPreview
     var previewPhase by remember(artistId) { mutableIntStateOf(0) }
+    var previewMuted by remember(artistId) { mutableStateOf(false) }
+    var previewBaseVolume by remember { mutableFloatStateOf(1f) }
+    LaunchedEffect(previewMuted, previewPhase) {
+        val muteSession = previewSession ?: return@LaunchedEffect
+        if (previewPhase != 0) muteSession.setVolume(if (previewMuted) 0f else previewBaseVolume)
+    }
     val previewAlpha by
         animateFloatAsState(
             if (previewPhase == 2) 0f else 1f,
@@ -388,7 +399,8 @@ internal fun MobileArtistScreen(
                     }.firstOrNull { it.duration != null }
             } ?: return@LaunchedEffect
         if (session.currentSong.value?.id == video.id) return@LaunchedEffect
-        val baseVolume = session.volume.value
+        previewBaseVolume = session.volume.value
+        val baseVolume = previewBaseVolume
         previewPhase = 1
         try {
             playbackController.play(video, listOf(video))
@@ -435,86 +447,112 @@ internal fun MobileArtistScreen(
             SongLikeState.likedSongsForDisplay.mapTo(hashSetOf()) { it.id }
         },
     )
-    ArtistScreen(
-        currentSongId = playbackState.currentSongId,
-        isPlaying = playbackState.isPlaying,
-        artist = artist,
-        artistId = artistId,
-        initialArtistName = fallbackTitle,
-        headerVideoLayer =
-            if (previewPhase != 0) {
-                { heroModifier ->
-                    MobileMusicVideoSurface(
-                        modifier = heroModifier.alpha(previewAlpha),
-                        cornerRadius = 0.dp,
-                        fillContainer = true,
-                        showControls = false,
-                        onFullscreenClick = null,
-                    )
-                }
-            } else {
-                null
+    Box(Modifier.fillMaxSize()) {
+        ArtistScreen(
+            currentSongId = playbackState.currentSongId,
+            isPlaying = playbackState.isPlaying,
+            artist = artist,
+            artistId = artistId,
+            initialArtistName = fallbackTitle,
+            sections = sections,
+            sectionBrowseIds = page?.sectionBrowseIds.orEmpty(),
+            isLoading = isLoading,
+            errorMessage = loadError,
+            onRefresh = {
+                operationError = null
+                loader.load()
             },
-        sections = sections,
-        sectionBrowseIds = page?.sectionBrowseIds.orEmpty(),
-        isLoading = isLoading,
-        errorMessage = loadError,
-        onRefresh = {
-            operationError = null
-            loader.load()
-        },
-        onItemClick = { sectionTitle, item ->
-            if (item is SongItem) {
-                scope.launch {
-                    val songs = fullArtistShelfQueue(item, sectionTitle, sections, page?.sectionBrowseIds.orEmpty())
-                    playbackController.play(songs.first { it.id == item.id }, songs)
-                }
-            } else {
-                onItemClick(item)
-            }
-        },
-        onItemLongClick = onSongMenu,
-        onSectionClick =
-            onBrowse?.let { browse ->
-                { browseId, params, title ->
-                    browse(MobileBrowseDestination(browseId, params, title, artistId))
+            onItemClick = { sectionTitle, item ->
+                if (item is SongItem) {
+                    scope.launch {
+                        val songs = fullArtistShelfQueue(item, sectionTitle, sections, page?.sectionBrowseIds.orEmpty())
+                        playbackController.play(songs.first { it.id == item.id }, songs)
+                    }
+                } else {
+                    onItemClick(item)
                 }
             },
-        isSubscribed = subscription.isSubscribed,
-        subscribeSuccessCount = subscription.subscribeSuccessCount,
-        showSubscribe = true,
-        onSubscribeClick = {
-            subscription.toggle(
-                scope,
-                request = {
-                    database.setArtistSubscribed(
-                        GlobalYouTubeRepository.instance,
-                        artistId,
-                        artist?.title ?: fallbackTitle.orEmpty(),
-                        it,
-                        artist?.thumbnail,
-                    )
+            onItemLongClick = onSongMenu,
+            onSectionClick =
+                onBrowse?.let { browse ->
+                    { browseId, params, title ->
+                        browse(MobileBrowseDestination(browseId, params, title, artistId))
+                    }
                 },
-                onError = { onError(errorText) },
-            )
-        },
-        isSongLiked = { songId -> songId.isNotBlank() && songId in likedSongIds },
-        onLikeSong = { SongLikeState.toggleLike(it) },
-        onBackClick = onBack,
-        onAboutClick = { artist?.let { onAbout(it, artistCatalogTitles(artistPage?.sections.orEmpty())) } },
-        description = artist?.description,
-        aboutImageUrl = artist?.banner ?: artist?.thumbnail,
-        onMenuClick = {
-            onSongMenu(artist ?: CollectionPreviews.artist(artistId) ?: ArtistItem(artistId, fallbackTitle.orEmpty(), null))
-        },
-        onPlayAllClick = { playArtistSongs(false) },
-        onShuffleClick = { playArtistSongs(true) },
-        onMixClick = {
-            allSongs.firstOrNull { !it.isUnavailable }?.let { playbackController.startRadio(it) }
-        },
-        contentPadding = PaddingValues(bottom = 88.dp),
-        modifier = modifier.fillMaxSize(),
-    )
+            isSubscribed = subscription.isSubscribed,
+            subscribeSuccessCount = subscription.subscribeSuccessCount,
+            showSubscribe = true,
+            onSubscribeClick = {
+                subscription.toggle(
+                    scope,
+                    request = {
+                        database.setArtistSubscribed(
+                            GlobalYouTubeRepository.instance,
+                            artistId,
+                            artist?.title ?: fallbackTitle.orEmpty(),
+                            it,
+                            artist?.thumbnail,
+                        )
+                    },
+                    onError = { onError(errorText) },
+                )
+            },
+            isSongLiked = { songId -> songId.isNotBlank() && songId in likedSongIds },
+            onLikeSong = { SongLikeState.toggleLike(it) },
+            onBackClick = onBack,
+            onAboutClick = { artist?.let { onAbout(it, artistCatalogTitles(artistPage?.sections.orEmpty())) } },
+            description = artist?.description,
+            aboutImageUrl = artist?.banner ?: artist?.thumbnail,
+            onMenuClick = {
+                onSongMenu(artist ?: CollectionPreviews.artist(artistId) ?: ArtistItem(artistId, fallbackTitle.orEmpty(), null))
+            },
+            onPlayAllClick = { playArtistSongs(false) },
+            onShuffleClick = { playArtistSongs(true) },
+            onMixClick = {
+                allSongs.firstOrNull { !it.isUnavailable }?.let { playbackController.startRadio(it) }
+            },
+            contentPadding = PaddingValues(bottom = 88.dp),
+            modifier = modifier.fillMaxSize(),
+        )
+        if (previewPhase != 0) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .graphicsLayer { alpha = previewAlpha },
+            ) {
+                MobileMusicVideoSurface(
+                    modifier = Modifier.fillMaxSize(),
+                    cornerRadius = 0.dp,
+                    fillContainer = true,
+                    showControls = false,
+                    onFullscreenClick = null,
+                )
+                IconButton(
+                    onClick = { previewMuted = !previewMuted },
+                    modifier =
+                        Modifier
+                            .align(Alignment.TopStart)
+                            .windowInsetsPadding(WindowInsets.statusBars)
+                            .padding(8.dp)
+                            .size(44.dp),
+                    shapes = IconButtonDefaults.shapes(),
+                ) {
+                    Icon(
+                        imageVector =
+                            if (previewMuted) {
+                                MetrolistIcons.AutoMirrored.Filled.VolumeOff
+                            } else {
+                                MetrolistIcons.AutoMirrored.Filled.VolumeUp
+                            },
+                        contentDescription = stringResource(if (previewMuted) Res.string.unmute else Res.string.mute),
+                        tint = Color.White,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
