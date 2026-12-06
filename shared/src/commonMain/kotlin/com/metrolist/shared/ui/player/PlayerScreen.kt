@@ -260,6 +260,7 @@ import com.metrolist.shared.ui.components.nextArtworkUrl
 import com.metrolist.shared.ui.components.playbackMarquee
 import com.metrolist.shared.ui.components.playerControlBlend
 import com.metrolist.shared.ui.components.previousArtworkUrl
+import com.metrolist.shared.ui.components.rememberAlbumFallbackGradient
 import com.metrolist.shared.ui.components.rememberBottomSheetState
 import com.metrolist.shared.ui.components.rememberTrackMarquee
 import com.metrolist.shared.ui.components.sheetBackContent
@@ -270,6 +271,7 @@ import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.navigation.NavigationBackHandler
 import com.metrolist.shared.ui.navigation.blockInput
 import com.metrolist.shared.ui.theme.ComponentShapes
+import com.metrolist.shared.ui.theme.DefaultThemeColor
 import com.metrolist.shared.ui.utils.AppDeviceType
 import com.metrolist.shared.ui.utils.LocalAppDeviceType
 import com.metrolist.shared.ui.utils.isAppleMobile
@@ -1186,7 +1188,17 @@ fun PlayerScreen(
         }
     }
 
-    val gradientColors = if (currentSong?.displayThumbnail != null) uiState.gradientColors else emptyList()
+    val fallbackGradient = rememberAlbumFallbackGradient(currentSong?.displayThumbnail)
+    val gradientColors =
+        if (currentSong?.displayThumbnail != null) {
+            if (uiState.dominantColor == DefaultThemeColor && !fallbackGradient.isNullOrEmpty()) {
+                fallbackGradient
+            } else {
+                uiState.gradientColors
+            }
+        } else {
+            emptyList()
+        }
 
     // Show video throughout visible sheet motion so reopening does not briefly expose static artwork.
     val shouldPresentMusicVideo =
@@ -1422,6 +1434,17 @@ fun PlayerScreen(
                 derivedStateOf { !useLandscapeLayout && queueSheetState.progress > 0.2f }
             }
             val landscapeQueueVisible = useLandscapeLayout && !queueSheetState.isCollapsed && !queueSheetState.isDismissed
+            // Tracks without lyrics used to park the player on a ghost page (artwork column plus an
+            // empty lyrics panel). Once the fetch settles empty, collapse the lyrics panel so the
+            // switch lands on the backdrop layout instead.
+            LaunchedEffect(uiState.isLyricsVisible, uiState.isLyricsLoading, uiState.lyrics.isEmpty(), currentSong?.id) {
+                if (uiState.isLyricsVisible && !uiState.isLyricsLoading && uiState.lyrics.isEmpty()) {
+                    delay(1200)
+                    if (uiState.isLyricsVisible && !uiState.isLyricsLoading && uiState.lyrics.isEmpty()) {
+                        viewModel.setLyricsVisible(false)
+                    }
+                }
+            }
             val controlsBesideArtwork = useLandscapeLayout && !useTabletLayout && !landscapeQueueVisible
             val playerMenuActions =
                 if (!isTv) {
@@ -1866,8 +1889,8 @@ fun PlayerScreen(
                     ) {
                         val sharedTransitionScope = this
                         val stageArtworkLuminance =
-                            remember(uiState.gradientColors) {
-                                uiState.gradientColors
+                            remember(gradientColors) {
+                                gradientColors
                                     .takeIf { it.isNotEmpty() }
                                     ?.map { it.luminance() }
                                     ?.average()
@@ -1937,7 +1960,7 @@ fun PlayerScreen(
                                 isCasting = castState.isConnected,
                                 isBuffering = castState.isBuffering,
                                 canControlPlayback = !isListenTogetherGuest,
-                                accentColor = uiState.gradientColors.firstOrNull() ?: MaterialTheme.colorScheme.primary,
+                                accentColor = gradientColors.firstOrNull() ?: MaterialTheme.colorScheme.primary,
                                 playPauseFocusRequester = playPauseFocusRequester,
                                 onClose = { if (isFullscreen) viewModel.toggleFullscreen() else onClose() },
                                 onHideLyrics = { viewModel.setLyricsVisible(false) },
