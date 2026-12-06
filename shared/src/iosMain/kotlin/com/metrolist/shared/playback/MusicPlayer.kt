@@ -1705,15 +1705,9 @@ class MusicPlayer internal constructor(
     ): AutoMixPlan? {
         val previewOverride = previewAutoMixConfig
         val outgoingSong = _currentSong.value ?: return null
-        if (previewOverride == null) {
-            if (!Settings.shared.autoMixEnabled) return null
-            // A track shorter than the mix window would spend its whole life fading; hand off cleanly instead.
-            if (durationMs in 1L until AUTOMIX_MIN_OUTGOING_MS) return null
-            val hasExplicitOverride = AutoMixTransitionStore.getOverride(outgoingSong.id, prepared.song.id) != null
-            if (!hasExplicitOverride && Settings.shared.crossfadeGapless && songsShareAlbum(outgoingSong, prepared.song)) {
-                return null
-            }
-        }
+        // AutoMix outranks same-album gapless: the gapless toggle only applies to plain crossfade mode,
+        // otherwise playing a single album would silently disable every mix during normal playback.
+        if (previewOverride == null && !Settings.shared.autoMixEnabled) return null
         val incomingDuration = CMTimeGetSeconds(prepared.item.duration)
         val knownIncomingDurationMs =
             if (!incomingDuration.isFinite() || incomingDuration <= 0.0) {

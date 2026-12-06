@@ -5,6 +5,7 @@ package com.metrolist.shared.ui.mobile
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -55,13 +56,16 @@ import com.metrolist.shared.db.cacheRemotePlaylist
 import com.metrolist.shared.db.cachedRemotePlaylistSections
 import com.metrolist.shared.db.entities.toSongItem
 import com.metrolist.shared.generated.resources.Res
+import com.metrolist.shared.generated.resources.close
 import com.metrolist.shared.generated.resources.error
 import com.metrolist.shared.generated.resources.error_occurred
 import com.metrolist.shared.generated.resources.more_options
+import com.metrolist.shared.generated.resources.mute
 import com.metrolist.shared.generated.resources.playlist_removed_from_youtube
 import com.metrolist.shared.generated.resources.retry
 import com.metrolist.shared.generated.resources.unable_to_load_podcast
 import com.metrolist.shared.generated.resources.unable_to_update_podcast
+import com.metrolist.shared.generated.resources.unmute
 import com.metrolist.shared.model.AlbumItem
 import com.metrolist.shared.model.AlbumPage
 import com.metrolist.shared.model.ArtistItem
@@ -132,6 +136,7 @@ import com.metrolist.shared.youtube.playback.PlaybackNetworkStateStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -381,6 +386,16 @@ internal fun MobileArtistScreen(
     var previewPhase by remember(artistId) { mutableIntStateOf(0) }
     val latestPage = rememberUpdatedState(page)
     var previewBaseVolume by remember { mutableFloatStateOf(1f) }
+    var previewMuted by remember(artistId) { mutableStateOf(false) }
+    var teaserControls by remember { mutableStateOf(false) }
+    val previewSkipSignals = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
+    LaunchedEffect(previewPhase) {
+        if (previewPhase == 0) teaserControls = false
+    }
+    LaunchedEffect(previewMuted, previewPhase) {
+        val muteSession = previewSession ?: return@LaunchedEffect
+        if (previewPhase != 0) muteSession.setVolume(if (previewMuted) 0f else previewBaseVolume)
+    }
     val previewAlpha by
         animateFloatAsState(
             if (previewPhase == 2) 0f else 1f,
@@ -429,7 +444,8 @@ internal fun MobileArtistScreen(
             val durationSec = video.duration ?: (session.duration.value / 1000).takeIf { it > 0 } ?: 0L
             val chorusMs = (durationSec * 35 / 100).coerceIn(20, 75) * 1000
             session.seekTo(chorusMs)
-            delay(25_000)
+            // Hidden skip control: the tap-revealed button ends the highlight early.
+            withTimeoutOrNull(25_000) { previewSkipSignals.first() }
             previewPhase = 2
             repeat(14) { step ->
                 delay(200)
@@ -530,8 +546,14 @@ internal fun MobileArtistScreen(
             modifier = modifier.fillMaxSize(),
         )
         if (previewPhase != 0) {
-            Box(Modifier.fillMaxSize().graphicsLayer { alpha = previewAlpha }.background(Color.Black)) {
-                // Reference: the chorus teaser owns the whole screen, edge to edge, with no controls at all.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = previewAlpha }
+                    .background(Color.Black)
+                    .clickable(interactionSource = null, indication = null) { teaserControls = !teaserControls },
+            ) {
+                // Reference: the chorus teaser owns the whole screen; its controls stay hidden until tapped.
                 MobileMusicVideoSurface(
                     modifier = Modifier.fillMaxSize(),
                     cornerRadius = 0.dp,
@@ -539,6 +561,51 @@ internal fun MobileArtistScreen(
                     showControls = false,
                     onFullscreenClick = null,
                 )
+                if (teaserControls) {
+                    IconButton(
+                        onClick = { previewMuted = !previewMuted },
+                        modifier =
+                            Modifier
+                                .align(Alignment.TopStart)
+                                .windowInsetsPadding(WindowInsets.statusBars)
+                                .padding(8.dp)
+                                .size(44.dp),
+                        shapes = IconButtonDefaults.shapes(),
+                    ) {
+                        Icon(
+                            imageVector =
+                                if (previewMuted) {
+                                    MetrolistIcons.AutoMirrored.Filled.VolumeOff
+                                } else {
+                                    MetrolistIcons.AutoMirrored.Filled.VolumeUp
+                                },
+                            contentDescription = stringResource(if (previewMuted) Res.string.unmute else Res.string.mute),
+                            tint = Color.White,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = { previewSkipSignals.trySend(Unit) },
+                        modifier =
+                            Modifier
+                                .align(Alignment.TopEnd)
+                                .windowInsetsPadding(WindowInsets.statusBars)
+                                .padding(8.dp)
+                                .size(44.dp),
+                        shapes = IconButtonDefaults.shapes(),
+                    ) {
+                        Icon(
+                            imageVector = MetrolistIcons.Default.Close,
+                            contentDescription = stringResource(Res.string.close),
+                            tint = Color.White,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                    LaunchedEffect(Unit) {
+                        delay(3_000)
+                        teaserControls = false
+                    }
+                }
             }
         }
     }

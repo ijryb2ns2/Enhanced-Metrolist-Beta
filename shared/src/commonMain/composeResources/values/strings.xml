@@ -3145,7 +3145,7 @@
     <!-- Translators: Imperative action label for crossfade gapless in the settings. -->
     <string name="crossfade_gapless">Disable for gapless albums</string>
     <!-- Translators: Supporting text beneath the crossfade gapless option in the settings. -->
-    <string name="crossfade_gapless_desc">Don\u0027t crossfade if the album is gapless</string>
+    <string name="crossfade_gapless_desc">Plain crossfade skips gapless albums. AutoMix still mixes every transition, even inside one album.</string>
     <!-- Translators: Switch label for DJ-style automatic song mixing in Playback > Sound settings. -->
     <string name="automix">AutoMix</string>
     <string name="mixing">Mixing</string>
