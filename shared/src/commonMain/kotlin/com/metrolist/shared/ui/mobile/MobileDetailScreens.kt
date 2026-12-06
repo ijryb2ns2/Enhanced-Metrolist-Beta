@@ -658,7 +658,9 @@ internal fun MobileArtistScreen(
                     .fillMaxSize()
                     .background(Color.Black)
                     .graphicsLayer { alpha = if (heroMvOverlay) heroMvAlpha else heroCanvasAlpha }
-                    .clickable(interactionSource = null, indication = null) {},
+                    .clickable(interactionSource = null, indication = null) {
+                        if (heroMvOverlay) heroSkipSignals.tryEmit(Unit) else heroCanvasDismissed = true
+                    },
             ) {
                 if (heroMvOverlay) {
                     val previewStream = heroPreviewStream
@@ -668,7 +670,7 @@ internal fun MobileArtistScreen(
                             previewStream,
                             heroMvStartMs,
                             !heroMvEnding,
-                            Modifier.fillMaxSize(),
+                            if (heroMvReady) Modifier.fillMaxSize() else Modifier.size(0.dp),
                             { heroMvReady = it },
                             { heroSkipSignals.tryEmit(Unit) },
                         )
@@ -679,9 +681,19 @@ internal fun MobileArtistScreen(
                         playing = !heroCanvasDismissed,
                         onReadyChanged = { heroCanvasReady = it },
                         onError = { heroCanvasFailed = true },
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = if (heroCanvasReady) Modifier.fillMaxSize() else Modifier.size(0.dp),
                     )
                 }
+                // Drawn after the native video view: Compose layers ordered after a UIKitView paint
+                // above it, so this cover is what actually fades the preview in and out.
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(Color.Black)
+                        .graphicsLayer {
+                            alpha = (1f - (if (heroMvOverlay) heroMvAlpha else heroCanvasAlpha)).coerceIn(0f, 1f)
+                        },
+                )
                 Row(
                     Modifier
                         .align(Alignment.TopEnd)
