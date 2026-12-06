@@ -518,11 +518,17 @@ class AnimatedArtworkService internal constructor(
         explicit: Boolean? = null,
         includeTallVariant: Boolean = true,
         resolution: AnimatedCoverResolution? = null,
+        ignoreSettingsGate: Boolean = false,
+        skipNegativeCache: Boolean = false,
     ): AnimatedCoverResult? {
         if (title.length > MAX_METADATA_CHARS || artist.length > MAX_METADATA_CHARS || (album?.length ?: 0) > MAX_METADATA_CHARS) {
             return null
         }
-        if (!Settings.shared.enableAnimatedCovers || !Settings.shared.isAnimatedArtworkAllowedOnNetwork()) return null
+        if (!ignoreSettingsGate &&
+            (!Settings.shared.enableAnimatedCovers || !Settings.shared.isAnimatedArtworkAllowedOnNetwork())
+        ) {
+            return null
+        }
         // Callers that present the artwork full-bleed (artist hero) ask for ORIGINAL explicitly.
         val effectiveResolution = resolution ?: Settings.shared.animatedCoverResolution
 
@@ -567,7 +573,7 @@ class AnimatedArtworkService internal constructor(
                             YtLogger.w(TAG, "Refusing to serve untrusted cached animated artwork URL")
                         }
                         // Only honor negative cache entries on exact track keys, never on shared album keys.
-                        if (key == fullCacheKey || key == cacheKey) return null
+                        if (!skipNegativeCache && (key == fullCacheKey || key == cacheKey)) return null
                     }
                 }
                 cacheGeneration

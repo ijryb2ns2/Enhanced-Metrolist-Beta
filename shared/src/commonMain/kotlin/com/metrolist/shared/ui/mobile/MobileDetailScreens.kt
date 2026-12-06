@@ -82,6 +82,7 @@ import com.metrolist.shared.model.PlaylistSongSort
 import com.metrolist.shared.model.PodcastPage
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.YTItem
+import com.metrolist.shared.model.artworkExplicitness
 import com.metrolist.shared.model.canEdit
 import com.metrolist.shared.model.filterForPlaylistSearch
 import com.metrolist.shared.model.indexOfPlaylistOccurrence
@@ -485,41 +486,53 @@ internal fun MobileArtistScreen(
                 ?.takeIf { it.kind != HeroPickKind.CANVAS }
                 ?.let { picked -> songs.firstOrNull { it.id == picked.songId && it.isVideoSong } }
         val skipCanvasProbes = pick?.kind == HeroPickKind.MV && pickedMv != null
-        // Probe canvases with the picked track first: the first usable canvas (or the picked one)
-        // becomes the preview while every hit feeds the picker list.
+        // Probe canvases with the picked track first: studio tracks before videos for best hit rate.
         val ordered =
             if (skipCanvasProbes) {
                 emptyList<SongItem>()
             } else {
+                val studioFirst = songs.sortedBy { it.isVideoSong }
                 buildList {
                     pick?.let { picked -> songs.firstOrNull { it.id == picked.songId }?.let { add(it) } }
-                    songs.take(6).forEach { song -> if (pick == null || song.id != pick.songId) add(song) }
+                    studioFirst.take(6).forEach { song -> if (pick == null || song.id != pick.songId) add(song) }
                 }
             }
-        val probed = mutableListOf<Pair<SongItem, String>>()
         var previewUrl: String? = null
         for (song in ordered) {
+            val spotifyUrl =
+                try {
+                    SpotifyCanvasResolver.resolve(
+                        title = song.title,
+                        artist = artistName,
+                        album = song.album?.name,
+                        durationMs = song.duration?.takeIf { it > 0 }?.times(1000L),
+                        primaryArtist = song.artists.firstOrNull()?.name,
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
             val url =
-                SpotifyCanvasResolver.resolve(
-                    title = song.title,
-                    artist = artistName,
-                    album = song.album?.name,
-                    durationMs = song.duration?.takeIf { it > 0 }?.times(1000L),
-                    primaryArtist = song.artists.firstOrNull()?.name,
-                )
-                    ?: heroCanvasService
-                        .fetchAnimatedCover(
-                            title = song.title,
-                            artist = artistName,
-                            album = song.album?.name,
-                            explicit = song.isExplicit,
-                            resolution = AnimatedCoverResolution.ORIGINAL,
-                        )?.url
-                        ?.takeIf(String::isNotBlank)
-            if (url != null) {
-                probed += song to url
-                if (previewUrl == null && (pick == null || pick.songId == song.id)) previewUrl = url
-                if (previewUrl != null && (pick != null || probed.size >= 3)) break
+                spotifyUrl
+                    ?: try {
+                        heroCanvasService
+                            .fetchAnimatedCover(
+                                title = song.title,
+                                artist = artistName,
+                                album = song.album?.name,
+                                explicit = song.artworkExplicitness,
+                                resolution = AnimatedCoverResolution.ORIGINAL,
+                                ignoreSettingsGate = true,
+                            )?.let { it.url.takeIf(String::isNotBlank) ?: it.tallUrl?.takeIf(String::isNotBlank) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
+            if (url != null && (pick == null || pick.songId == song.id)) {
+                previewUrl = url
+                break
             }
         }
         if (previewUrl != null) {

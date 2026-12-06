@@ -68,6 +68,7 @@ import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.artworkExplicitness
 import com.metrolist.shared.model.isLive
 import com.metrolist.shared.model.isOfficialMusicVideo
+import com.metrolist.shared.model.isPodcast
 import com.metrolist.shared.model.isVideoSong
 import com.metrolist.shared.settings.AnimatedCoverResolution
 import com.metrolist.shared.settings.HeroPickKind
@@ -82,17 +83,24 @@ import com.metrolist.shared.ui.components.images.AsyncImage
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.utils.DragScrollableColumn
 import com.metrolist.shared.utils.formatDuration
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.stringResource
 import org.koin.mp.KoinPlatform
 import kotlin.math.abs
 import kotlin.math.roundToLong
 
 private const val HERO_PICK_SEARCH_RESULTS = 12
-private const val HERO_PICK_CANVAS_PROBES = 5
+private const val HERO_PICK_CANVAS_PROBES = 10
+private const val HERO_PICK_CANVAS_BATCH_SIZE = 4
+private const val HERO_CANVAS_PROBE_TIMEOUT_MS = 12_000L
 private const val HERO_PICK_MV_ROWS = 20
 private const val HERO_TRIM_FALLBACK_DURATION_MS = 180_000L
 private const val HERO_TRIM_MIN_SPAN_MS = 3_000L
@@ -145,7 +153,8 @@ private fun HeroPreviewPickerDialog(onDismiss: () -> Unit) {
     var chosen by remember { mutableStateOf<HeroPreviewArtist?>(null) }
     var searching by remember { mutableStateOf(false) }
     var searchResults by remember { mutableStateOf<List<HeroPreviewArtist>>(emptyList()) }
-    var clipsLoading by remember { mutableStateOf(false) }
+    var pageLoading by remember { mutableStateOf(false) }
+    var canvasProbing by remember { mutableStateOf(false) }
     var canvasClips by remember { mutableStateOf<List<SongItem>>(emptyList()) }
     var mvClips by remember { mutableStateOf<List<SongItem>>(emptyList()) }
     val bookmarked by database.dao().artistsBookmarkedByCreateDateAsc().collectAsState(initial = emptyList())
@@ -201,11 +210,25 @@ private fun HeroPreviewPickerDialog(onDismiss: () -> Unit) {
         val target = chosen ?: return@LaunchedEffect
         canvasClips = emptyList()
         mvClips = emptyList()
-        clipsLoading = true
+        pageLoading = true
+        canvasProbing = false
         val page =
-            runCatching {
+            try {
                 withContext(Dispatchers.IO) { GlobalYouTubeRepository.instance.getArtist(target.id) }
-            }.getOrNull()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+        val artistName =
+            page
+                ?.sections
+                ?.get("header")
+                ?.filterIsInstance<ArtistItem>()
+                ?.firstOrNull()
+                ?.title
+                ?.takeIf(String::isNotBlank)
+                ?: target.name
         val songs =
             page
                 ?.sections
@@ -214,46 +237,52 @@ private fun HeroPreviewPickerDialog(onDismiss: () -> Unit) {
                 ?.filterIsInstance<SongItem>()
                 ?.distinctBy { it.id }
                 .orEmpty()
+        // Populate MV rows immediately so Canvas probing latency or failures never affect MV choices.
         mvClips =
             songs
                 .filter { it.isVideoSong }
                 .sortedByDescending { it.isOfficialMusicVideo }
                 .take(HERO_PICK_MV_ROWS)
-        val canvasService =
-            KoinPlatform.getKoinOrNull()?.getOrNull<AnimatedArtworkService>()
-                ?: AnimatedArtworkService(GlobalYouTube.client)
-        val found = mutableListOf<SongItem>()
-        for (song in songs.take(HERO_PICK_CANVAS_PROBES)) {
-            val url =
-                runCatching {
-                    withContext(Dispatchers.IO) {
-                        SpotifyCanvasResolver.resolve(
-                            title = song.title,
-                            artist = target.name,
-                            album = song.album?.name,
-                            durationMs = song.duration?.takeIf { it > 0 }?.times(1000L),
-                            primaryArtist = song.artists.firstOrNull()?.name,
-                        )
-                    }
-                }.getOrNull()
-                    ?: runCatching {
-                        withContext(Dispatchers.IO) {
-                            canvasService.fetchAnimatedCover(
-                                title = song.title,
-                                artist = target.name,
-                                album = song.album?.name,
-                                explicit = song.artworkExplicitness,
-                                resolution = AnimatedCoverResolution.ORIGINAL,
-                            )
-                        }
-                    }.getOrNull()
-                        ?.url
-            if (!url.isNullOrBlank()) {
-                found += song
-                canvasClips = found.toList()
+        pageLoading = false
+        val savedCanvasSongId =
+            heroPickFor(Settings.shared.artistHeroPicks, target.id)
+                ?.takeIf { it.kind == HeroPickKind.CANVAS }
+                ?.songId
+        val candidates = buildCanvasProbeCandidates(songs, savedCanvasSongId)
+        if (candidates.isEmpty()) return@LaunchedEffect
+
+        // Probe Canvas independently on picker open (bypassing artist-page probe memory,
+        // enableAnimatedCovers, and mobile-data gates); any failure hides only Canvas rows.
+        canvasProbing = true
+        val sharedService = KoinPlatform.getKoinOrNull()?.getOrNull<AnimatedArtworkService>()
+        val canvasService = sharedService ?: AnimatedArtworkService(GlobalYouTube.client)
+        val ownsCanvasService = sharedService == null
+        try {
+            val found = mutableListOf<SongItem>()
+            for (batch in candidates.chunked(HERO_PICK_CANVAS_BATCH_SIZE)) {
+                val hits =
+                    coroutineScope {
+                        batch
+                            .map { song ->
+                                async(Dispatchers.IO) {
+                                    val url = probeCanvasUrl(song, artistName, canvasService)
+                                    if (!url.isNullOrBlank()) song else null
+                                }
+                            }.awaitAll()
+                    }.filterNotNull()
+                if (hits.isNotEmpty()) {
+                    found += hits
+                    canvasClips = found.toList()
+                }
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Leave mvClips untouched; any already-discovered Canvas hits stay or section stays hidden.
+        } finally {
+            canvasProbing = false
+            if (ownsCanvasService) canvasService.dispose()
         }
-        clipsLoading = false
     }
 
     BasicAlertDialog(onDismissRequest = onDismiss) {
@@ -368,26 +397,46 @@ private fun HeroPreviewPickerDialog(onDismiss: () -> Unit) {
                                 }
                             }
                         }
-                        if (clipsLoading) {
+                        if (pageLoading) {
                             item(key = "loading") { HeroPickerLoadingRow() }
                         }
-                        canvasClips.forEach { song ->
-                            item(key = "canvas-${song.id}") {
-                                HeroPickerChoiceRow(
-                                    selected = current?.songId == song.id && current.kind != HeroPickKind.MV,
-                                    onClick = { savePick(song.id, HeroPickKind.CANVAS, null, null, true) },
-                                ) {
-                                    Column {
-                                        Text("Canvas · ${song.title}", style = MaterialTheme.typography.bodyLarge)
-                                        Text(
-                                            text = song.artists.joinToString(", ") { it.name },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
+                        if (canvasClips.isNotEmpty()) {
+                            item(key = "label-canvas") {
+                                HeroPickerSectionLabel(stringResource(Res.string.canvas))
+                            }
+                            canvasClips.forEach { song ->
+                                item(key = "canvas-${song.id}") {
+                                    HeroPickerChoiceRow(
+                                        selected = current?.songId == song.id && current.kind != HeroPickKind.MV,
+                                        onClick = { savePick(song.id, HeroPickKind.CANVAS, null, null, true) },
+                                    ) {
+                                        Column {
+                                            Text(
+                                                text = "Canvas · ${song.title}",
+                                                style = MaterialTheme.typography.bodyLarge,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = song.artists.joinToString(", ") { it.name },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
                                     }
                                 }
+                            }
+                        }
+                        if (canvasProbing) {
+                            item(key = "canvas-probing") {
+                                HeroPickerLoadingRow(stringResource(Res.string.artist_hero_pick_checking_canvas))
+                            }
+                        }
+                        if (mvClips.isNotEmpty()) {
+                            item(key = "label-mv") {
+                                HeroPickerSectionLabel(stringResource(Res.string.artist_hero_pick_section_mv))
                             }
                         }
                         mvClips.forEach { song ->
@@ -456,7 +505,7 @@ private fun HeroPreviewPickerDialog(onDismiss: () -> Unit) {
                                 }
                             }
                         }
-                        if (!clipsLoading && canvasClips.isEmpty() && mvClips.isEmpty()) {
+                        if (!pageLoading && !canvasProbing && canvasClips.isEmpty() && mvClips.isEmpty()) {
                             item(key = "empty") {
                                 Text(
                                     text = stringResource(Res.string.artist_hero_pick_none),
@@ -936,8 +985,78 @@ private fun HeroPickerSectionLabel(text: String) {
     )
 }
 
+private fun buildCanvasProbeCandidates(
+    songs: List<SongItem>,
+    savedCanvasSongId: String?,
+): List<SongItem> {
+    val prioritized =
+        buildList {
+            savedCanvasSongId?.let { id -> songs.firstOrNull { it.id == id }?.let(::add) }
+            addAll(songs.filter { !it.isVideoSong && !it.isPodcast })
+            addAll(songs.filter { it.isOfficialMusicVideo })
+            addAll(songs.filter { it.isVideoSong && !it.isOfficialMusicVideo })
+        }
+    val seenIds = mutableSetOf<String>()
+    val seenTitles = mutableSetOf<String>()
+    val result = mutableListOf<SongItem>()
+    for (song in prioritized) {
+        if (!seenIds.add(song.id)) continue
+        val titleKey = song.title.trim().lowercase()
+        val isSaved = song.id == savedCanvasSongId
+        if (!isSaved && titleKey.isNotEmpty() && !seenTitles.add(titleKey)) continue
+        if (isSaved && titleKey.isNotEmpty()) seenTitles.add(titleKey)
+        result += song
+        if (result.size >= HERO_PICK_CANVAS_PROBES) break
+    }
+    return result
+}
+
+private suspend fun probeCanvasUrl(
+    song: SongItem,
+    artistName: String,
+    canvasService: AnimatedArtworkService,
+): String? {
+    val primaryArtist = song.artists.firstOrNull()?.name
+    val durationMs = song.duration?.takeIf { it > 0L }?.times(1000L)
+    val spotifyUrl =
+        try {
+            withTimeoutOrNull(HERO_CANVAS_PROBE_TIMEOUT_MS) {
+                SpotifyCanvasResolver.resolve(
+                    title = song.title,
+                    artist = artistName,
+                    album = song.album?.name,
+                    durationMs = durationMs,
+                    primaryArtist = primaryArtist,
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    if (!spotifyUrl.isNullOrBlank()) return spotifyUrl
+    return try {
+        withTimeoutOrNull(HERO_CANVAS_PROBE_TIMEOUT_MS) {
+            canvasService
+                .fetchAnimatedCover(
+                    title = song.title,
+                    artist = artistName,
+                    album = song.album?.name,
+                    explicit = song.artworkExplicitness,
+                    resolution = AnimatedCoverResolution.ORIGINAL,
+                    ignoreSettingsGate = true,
+                    skipNegativeCache = true,
+                )?.let { it.url.takeIf(String::isNotBlank) ?: it.tallUrl?.takeIf(String::isNotBlank) }
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+}
+
 @Composable
-private fun HeroPickerLoadingRow() {
+private fun HeroPickerLoadingRow(label: String? = null) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -945,7 +1064,7 @@ private fun HeroPickerLoadingRow() {
     ) {
         CircularProgressIndicator(modifier = Modifier.size(18.dp))
         Text(
-            text = stringResource(Res.string.loading),
+            text = label ?: stringResource(Res.string.loading),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

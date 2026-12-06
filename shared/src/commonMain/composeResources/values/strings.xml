@@ -3176,6 +3176,8 @@
     <string name="artist_hero_trim_chorus">Default chorus</string>
     <string name="artist_hero_trim_duration">Selected %1$s</string>
     <string name="artist_hero_trim_hint">Drag either handle to set start and end</string>
+    <string name="artist_hero_pick_section_mv">Music videos</string>
+    <string name="artist_hero_pick_checking_canvas">Checking for Canvas…</string>
     <!-- Translators: Supporting text beneath the AutoMix switch in Playback > Sound settings. -->
     <string name="automix_desc">Beat-aware DJ transitions with automatic mix zone detection, volume curves, bass swap EQ, and filter effects</string>
     <!-- Translators: Label for the default AutoMix preset style option. -->
