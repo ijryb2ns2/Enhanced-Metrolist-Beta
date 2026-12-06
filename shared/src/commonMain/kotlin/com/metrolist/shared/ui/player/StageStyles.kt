@@ -37,7 +37,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -156,7 +155,6 @@ private fun stageWordBrush(
     )
 
 @Composable
-@ReadOnlyComposable
 private fun stageWordGlow(
     textShadow: Shadow?,
     accentColor: Color,
@@ -164,13 +162,21 @@ private fun stageWordGlow(
     fontSizePx: Float,
 ): Shadow {
     val onLight = LocalStageOnLight.current
+    // A slow breathing pulse in the album accent keeps the glow from reading as a static sticker.
+    val pulse by
+        rememberInfiniteTransition(label = "WordGlowPulse").animateFloat(
+            initialValue = 0.35f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(durationMillis = 2600), RepeatMode.Reverse),
+            label = "WordGlowPulse",
+        )
     val glowColor =
         if (onLight) {
-            lerp(Color.Transparent, accentColor.copy(alpha = 0.45f), current)
+            lerp(Color.Transparent, accentColor.copy(alpha = 0.30f + 0.24f * pulse), current)
         } else {
-            lerp(Color.Black.copy(alpha = 0.55f), accentColor.copy(alpha = 0.8f), current)
+            lerp(Color.Black.copy(alpha = 0.5f), accentColor.copy(alpha = 0.62f + 0.3f * pulse), current)
         }
-    val glowBlur = fontSizePx * if (onLight) 0.12f else 0.45f
+    val glowBlur = fontSizePx * if (onLight) (0.10f + 0.10f * pulse) else (0.38f + 0.24f * pulse * current)
     return if (textShadow == null) {
         Shadow(color = glowColor, blurRadius = glowBlur)
     } else {

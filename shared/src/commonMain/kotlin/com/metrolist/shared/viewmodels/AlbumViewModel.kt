@@ -48,6 +48,9 @@ class AlbumViewModel(
     private var loadGeneration = 0L
 
     init {
+        // Reopens hit the in-memory page cache first: the list and its unfold entrance play
+        // immediately while the network refresh lands in the background.
+        albumId?.let { id -> pageCache[id]?.let(::setAlbumPage) }
         scope.launch {
             BlockedContent.version.drop(1).collect {
                 applyBlockedContentFilter()
@@ -62,9 +65,9 @@ class AlbumViewModel(
         _selectedAlbumId.value = albumId
         loadJob?.cancel()
         pageJob?.cancel()
+        _isLoading.value = true
         loadJob =
             scope.launch {
-                _isLoading.value = true
                 _errorMessage.value = null
                 try {
                     repository
@@ -131,10 +134,21 @@ class AlbumViewModel(
 
     private fun setAlbumPage(albumPage: AlbumPage?) {
         unfilteredAlbumPage = albumPage
+        albumPage?.album?.id?.let { id ->
+            pageCache[id] = albumPage
+            while (pageCache.size > PAGE_CACHE_LIMIT) {
+                pageCache.remove(pageCache.keys.first())
+            }
+        }
         val filteredPage = albumPage?.let(BlockedContent::filterAlbumPage)
         _albumPage.value = filteredPage
         _albumInfo.value = filteredPage?.album
         _songs.value = filteredPage?.songs ?: emptyList()
+    }
+
+    companion object {
+        private const val PAGE_CACHE_LIMIT = 10
+        private val pageCache = LinkedHashMap<String, AlbumPage>()
     }
 
     private fun applyBlockedContentFilter() {

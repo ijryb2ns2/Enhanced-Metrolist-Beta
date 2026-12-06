@@ -119,6 +119,7 @@ import com.metrolist.shared.ui.components.PlayerLikeShareButtons
 import com.metrolist.shared.ui.components.PlayerPrimaryControls
 import com.metrolist.shared.ui.components.applySheetBackContentTransform
 import com.metrolist.shared.ui.components.applySheetBackTransform
+import com.metrolist.shared.ui.components.cyclingGlowEdge
 import com.metrolist.shared.ui.components.formatSleepTimerRemaining
 import com.metrolist.shared.ui.components.images.AsyncImage
 import com.metrolist.shared.ui.components.lyrics.ActiveLyricsLineContent
@@ -256,7 +257,11 @@ fun FullscreenPlayerContent(
                                 .fillMaxWidth(if (isSplitScreen) 1f else 0.8f)
                                 .aspectRatio(1f)
                                 .clip(RoundedCornerShape(uiEnhanced(16.dp, 28.dp)))
-                                .shadow(24.dp, RoundedCornerShape(uiEnhanced(16.dp, 28.dp))),
+                                .shadow(24.dp, RoundedCornerShape(uiEnhanced(16.dp, 28.dp)))
+                                .cyclingGlowEdge(
+                                    accent = uiState.gradientColors.firstOrNull() ?: MaterialTheme.colorScheme.primary,
+                                    cornerRadius = uiEnhanced(16.dp, 28.dp),
+                                ),
                         contentScale = ContentScale.Crop,
                         alignment = Alignment.TopCenter,
                     )

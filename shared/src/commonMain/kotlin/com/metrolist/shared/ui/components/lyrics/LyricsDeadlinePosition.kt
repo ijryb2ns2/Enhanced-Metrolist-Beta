@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.time.TimeSource
 
@@ -222,6 +223,19 @@ internal fun rememberDeadlineLyricsPositionState(
             anchor = anchor,
             positionReader = if (hasLiveReader && !isCasting) ({ readPosition?.invoke() ?: positionFlow.value }) else null,
         ).collect { position.value = it }
+    }
+    // Watchdog: if the clock coroutine ever strands (stale playing state after a pause/resume
+    // race), resync from the live reader so the lyrics can never freeze mid-song.
+    LaunchedEffect(enabled, isPlaying, isBuffering, songId, hasLiveReader) {
+        if (!enabled || !isPlaying || isBuffering || !hasLiveReader) return@LaunchedEffect
+        while (true) {
+            delay(LYRICS_POSITION_WATCHDOG_INTERVAL_MS)
+            val live = readPosition?.invoke()?.coerceAtLeast(0L) ?: continue
+            val published = position.value.positionMs
+            if (abs(live - published) > LYRICS_POSITION_WATCHDOG_DRIFT_MS) {
+                position.value = LyricsDeadlinePosition(live, position.value.seekGeneration + 1)
+            }
+        }
     }
     return position
 }

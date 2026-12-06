@@ -49,6 +49,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -100,6 +101,7 @@ import com.metrolist.shared.model.LyricsEntry
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.LocalIsTv
 import com.metrolist.shared.ui.components.FloatingVocalControlPill
+import com.metrolist.shared.ui.components.cyclingGlowEdge
 import com.metrolist.shared.ui.components.lyrics.rememberCaptionLyricsPositionState
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.viewmodels.PlayerViewModel
@@ -109,6 +111,8 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.random.Random
+
+private const val STAGE_PAUSED_POSITION_POLL_MS = 250L
 
 /**
  * Full-screen lyric stage: the current line fills the screen as a stack of large words that
@@ -143,21 +147,29 @@ internal fun LyricsStageScreen(
 ) {
     val isTv = LocalIsTv.current
     val isPlaybackLoading by viewModel.isPlaybackLoading.collectWhilePlayerActive()
-    val playbackSpeed = viewModel.playbackSpeed.collectAsState().value
+    // Live-reader clock: the shared caption clock can settle into a passive branch after a
+    // pause/resume race (stale isPlaying) and the words freeze until the next track. Reading
+    // the player every frame while it plays - and polling while paused - cannot settle.
+    val positionActive = LocalPlayerPositionActive.current
+    val stagePositionMs = remember(songId) { mutableLongStateOf(viewModel.currentPositionMs().coerceAtLeast(0L)) }
+    LaunchedEffect(songId, isPlaying, isBuffering, isCasting, positionActive) {
+        if (!positionActive) return@LaunchedEffect
+        if (isPlaying && !isBuffering && !isCasting) {
+            while (true) {
+                withFrameNanos { }
+                stagePositionMs.longValue = viewModel.currentPositionMs().coerceAtLeast(0L)
+            }
+        } else {
+            while (true) {
+                stagePositionMs.longValue = viewModel.currentPositionMs().coerceAtLeast(0L)
+                delay(STAGE_PAUSED_POSITION_POLL_MS)
+            }
+        }
+    }
     val positionState =
-        rememberCaptionLyricsPositionState(
-            lyrics = lyrics,
-            isPlaying = isPlaying,
-            songId = songId,
-            timingOffsetMs = timingOffsetMs,
-            isCasting = isCasting,
-            currentPositionFlow = viewModel.currentPosition,
-            positionReader = viewModel::currentPositionMs,
-            enabled = LocalPlayerPositionActive.current,
-            isBuffering = isBuffering,
-            finalLineDurationMs = LyricsUtils.FINAL_DYNAMIC_LINE_DURATION_MS,
-            playbackSpeed = playbackSpeed,
-        )
+        remember(timingOffsetMs) {
+            derivedStateOf { LyricsUtils.lyricsPositionForOffset(stagePositionMs.longValue, timingOffsetMs) }
+        }
     var controlsVisible by remember { mutableStateOf(true) }
     var interactionTick by remember { mutableIntStateOf(0) }
     LaunchedEffect(controlsVisible, interactionTick) {
@@ -329,6 +341,18 @@ internal fun LyricsStageScreen(
                                 }
                             }
                         },
+            )
+            // Ambient light edge: an accent-coloured comet looping around the stage frame.
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .cyclingGlowEdge(
+                            accent = accent,
+                            cornerRadius = 34.dp,
+                            inset = 10.dp,
+                            strength = if (onLight) 0.7f else 1f,
+                        ),
             )
             val safeTop = with(density) { WindowInsets.safeDrawing.getTop(density).toDp() }
             val safeBottom = with(density) { WindowInsets.safeDrawing.getBottom(density).toDp() }
