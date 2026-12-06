@@ -868,8 +868,8 @@ private fun homeShelfCaptionHeight(isWide: Boolean): Dp =
         val titleStyle = if (isWide) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall
         val subtitleStyle =
             MaterialTheme.typography.labelSmall.copy(
-                fontSize = if (isWide) 12.sp else 10.sp,
-                lineHeight = if (isWide) 16.sp else 12.sp,
+                fontSize = if (isWide) 13.sp else 10.sp,
+                lineHeight = if (isWide) 18.sp else 12.sp,
             )
         4.dp + titleStyle.lineHeight.toDp() + subtitleStyle.lineHeight.toDp() + GridCaptionSafeSpace
     }

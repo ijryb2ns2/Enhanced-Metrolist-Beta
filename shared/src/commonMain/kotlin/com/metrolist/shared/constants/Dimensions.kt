@@ -36,9 +36,9 @@ val SpeedDialTargetItemSize = 160.dp
 
 val GridTileSpacing = 6.dp
 
-val CarouselItemSize = 115.dp
-val CarouselItemSpacing = 5.dp
-val CarouselItemCornerRadius = 10.dp
+val CarouselItemSize = 190.dp
+val CarouselItemSpacing = 14.dp
+val CarouselItemCornerRadius = 6.dp
 
 val GridRowSpacing = 12.dp
 

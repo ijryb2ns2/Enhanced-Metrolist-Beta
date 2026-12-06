@@ -494,8 +494,8 @@ fun YTGridItem(
     val onMenuClick = onShowMenu?.let { show -> { show(item) } } ?: onLongClick
     val subtitleStyle =
         MaterialTheme.typography.labelSmall.copy(
-            fontSize = if (largeText) 12.sp else 10.sp,
-            lineHeight = if (largeText) 16.sp else 12.sp,
+            fontSize = if (largeText) 13.sp else 10.sp,
+            lineHeight = if (largeText) 18.sp else 12.sp,
             fontWeight = FontWeight.Medium,
         )
     val artworkCornerRadius = if (carouselItemDrawInfo == null) uiEnhanced(ThumbnailCornerRadius, 12.dp) else CarouselItemCornerRadius
