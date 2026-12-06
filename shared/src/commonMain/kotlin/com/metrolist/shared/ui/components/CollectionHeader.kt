@@ -141,7 +141,6 @@ fun DetailBackButton(
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun CollectionHeaderNavigation(
     onBackClick: (() -> Unit)?,

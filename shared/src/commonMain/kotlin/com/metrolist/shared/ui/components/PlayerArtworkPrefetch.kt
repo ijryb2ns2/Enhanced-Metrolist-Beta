@@ -75,18 +75,18 @@ internal fun AutoMixNextArtworkOverlay(
     // The real swap lands the same image the overlay was showing: drop the overlay seamlessly.
     LaunchedEffect(uiState.currentSong?.id) { target = null }
     LaunchedEffect(target) { if (target != null) painted = target }
-    val alpha by
+    val overlayAlpha by
         animateFloatAsState(
             targetValue = if (target != null) 1f else 0f,
             animationSpec = tween(durationMillis = 1_600),
             label = "autoMixNextArtwork",
         )
     val url = painted
-    if (url != null && alpha > 0.004f) {
+    if (url != null && overlayAlpha > 0.004f) {
         AsyncImage(
             url = url,
             contentDescription = null,
-            modifier = modifier.graphicsLayer { alpha = alpha },
+            modifier = modifier.graphicsLayer { alpha = overlayAlpha },
             contentScale = ContentScale.Crop,
             alignment = Alignment.Center,
         )

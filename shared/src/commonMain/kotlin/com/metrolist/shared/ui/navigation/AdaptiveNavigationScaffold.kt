@@ -453,26 +453,23 @@ fun <T> AdaptiveNavigationScaffold(
                         val autoHidePill = Settings.shared.hideTopPillBar
                         var pillVisible by remember { mutableStateOf(!Settings.shared.hideTopPillBar) }
                         LaunchedEffect(autoHidePill) { pillVisible = !autoHidePill }
-                        AnimatedVisibility(
-                            visible = pillVisible,
-                            enter = fadeIn() + expandVertically(),
-                            exit = fadeOut() + shrinkVertically(),
-                            modifier = Modifier.align(Alignment.TopCenter),
-                        ) {
-                            Box(
-                                Modifier
-                                    .windowInsetsPadding(WindowInsets.statusBars)
-                                    .padding(top = 8.dp),
-                            ) {
-                                TopPillNavigation(
-                                    items = visibleItems,
-                                    selectedKey = selectedKey,
-                                    onSelect = { key ->
-                                        onSelect(key)
-                                        if (autoHidePill) pillVisible = false
-                                    },
-                                    itemModifier = itemModifier,
-                                )
+                        Box(Modifier.align(Alignment.TopCenter)) {
+                            PillBarVisibility(visible = pillVisible) {
+                                Box(
+                                    Modifier
+                                        .windowInsetsPadding(WindowInsets.statusBars)
+                                        .padding(top = 8.dp),
+                                ) {
+                                    TopPillNavigation(
+                                        items = visibleItems,
+                                        selectedKey = selectedKey,
+                                        onSelect = { key ->
+                                            onSelect(key)
+                                            if (autoHidePill) pillVisible = false
+                                        },
+                                        itemModifier = itemModifier,
+                                    )
+                                }
                             }
                         }
                         if (autoHidePill && !pillVisible) {
@@ -926,4 +923,19 @@ private fun <T> EditingSidebarNavItem(
                     .padding(start = if (expanded) 4.dp else 0.dp),
         )
     }
+}
+
+@Composable
+private fun PillBarVisibility(
+    visible: Boolean,
+    content: @Composable () -> Unit,
+) {
+    // Declared at file scope so the call resolves to the receiver-free AnimatedVisibility overload
+    // instead of the ColumnScope extension captured by the scaffold's outer Column.
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn() + expandVertically(),
+        exit = fadeOut() + shrinkVertically(),
+        content = content,
+    )
 }

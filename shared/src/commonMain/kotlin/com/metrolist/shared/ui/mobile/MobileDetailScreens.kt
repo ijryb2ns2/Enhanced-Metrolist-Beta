@@ -602,7 +602,7 @@ internal fun MobileArtistScreen(
                         )
                     }
                     IconButton(
-                        onClick = { previewSkipSignals.trySend(Unit) },
+                        onClick = { previewSkipSignals.tryEmit(Unit) },
                         modifier =
                             Modifier
                                 .align(Alignment.TopEnd)
