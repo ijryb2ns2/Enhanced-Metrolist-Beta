@@ -11,6 +11,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -25,6 +26,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -112,6 +114,7 @@ import com.metrolist.shared.playback.SleepTimerState
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.LocalIsInPipMode
 import com.metrolist.shared.ui.LocalIsTv
+import com.metrolist.shared.ui.components.ARTWORK_HEAD_CONFIDENCE_THRESHOLD
 import com.metrolist.shared.ui.components.BlurredArtworkBackground
 import com.metrolist.shared.ui.components.FloatingVocalControlPill
 import com.metrolist.shared.ui.components.PlayerConnectedButtonGroup
@@ -124,6 +127,7 @@ import com.metrolist.shared.ui.components.formatSleepTimerRemaining
 import com.metrolist.shared.ui.components.images.AsyncImage
 import com.metrolist.shared.ui.components.lyrics.ActiveLyricsLineContent
 import com.metrolist.shared.ui.components.lyrics.rememberCaptionLyricsPositionState
+import com.metrolist.shared.ui.components.rememberArtworkSmartMetrics
 import com.metrolist.shared.ui.components.rememberSheetBackProgress
 import com.metrolist.shared.ui.components.sliders.collectPlaybackDisplayState
 import com.metrolist.shared.ui.icons.MetrolistIcons
@@ -190,25 +194,67 @@ fun FullscreenPlayerContent(
         modifier = Modifier.fillMaxSize(),
     ) {
         if (currentSong?.displayThumbnail != null) {
-            if (!supportsNativeBlur()) {
-                BlurredArtworkBackground(
-                    url = currentSong.displayThumbnail,
-                    modifier = Modifier.fillMaxSize().alpha(0.35f),
-                    blurRadiusPx = 120f,
-                    crossfade = true,
-                )
-            } else {
-                AsyncImage(
-                    url = currentSong.displayThumbnail,
-                    contentDescription = null,
+            // The backdrop crops the same cover the card shows, so a plain fill-crop parks the
+            // detected head/subject exactly behind the card. Zoom in a little and pan the
+            // subject into the visible band beside the card instead.
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val metrics = rememberArtworkSmartMetrics(currentSong.displayThumbnail, loadIfMissing = true)
+                val subjectX =
+                    if (metrics.isAnalyzed) {
+                        (if (metrics.headConfidence >= ARTWORK_HEAD_CONFIDENCE_THRESHOLD) metrics.headX else metrics.focalX)
+                            .coerceIn(0f, 1f)
+                    } else {
+                        0.5f
+                    }
+                val subjectCentral = !metrics.isAnalyzed || subjectX in 0.40f..0.60f
+                val backdropZoom by
+                    animateFloatAsState(
+                        targetValue = if (subjectCentral) 1.72f else 1.35f,
+                        animationSpec = tween(durationMillis = 700),
+                        label = "BackdropZoom",
+                    )
+                val backdropPan by
+                    animateFloatAsState(
+                        targetValue =
+                            if (subjectCentral && metrics.isAnalyzed) {
+                                if (subjectX <= 0.5f) 0.5f - 0.5f * 1.72f else 0.5f * 1.72f - 0.5f
+                            } else {
+                                0f
+                            },
+                        animationSpec = tween(durationMillis = 700),
+                        label = "BackdropPan",
+                    )
+                Box(
                     modifier =
                         Modifier
                             .fillMaxSize()
-                            .alpha(0.35f)
-                            .nativeBlurCompat(120f, enabled = true),
-                    contentScale = ContentScale.Crop,
-                    alignment = Alignment.TopCenter,
-                )
+                            .graphicsLayer {
+                                scaleX = backdropZoom
+                                scaleY = backdropZoom
+                                translationX = backdropPan * size.width
+                            },
+                ) {
+                    if (!supportsNativeBlur()) {
+                        BlurredArtworkBackground(
+                            url = currentSong.displayThumbnail,
+                            modifier = Modifier.fillMaxSize().alpha(0.35f),
+                            blurRadiusPx = 120f,
+                            crossfade = true,
+                        )
+                    } else {
+                        AsyncImage(
+                            url = currentSong.displayThumbnail,
+                            contentDescription = null,
+                            modifier =
+                                Modifier
+                                    .fillMaxSize()
+                                    .alpha(0.35f)
+                                    .nativeBlurCompat(120f, enabled = true),
+                            contentScale = ContentScale.Crop,
+                            alignment = Alignment.TopCenter,
+                        )
+                    }
+                }
             }
         }
 
