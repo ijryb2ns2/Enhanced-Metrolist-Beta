@@ -18,6 +18,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
@@ -27,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -86,6 +88,7 @@ fun PlayerConnectedButtonGroup(
     touchTarget: Dp = 40.dp,
     sectioned: Boolean = false,
     iconTint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    fabAccent: Color? = null,
 ) {
     val iconSize = if (compact) 20.dp else 24.dp
     val buttonWidth = touchTarget + 2.dp
@@ -200,6 +203,14 @@ fun PlayerConnectedButtonGroup(
         }
 
     if (actions.isEmpty()) return
+    val fabContent =
+        if (fabAccent == null) {
+            iconTint
+        } else if (fabAccent.luminance() > 0.55f) {
+            Color.Black
+        } else {
+            Color.White
+        }
 
     if (!isTv) {
         Row(
@@ -209,7 +220,12 @@ fun PlayerConnectedButtonGroup(
         ) {
             primaryActions.forEach { action ->
                 val interactionSource = remember { MutableInteractionSource() }
-                val shapes = ToggleButtonDefaults.shapesFor(touchTarget).withStaticCorners()
+                val shapes =
+                    if (fabAccent != null) {
+                        Shapes(cornerSize = touchTarget / 2)
+                    } else {
+                        ToggleButtonDefaults.shapesFor(touchTarget).withStaticCorners()
+                    }
                 ToggleButton(
                     checked = action.checked == true,
                     interactionSource = interactionSource,
@@ -219,12 +235,12 @@ fun PlayerConnectedButtonGroup(
                     contentPadding = if (action.text != null) PaddingValues(horizontal = 8.dp) else PaddingValues(0.dp),
                     colors =
                         ToggleButtonDefaults.colors(
-                            containerColor = Color.Transparent,
-                            contentColor = iconTint.copy(alpha = 0.72f),
-                            checkedContainerColor = Color.Transparent,
-                            checkedContentColor = iconTint,
-                            disabledContainerColor = Color.Transparent,
-                            disabledContentColor = iconTint.copy(alpha = 0.45f),
+                            containerColor = fabAccent ?: Color.Transparent,
+                            contentColor = fabContent.copy(alpha = 0.8f),
+                            checkedContainerColor = fabAccent ?: Color.Transparent,
+                            checkedContentColor = fabContent,
+                            disabledContainerColor = (fabAccent ?: Color.Transparent).copy(alpha = 0.4f),
+                            disabledContentColor = fabContent.copy(alpha = 0.45f),
                         ),
                     modifier =
                         Modifier

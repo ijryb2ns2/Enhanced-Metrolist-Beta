@@ -52,6 +52,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -204,6 +205,9 @@ fun FullscreenPlayerContent(
                 fallbackWash ?: uiState.gradientColors
             }
         AlbumColorWashBackground(colors = washColors, modifier = Modifier.fillMaxSize())
+        val playerSession = LocalPlayerSession.current
+        val sessionVolume = playerSession?.volume?.collectAsState()
+        val sessionVolumeValue = sessionVolume?.value
         Row(
             modifier = Modifier.fillMaxSize(),
             verticalAlignment = Alignment.CenterVertically,
@@ -268,6 +272,9 @@ fun FullscreenPlayerContent(
                         isLiked = isLiked,
                         uiState = uiState,
                         showVideoSurface = showVideoSurface,
+                        volume = sessionVolumeValue,
+                        onVolumeChange = { playerSession?.setVolume(it) },
+                        fabAccent = washColors.firstOrNull(),
                         onTogglePlay = viewModel::togglePlayPause,
                         onSkipNext = viewModel::next,
                         onSkipPrevious = viewModel::previous,
@@ -374,6 +381,9 @@ private fun FullscreenControlsOverlay(
     isLiked: Boolean,
     uiState: PlayerViewModel.PlayerUiState,
     showVideoSurface: Boolean,
+    volume: Float? = null,
+    onVolumeChange: (Float) -> Unit = {},
+    fabAccent: Color? = null,
     onTogglePlay: () -> Unit,
     onSkipNext: () -> Unit,
     onSkipPrevious: () -> Unit,
@@ -543,6 +553,19 @@ private fun FullscreenControlsOverlay(
                     }
                 }
 
+                if (canControlPlayback && volume != null) {
+                    Slider(
+                        value = volume,
+                        onValueChange = onVolumeChange,
+                        modifier =
+                            Modifier
+                                .align(Alignment.Center)
+                                .widthIn(max = 300.dp)
+                                .fillMaxWidth()
+                                .padding(top = 8.dp),
+                    )
+                }
+
                 Column(
                     modifier =
                         Modifier
@@ -657,6 +680,7 @@ private fun FullscreenControlsOverlay(
                                 isCasting = isCasting,
                                 touchTarget = 40.dp,
                                 iconTint = Color.White,
+                                fabAccent = fabAccent,
                             )
                         }
 
