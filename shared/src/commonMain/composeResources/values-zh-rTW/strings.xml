@@ -924,6 +924,8 @@
     <string name="album_unfold_enter">收藏頁展開入場</string>
     <string name="album_unfold_enter_desc">開啟專輯、歌單或藝人時圖片先放大到畫面中央，再向上下展開成整頁</string>
     <string name="apple_music_mode">Apple Music 模式</string>
+    <string name="appearance_navigation_tabs">導覽分頁</string>
+    <string name="settings_layouts">版面配置</string>
     <string name="hide_top_pill_bar">隱藏頂部導覽列</string>
     <string name="hide_top_pill_bar_desc">把螢幕上方完全留給封面與藝人圖片；點一下螢幕頂部即可再叫出首頁、搜尋與 Library 功能列。</string>
     <string name="crossfade_gapless">gapless 專輯不淡入淡出</string>
