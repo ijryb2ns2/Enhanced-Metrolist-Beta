@@ -3155,6 +3155,9 @@
     <string name="artist_hero_mv_seconds">MV highlight length</string>
     <string name="artist_hero_pick_title">Choose hero preview</string>
     <string name="artist_hero_pick_auto">Automatic (first available)</string>
+    <string name="artist_hero_mv_official">Official music video</string>
+    <string name="artist_hero_mv_live">Live version</string>
+    <string name="artist_hero_mv_video">Video</string>
     <!-- Translators: Supporting text beneath the AutoMix switch in Playback > Sound settings. -->
     <string name="automix_desc">Beat-aware DJ transitions with automatic mix zone detection, volume curves, bass swap EQ, and filter effects</string>
     <!-- Translators: Label for the default AutoMix preset style option. -->

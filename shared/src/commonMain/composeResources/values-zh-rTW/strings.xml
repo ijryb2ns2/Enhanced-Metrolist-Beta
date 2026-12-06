@@ -793,6 +793,9 @@
     <string name="artist_hero_mv_seconds">MV 精華時長</string>
     <string name="artist_hero_pick_title">選擇 hero 預覽片段</string>
     <string name="artist_hero_pick_auto">自動（第一個可用）</string>
+    <string name="artist_hero_mv_official">官方音樂影片</string>
+    <string name="artist_hero_mv_live">現場版本</string>
+    <string name="artist_hero_mv_video">影片</string>
     <string name="automix_desc">自動偵測混音區並套用 DJ 音量曲線、低頻切換 EQ 與濾波過渡效果</string>
     <string name="automix_preset">混音風格</string>
     <string name="automix_bars">混音小節長度</string>

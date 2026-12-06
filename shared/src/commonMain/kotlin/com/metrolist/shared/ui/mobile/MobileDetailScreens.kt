@@ -83,6 +83,7 @@ import com.metrolist.shared.model.YTItem
 import com.metrolist.shared.model.canEdit
 import com.metrolist.shared.model.filterForPlaylistSearch
 import com.metrolist.shared.model.indexOfPlaylistOccurrence
+import com.metrolist.shared.model.isLive
 import com.metrolist.shared.model.isOfficialMusicVideo
 import com.metrolist.shared.model.isReordering
 import com.metrolist.shared.model.isVideoShelf
@@ -471,13 +472,28 @@ internal fun MobileArtistScreen(
                 list
             } ?: return@LaunchedEffect
         val pick = heroPickFor(Settings.shared.artistHeroPicks, artistId)
-        heroMvCandidates = songs.filter { it.isVideoSong }.take(8)
+        heroMvCandidates =
+            songs
+                .filter { it.isVideoSong }
+                .sortedByDescending { it.isOfficialMusicVideo }
+                .take(20)
+        // An explicit MV row is authoritative: skip the canvas probes so the highlight starts at once
+        // instead of waiting for lookups whose result would be thrown away anyway.
+        val pickedMv =
+            pick
+                ?.takeIf { it.kind != HeroPickKind.CANVAS }
+                ?.let { picked -> songs.firstOrNull { it.id == picked.songId && it.isVideoSong } }
+        val skipCanvasProbes = pick?.kind == HeroPickKind.MV && pickedMv != null
         // Probe canvases with the picked track first: the first usable canvas (or the picked one)
         // becomes the preview while every hit feeds the picker list.
         val ordered =
-            buildList {
-                pick?.let { id -> songs.firstOrNull { it.id == id }?.let { add(it) } }
-                songs.take(6).forEach { if (it.id != pick) add(it) }
+            if (skipCanvasProbes) {
+                emptyList<SongItem>()
+            } else {
+                buildList {
+                    pick?.let { picked -> songs.firstOrNull { it.id == picked.songId }?.let { add(it) } }
+                    songs.take(6).forEach { song -> if (pick == null || song.id != pick.songId) add(song) }
+                }
             }
         val probed = mutableListOf<Pair<SongItem, String>>()
         var previewUrl: String? = null
@@ -502,7 +518,7 @@ internal fun MobileArtistScreen(
             if (url != null) {
                 probed += song to url
                 heroCanvasCandidates = probed.toList()
-                if (previewUrl == null && (pick == null || pick == song.id)) previewUrl = url
+                if (previewUrl == null && (pick == null || pick.songId == song.id)) previewUrl = url
                 if (previewUrl != null && (pick != null || probed.size >= 3)) break
             }
         }
@@ -514,7 +530,7 @@ internal fun MobileArtistScreen(
         // No canvas (or the picked track has none): highlight the chorus of the chosen MV.
         val session = heroPreviewSession ?: return@LaunchedEffect
         val mv =
-            pick?.let { id -> songs.firstOrNull { it.id == id && it.isVideoSong } }
+            pickedMv
                 ?: songs.firstOrNull { it.isOfficialMusicVideo }
                 ?: songs.firstOrNull { it.isVideoSong }
         if (mv == null) return@LaunchedEffect
@@ -689,7 +705,9 @@ internal fun MobileArtistScreen(
             contentPadding = PaddingValues(bottom = 88.dp),
             modifier = modifier.fillMaxSize(),
         )
-        if ((heroMvActive || heroCanvasUrlNow != null) && heroCanvasCandidates.size + heroMvCandidates.size > 1) {
+        if ((heroMvActive || heroCanvasUrlNow != null) &&
+            (heroPick != null || heroCanvasCandidates.size + heroMvCandidates.size > 1)
+        ) {
             IconButton(
                 onClick = { heroPickSheet = true },
                 modifier =
@@ -728,24 +746,44 @@ internal fun MobileArtistScreen(
                         },
                     )
                     heroCanvasCandidates.forEach { (song, _) ->
+                        val rowArtists = song.artists.joinToString(", ") { it.name }
                         HeroPickRow(
                             label = "Canvas · ${song.title}",
-                            selected = heroPick == song.id,
+                            detail = rowArtists.takeIf { it.isNotBlank() },
+                            selected = heroPick?.songId == song.id && heroPick?.kind != HeroPickKind.MV,
                             onClick = {
                                 Settings.shared.artistHeroPicks =
-                                    withHeroPick(Settings.shared.artistHeroPicks, artistId, song.id)
+                                    withHeroPick(
+                                        Settings.shared.artistHeroPicks,
+                                        artistId,
+                                        song.id,
+                                        HeroPickKind.CANVAS,
+                                    )
                                 heroPickSheet = false
                                 heroPreviewNonce++
                             },
                         )
                     }
                     heroMvCandidates.forEach { song ->
+                        val rowArtists = song.artists.joinToString(", ") { it.name }
+                        val rowType =
+                            when {
+                                song.isOfficialMusicVideo -> stringResource(Res.string.artist_hero_mv_official)
+                                song.isLive -> stringResource(Res.string.artist_hero_mv_live)
+                                else -> stringResource(Res.string.artist_hero_mv_video)
+                            }
                         HeroPickRow(
                             label = "MV · ${song.title}",
-                            selected = heroPick == song.id,
+                            detail = if (rowArtists.isBlank()) rowType else "$rowType · $rowArtists",
+                            selected = heroPick?.songId == song.id && heroPick?.kind == HeroPickKind.MV,
                             onClick = {
                                 Settings.shared.artistHeroPicks =
-                                    withHeroPick(Settings.shared.artistHeroPicks, artistId, song.id)
+                                    withHeroPick(
+                                        Settings.shared.artistHeroPicks,
+                                        artistId,
+                                        song.id,
+                                        HeroPickKind.MV,
+                                    )
                                 heroPickSheet = false
                                 heroPreviewNonce++
                             },
@@ -757,30 +795,64 @@ internal fun MobileArtistScreen(
     }
 }
 
-// Per-artist hero preview pick, stored as "artistId=songId" pairs in one preference string.
+// Per-artist hero preview pick, stored as "artistId=mv:songId" / "artistId=canvas:songId" pairs in
+// one preference string. The kind matters because the same track can appear as both a Canvas row and
+// an MV row; values saved before the kind existed parse as ANY, which keeps the old canvas-first
+// behaviour.
+private enum class HeroPickKind {
+    CANVAS,
+    MV,
+    ANY,
+}
+
+private class HeroPick(
+    val songId: String,
+    val kind: HeroPickKind,
+)
+
 private fun heroPickFor(
     picks: String,
     artistId: String,
-): String? =
+): HeroPick? =
     picks
         .split(';')
         .firstOrNull { it.startsWith("$artistId=") }
         ?.substringAfter('=')
         ?.takeIf { it.isNotBlank() }
+        ?.let { value ->
+            when {
+                value.startsWith("mv:") -> HeroPick(value.removePrefix("mv:"), HeroPickKind.MV)
+                value.startsWith("canvas:") -> HeroPick(value.removePrefix("canvas:"), HeroPickKind.CANVAS)
+                else -> HeroPick(value, HeroPickKind.ANY)
+            }
+        }?.takeIf { it.songId.isNotBlank() }
 
 private fun withHeroPick(
     picks: String,
     artistId: String,
     songId: String?,
+    kind: HeroPickKind = HeroPickKind.ANY,
 ): String {
     val rest = picks.split(';').filter { it.isNotBlank() && !it.startsWith("$artistId=") }
-    val added = if (songId == null) emptyList() else listOf("$artistId=$songId")
+    val added =
+        if (songId == null) {
+            emptyList()
+        } else {
+            val prefix =
+                when (kind) {
+                    HeroPickKind.CANVAS -> "canvas:"
+                    HeroPickKind.MV -> "mv:"
+                    HeroPickKind.ANY -> ""
+                }
+            listOf("$artistId=$prefix$songId")
+        }
     return (rest + added).joinToString(";")
 }
 
 @Composable
 private fun HeroPickRow(
     label: String,
+    detail: String? = null,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
@@ -791,13 +863,23 @@ private fun HeroPickRow(
             .padding(horizontal = 24.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!detail.isNullOrBlank()) {
+                Text(
+                    text = detail,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                )
+            }
+        }
         if (selected) {
             Icon(
                 imageVector = MetrolistIcons.Default.Check,
