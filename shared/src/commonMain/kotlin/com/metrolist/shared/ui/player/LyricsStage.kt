@@ -113,6 +113,7 @@ import kotlin.math.min
 import kotlin.random.Random
 
 private const val STAGE_PAUSED_POSITION_POLL_MS = 250L
+private const val STAGE_POSITION_PUBLISH_INTERVAL_MS = 33L
 
 /**
  * Full-screen lyric stage: the current line fills the screen as a stack of large words that
@@ -155,9 +156,16 @@ internal fun LyricsStageScreen(
     LaunchedEffect(songId, isPlaying, isBuffering, isCasting, positionActive) {
         if (!positionActive) return@LaunchedEffect
         if (isPlaying && !isBuffering && !isCasting) {
+            // 30Hz is indistinguishable for word lighting but halves the invalidation chain
+            // that made the stage feel janky; big jumps (seeks) publish immediately.
+            var published = stagePositionMs.longValue
             while (true) {
                 withFrameNanos { }
-                stagePositionMs.longValue = viewModel.currentPositionMs().coerceAtLeast(0L)
+                val live = viewModel.currentPositionMs().coerceAtLeast(0L)
+                if (live - published >= STAGE_POSITION_PUBLISH_INTERVAL_MS || kotlin.math.abs(live - published) > 400L) {
+                    published = live
+                    stagePositionMs.longValue = live
+                }
             }
         } else {
             while (true) {

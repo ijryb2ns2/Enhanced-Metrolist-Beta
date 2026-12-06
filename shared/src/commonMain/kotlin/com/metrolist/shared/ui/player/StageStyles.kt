@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -155,6 +156,7 @@ private fun stageWordBrush(
     )
 
 @Composable
+@ReadOnlyComposable
 private fun stageWordGlow(
     textShadow: Shadow?,
     accentColor: Color,
@@ -162,24 +164,16 @@ private fun stageWordGlow(
     fontSizePx: Float,
 ): Shadow {
     val onLight = LocalStageOnLight.current
-    // A slow breathing pulse in the album accent keeps the glow from reading as a static sticker.
-    val pulse by
-        rememberInfiniteTransition(label = "WordGlowPulse").animateFloat(
-            initialValue = 0.35f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(durationMillis = 2600), RepeatMode.Reverse),
-            label = "WordGlowPulse",
-        )
+    // Static per word-state on purpose: an animated glow would repaint a large blurred shadow
+    // for every word on every frame and stall the stage on iPad.
     val glowColor =
         if (onLight) {
-            lerp(Color.Transparent, accentColor.copy(alpha = 0.30f + 0.24f * pulse), current)
+            lerp(Color.Transparent, accentColor.copy(alpha = 0.42f), current)
         } else {
             // Alpha ramps with `current`: an unsung word must not project a blurred silhouette.
-            lerp(Color.Black.copy(alpha = 0.5f * current), accentColor.copy(alpha = 0.62f + 0.3f * pulse), current)
+            lerp(Color.Black.copy(alpha = 0.5f * current), accentColor.copy(alpha = 0.78f), current)
         }
-    val glowBlur =
-        fontSizePx *
-            (if (onLight) (0.10f + 0.10f * pulse) else (0.14f + 0.26f * current) * (0.85f + 0.3f * pulse))
+    val glowBlur = fontSizePx * if (onLight) 0.12f else (0.14f + 0.26f * current)
     return if (textShadow == null) {
         Shadow(color = glowColor, blurRadius = glowBlur)
     } else {

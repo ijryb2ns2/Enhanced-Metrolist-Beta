@@ -57,7 +57,7 @@ fun Modifier.cyclingGlowEdge(
             val radius = CornerRadius(cornerRadius.toPx(), cornerRadius.toPx())
             val topLeft = Offset(inPx, inPx)
             val box = Size(edgeWidth, edgeHeight)
-            val steps = 32
+            val steps = 20
 
             fun edgeBrush(
                 alphaScale: Float,
@@ -75,25 +75,18 @@ fun Modifier.cyclingGlowEdge(
                 return Brush.sweepGradient(colors, center)
             }
             drawRoundRect(
-                brush = edgeBrush(0.5f, 0.08f),
+                brush = edgeBrush(0.55f, 0.1f),
                 topLeft = topLeft,
                 size = box,
                 cornerRadius = radius,
-                style = Stroke(10.dp.toPx()),
-            )
-            drawRoundRect(
-                brush = edgeBrush(0.8f, 0.3f),
-                topLeft = topLeft,
-                size = box,
-                cornerRadius = radius,
-                style = Stroke(3.5.dp.toPx()),
+                style = Stroke(8.dp.toPx()),
             )
             drawRoundRect(
                 brush = edgeBrush(1f, 0.55f),
                 topLeft = topLeft,
                 size = box,
                 cornerRadius = radius,
-                style = Stroke(1.5.dp.toPx()),
+                style = Stroke(2.dp.toPx()),
             )
         }
 }
