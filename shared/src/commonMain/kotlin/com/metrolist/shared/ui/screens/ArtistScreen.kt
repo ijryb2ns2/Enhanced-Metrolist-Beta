@@ -508,9 +508,13 @@ private fun ArtistScreenContent(
             }
         }
         val titleBottom = remember { mutableFloatStateOf(Float.POSITIVE_INFINITY) }
+        LaunchedEffect(heroActionsActive) {
+            if (heroActionsActive) titleBottom.floatValue = Float.POSITIVE_INFINITY
+        }
         val surface = MaterialTheme.colorScheme.surface
         val headerTop = contentPadding.calculateTopPadding()
         val heroImageHeight = headerTop + headerImageHeight
+        val heroImageHeightPx = with(LocalDensity.current) { heroImageHeight.toPx() }
         val layoutDirection = LocalLayoutDirection.current
         val listContentPadding =
             PaddingValues(
@@ -525,6 +529,13 @@ private fun ArtistScreenContent(
             imageHeight = heroImageHeight,
             headerVideoLayer = headerVideoLayer,
             wordmark = if (heroActionsActive) artist.displayTitle else null,
+            wordmarkScrollOffsetPx = {
+                if (listState.firstVisibleItemIndex == 0) {
+                    listState.firstVisibleItemScrollOffset.toFloat()
+                } else {
+                    heroImageHeightPx
+                }
+            },
             heroActions =
                 if (heroActionsActive && heroActionsVisible) {
                     {
@@ -664,10 +675,24 @@ private fun ArtistScreenContent(
         val barMenuClick = onMenuClick.takeIf { actionSize == ArtistActionSize.Compact }
         if (onBackClick != null || barMenuClick != null || onRefreshClick != null) {
             val appBarBottom = remember { mutableFloatStateOf(0f) }
-            val showAppBar by remember(listState) {
+            val appBarHeight = remember { mutableFloatStateOf(0f) }
+            val showAppBar by remember(listState, heroActionsActive, heroImageHeightPx) {
                 derivedStateOf {
-                    listState.firstVisibleItemIndex > 0 ||
-                        (!heroActionsActive && titleBottom.floatValue <= appBarBottom.floatValue)
+                    when {
+                        listState.firstVisibleItemIndex > 0 -> {
+                            true
+                        }
+
+                        heroActionsActive -> {
+                            val height = appBarHeight.floatValue
+                            height > 0f && heroImageHeightPx - listState.firstVisibleItemScrollOffset <= height
+                        }
+
+                        else -> {
+                            val bottom = appBarBottom.floatValue
+                            bottom > 0f && titleBottom.floatValue <= bottom
+                        }
+                    }
                 }
             }
             LaunchedEffect(showAppBar) { onAppBarVisibleChange(showAppBar) }
@@ -718,21 +743,28 @@ private fun ArtistScreenContent(
                 },
                 modifier =
                     Modifier
-                        .onGloballyPositioned { appBarBottom.floatValue = it.boundsInWindow().bottom }
-                        .drawBehind { drawRect(surface, alpha = progress) },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+                        .onGloballyPositioned { coordinates ->
+                            appBarBottom.floatValue = coordinates.boundsInWindow().bottom
+                            appBarHeight.floatValue = coordinates.size.height.toFloat()
+                        }.drawBehind {
+                            if (progress > 0f) drawRect(surface, alpha = progress)
+                        },
+                colors =
+                    TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = Color.Transparent,
+                    ),
                 windowInsets = headerWindowInsets,
             )
         }
         if (unfold.active) {
-            val headerImageHeightPx = with(LocalDensity.current) { heroImageHeight.toPx() }
             CollectionUnfoldOverlay(
                 thumbnail = aboutImageUrl,
                 artworkRect = unfold.artworkRectLocal,
                 progress = unfold.progress,
                 surfaceColor = MaterialTheme.colorScheme.surface,
                 modifier = unfold.overlayModifier,
-                targetProvider = { widthPx, _ -> Rect(0f, 0f, widthPx, headerImageHeightPx) },
+                targetProvider = { widthPx, _ -> Rect(0f, 0f, widthPx, heroImageHeightPx) },
             )
         }
     }
@@ -997,6 +1029,7 @@ private fun ArtistHeaderImage(
     imageHeight: Dp,
     headerVideoLayer: (@Composable (Modifier) -> Unit)?,
     wordmark: String? = null,
+    wordmarkScrollOffsetPx: () -> Float = { 0f },
     heroActions: (@Composable () -> Unit)? = null,
     modifier: Modifier,
 ) {
@@ -1020,8 +1053,8 @@ private fun ArtistHeaderImage(
             animationSpec = infiniteRepeatable(tween(14_000), RepeatMode.Reverse),
             label = "kenBurnsScale",
         )
-    // Upper-center portrait bias (-0.22f) preserves full head, eyes, face, and shoulders on every artist cover.
-    val imageAlignment = if (square) Alignment.Center else BiasAlignment(0f, -0.22f)
+    // Upper portrait bias (-0.44f, matching ArtistAboutPhoto) preserves full head, forehead, and eyes on cropped covers.
+    val imageAlignment = if (square) Alignment.Center else BiasAlignment(0f, -0.44f)
     // Phones keep the square profile picture inside the content column; tablets and wide layouts
     // run the picture full-bleed so it grows into the empty side space instead of being cropped
     // down to a narrow strip.
@@ -1032,7 +1065,7 @@ private fun ArtistHeaderImage(
             url = currentUrl,
             modifier = Modifier.fillMaxSize(),
             blurRadiusPx = with(LocalDensity.current) { 56.dp.toPx() },
-            verticalBias = -0.22f,
+            verticalBias = -0.44f,
         )
         Box(
             modifier =
@@ -1100,7 +1133,17 @@ private fun ArtistHeaderImage(
                     Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 14.dp),
+                        .graphicsLayer {
+                            val scrolled = wordmarkScrollOffsetPx().coerceAtLeast(0f)
+                            translationY = -scrolled
+                            val fadeStart = (imageHeight.toPx() - 160.dp.toPx()).coerceAtLeast(0f)
+                            alpha =
+                                if (scrolled <= fadeStart) {
+                                    1f
+                                } else {
+                                    (1f - (scrolled - fadeStart) / 64.dp.toPx()).coerceIn(0f, 1f)
+                                }
+                        }.padding(horizontal = 24.dp, vertical = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -1236,18 +1279,23 @@ private fun ArtistHeaderDetails(
                         26.sp
                     },
             )
-        val titleModifier = Modifier.onGloballyPositioned { onTitleBottom(it.boundsInWindow().bottom) }
-        if (heroActionsActive && !isPlaceholder) {
-            Spacer(titleModifier)
-        } else if (isPlaceholder && artist.title.isBlank()) {
-            ArtistPlaceholderText(titleStyle, titleModifier.loadingShimmer(), 0.6f)
-        } else {
-            Text(
-                text = artist.displayTitle,
-                modifier = titleModifier.then(if (isPlaceholder) Modifier.clearAndSetSemantics {} else Modifier),
-                style = titleStyle,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+        if (!heroActionsActive || isPlaceholder) {
+            val titleModifier =
+                Modifier.onGloballyPositioned { coordinates ->
+                    if (coordinates.size.width > 0 && coordinates.size.height > 0) {
+                        onTitleBottom(coordinates.boundsInWindow().bottom)
+                    }
+                }
+            if (isPlaceholder && artist.title.isBlank()) {
+                ArtistPlaceholderText(titleStyle, titleModifier.loadingShimmer(), 0.6f)
+            } else {
+                Text(
+                    text = artist.displayTitle,
+                    modifier = titleModifier.then(if (isPlaceholder) Modifier.clearAndSetSemantics {} else Modifier),
+                    style = titleStyle,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
         }
         if (isPlaceholder) {
             Column(Modifier.loadingShimmer().clearAndSetSemantics {}) {
