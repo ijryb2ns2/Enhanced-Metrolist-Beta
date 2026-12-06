@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.metrolist.shared.api.PlaylistNotFoundException
 import com.metrolist.shared.api.artwork.AnimatedArtworkService
+import com.metrolist.shared.api.artwork.SpotifyCanvasResolver
 import com.metrolist.shared.api.playlistSongs
 import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.db.cacheRemotePlaylist
@@ -482,15 +483,22 @@ internal fun MobileArtistScreen(
         var previewUrl: String? = null
         for (song in ordered) {
             val url =
-                heroCanvasService
-                    .fetchAnimatedCover(
-                        title = song.title,
-                        artist = artistName,
-                        album = song.album?.name,
-                        explicit = song.isExplicit,
-                        resolution = AnimatedCoverResolution.ORIGINAL,
-                    )?.url
-                    ?.takeIf(String::isNotBlank)
+                SpotifyCanvasResolver.resolve(
+                    title = song.title,
+                    artist = artistName,
+                    album = song.album?.name,
+                    durationMs = song.duration,
+                    primaryArtist = song.artists.firstOrNull()?.name,
+                )
+                    ?: heroCanvasService
+                        .fetchAnimatedCover(
+                            title = song.title,
+                            artist = artistName,
+                            album = song.album?.name,
+                            explicit = song.isExplicit,
+                            resolution = AnimatedCoverResolution.ORIGINAL,
+                        )?.url
+                        ?.takeIf(String::isNotBlank)
             if (url != null) {
                 probed += song to url
                 heroCanvasCandidates = probed.toList()
