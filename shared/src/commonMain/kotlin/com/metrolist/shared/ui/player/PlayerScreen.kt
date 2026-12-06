@@ -1913,11 +1913,10 @@ fun PlayerScreen(
                             // No animated cover for this track: keep the stage cinematic with the
                             // static artwork, slowly breathing, instead of a plain dark backdrop.
                             val stageStaticCoverUrl = currentSong?.displayThumbnail
-                            val renderStaticStageCover =
-                                !renderStageCover &&
-                                    Settings.shared.lyricsStageMotionBackground &&
-                                    artworkAllowedOnNetwork &&
-                                    stageStaticCoverUrl != null
+                            // The breathing static cover is the stage's baseline look, so it must not
+                            // depend on the motion-background setting or the artwork network gate -
+                            // with either off the stage used to collapse to a flat dark backdrop.
+                            val renderStaticStageCover = !renderStageCover && stageStaticCoverUrl != null
                             LyricsStageScreen(
                                 viewModel = viewModel,
                                 lyrics = uiState.lyrics,
