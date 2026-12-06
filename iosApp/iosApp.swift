@@ -661,7 +661,7 @@ private final class IosNowPlayingAnimatedArtworkHost: NSObject, IosNowPlayingAni
         }
         guard fm.fileExists(atPath: tempURL.path) else { return nil }
         if fm.fileExists(atPath: cropURL.path) {
-            try? fm.removeItem(at: cropURL.path)
+            try? fm.removeItem(at: cropURL)
         }
         do {
             try fm.moveItem(at: tempURL, to: cropURL)
