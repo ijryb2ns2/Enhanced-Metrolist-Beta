@@ -27,15 +27,16 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Shapes
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
+import androidx.compose.material3.ToggleButtonShapes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,7 +77,12 @@ fun PlaylistHeaderActions(
                     checked = isFavorite,
                     onCheckedChange = { onFavorite() },
                     modifier = Modifier.height(buttonHeight).width(48.dp).tvFocusHighlight(CircleShape),
-                    shapes = Shapes(cornerSize = buttonHeight / 2),
+                    shapes =
+                        ToggleButtonShapes(
+                            shape = CircleShape,
+                            pressedShape = CircleShape,
+                            checkedShape = CircleShape,
+                        ),
                     contentPadding = PaddingValues(0.dp),
                 ) {
                     Icon(
