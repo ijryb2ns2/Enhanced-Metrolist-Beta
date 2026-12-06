@@ -115,6 +115,7 @@ import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.LocalIsInPipMode
 import com.metrolist.shared.ui.LocalIsTv
 import com.metrolist.shared.ui.components.ARTWORK_HEAD_CONFIDENCE_THRESHOLD
+import com.metrolist.shared.ui.components.ArtworkSmartAlignment
 import com.metrolist.shared.ui.components.BlurredArtworkBackground
 import com.metrolist.shared.ui.components.FloatingVocalControlPill
 import com.metrolist.shared.ui.components.PlayerConnectedButtonGroup
@@ -144,6 +145,9 @@ import kotlinx.coroutines.flow.first
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
+
+/** How far the fullscreen backdrop zooms in so the subject can pan clear of the artwork card. */
+private const val BACKDROP_AVOIDANCE_ZOOM = 1.72f
 
 @Composable
 fun FullscreenPlayerContent(
@@ -199,30 +203,58 @@ fun FullscreenPlayerContent(
             // subject into the visible band beside the card instead.
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val metrics = rememberArtworkSmartMetrics(currentSong.displayThumbnail, loadIfMissing = true)
+                val analyzed = metrics.isAnalyzed
                 val subjectX =
-                    if (metrics.isAnalyzed) {
+                    if (analyzed) {
                         (if (metrics.headConfidence >= ARTWORK_HEAD_CONFIDENCE_THRESHOLD) metrics.headX else metrics.focalX)
                             .coerceIn(0f, 1f)
                     } else {
                         0.5f
                     }
-                val subjectCentral = !metrics.isAnalyzed || subjectX in 0.40f..0.60f
+                val subjectY =
+                    if (analyzed) {
+                        (if (metrics.headConfidence >= ARTWORK_HEAD_CONFIDENCE_THRESHOLD) metrics.headY else metrics.focalY)
+                            .coerceIn(0f, 1f)
+                    } else {
+                        0.45f
+                    }
+                // Frame the subject's vertical band first (so it is inside the layer at all),
+                // then zoom + pan it into the band beside the artwork card.
+                val imageAspect = metrics.aspectRatio.coerceIn(0.35f, 3f)
+                val viewAspect = (maxWidth / maxHeight).coerceIn(0.25f, 4f)
+                val verticalCrop = imageAspect <= viewAspect
+                val visibleHeight = if (verticalCrop) (imageAspect / viewAspect).coerceIn(0.1f, 1f) else 1f
+                val bandCenter = subjectY.coerceIn(visibleHeight / 2f, 1f - visibleHeight / 2f)
+                val backdropBiasY =
+                    if (verticalCrop && visibleHeight < 0.999f) {
+                        ((bandCenter - visibleHeight / 2f) * 2f / (1f - visibleHeight) - 1f).coerceIn(-1f, 1f)
+                    } else {
+                        0f
+                    }
+                val bandTop = (backdropBiasY + 1f) * (1f - visibleHeight) / 2f
+                val screenY0 = if (verticalCrop) (subjectY - bandTop) / visibleHeight else subjectY
+                val visibleWidth = if (!verticalCrop) (viewAspect / imageAspect).coerceIn(0.1f, 1f) else 1f
+                val screenX0 = if (verticalCrop) subjectX else (subjectX - (1f - visibleWidth) / 2f) / visibleWidth
                 val backdropZoom by
                     animateFloatAsState(
-                        targetValue = if (subjectCentral) 1.72f else 1.35f,
+                        targetValue = BACKDROP_AVOIDANCE_ZOOM,
                         animationSpec = tween(durationMillis = 700),
                         label = "BackdropZoom",
                     )
-                val backdropPan by
+                val maxPan = (BACKDROP_AVOIDANCE_ZOOM - 1f) / 2f
+                val backdropPanX by
                     animateFloatAsState(
                         targetValue =
-                            if (subjectCentral && metrics.isAnalyzed) {
-                                if (subjectX <= 0.5f) 0.5f - 0.5f * 1.72f else 0.5f * 1.72f - 0.5f
-                            } else {
-                                0f
-                            },
+                            ((if (subjectX <= 0.5f) 0.16f else 0.84f) - 0.5f - (screenX0 - 0.5f) * BACKDROP_AVOIDANCE_ZOOM)
+                                .coerceIn(-maxPan, maxPan),
                         animationSpec = tween(durationMillis = 700),
-                        label = "BackdropPan",
+                        label = "BackdropPanX",
+                    )
+                val backdropPanY by
+                    animateFloatAsState(
+                        targetValue = (0.38f - 0.5f - (screenY0 - 0.5f) * BACKDROP_AVOIDANCE_ZOOM).coerceIn(-maxPan, maxPan),
+                        animationSpec = tween(durationMillis = 700),
+                        label = "BackdropPanY",
                     )
                 Box(
                     modifier =
@@ -231,7 +263,8 @@ fun FullscreenPlayerContent(
                             .graphicsLayer {
                                 scaleX = backdropZoom
                                 scaleY = backdropZoom
-                                translationX = backdropPan * size.width
+                                translationX = backdropPanX * size.width
+                                translationY = backdropPanY * size.height
                             },
                 ) {
                     if (!supportsNativeBlur()) {
@@ -239,6 +272,7 @@ fun FullscreenPlayerContent(
                             url = currentSong.displayThumbnail,
                             modifier = Modifier.fillMaxSize().alpha(0.35f),
                             blurRadiusPx = 120f,
+                            verticalBias = backdropBiasY,
                             crossfade = true,
                         )
                     } else {
@@ -251,7 +285,8 @@ fun FullscreenPlayerContent(
                                     .alpha(0.35f)
                                     .nativeBlurCompat(120f, enabled = true),
                             contentScale = ContentScale.Crop,
-                            alignment = Alignment.TopCenter,
+                            alignment = ArtworkSmartAlignment(0f, backdropBiasY),
+                            smartCrop = false,
                         )
                     }
                 }
