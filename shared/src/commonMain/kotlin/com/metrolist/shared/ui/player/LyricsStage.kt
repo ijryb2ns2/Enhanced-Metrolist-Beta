@@ -143,6 +143,7 @@ internal fun LyricsStageScreen(
     onNavigateToArtist: (String) -> Unit,
     motionBackground: (@Composable (Modifier) -> Unit)? = null,
     motionBackgroundReady: Boolean = false,
+    artworkLuminance: Float = 0.08f,
     onShowAutoMixEditor: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -193,8 +194,21 @@ internal fun LyricsStageScreen(
         }
     }
     // A bright artwork flips the stage to dark-ink chrome instead of muddy black scrims.
-    val backgroundLuminance = MaterialTheme.colorScheme.background.luminance()
-    val lightFactor = ((backgroundLuminance - 0.34f) / 0.26f).coerceIn(0f, 1f)
+    // Judge light/dark from the backdrop that is actually on screen, not from the theme:
+    // a light theme over a dark cover used to pick ink text plus white readability shadows
+    // on a dark stage.
+    val backdropLuminanceTarget =
+        when {
+            motionBackground == null -> MaterialTheme.colorScheme.background.luminance()
+            motionBackgroundReady -> artworkLuminance
+            else -> 0.08f
+        }
+    val lightFactor by
+        animateFloatAsState(
+            targetValue = ((backdropLuminanceTarget - 0.34f) / 0.26f).coerceIn(0f, 1f),
+            animationSpec = tween(durationMillis = 700),
+            label = "StageLightFactor",
+        )
     val onLight = lightFactor > 0.5f
     val vignetteStrength = 1f - 0.85f * lightFactor
     val stageInk = Color(0xFF14161B)

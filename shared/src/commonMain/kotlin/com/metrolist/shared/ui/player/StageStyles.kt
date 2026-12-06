@@ -162,6 +162,7 @@ private fun stageWordGlow(
     accentColor: Color,
     current: Float,
     fontSizePx: Float,
+    glyphAlpha: Float,
 ): Shadow {
     val onLight = LocalStageOnLight.current
     // Static per word-state on purpose: an animated glow would repaint a large blurred shadow
@@ -174,11 +175,15 @@ private fun stageWordGlow(
             lerp(Color.Black.copy(alpha = 0.5f * current), accentColor.copy(alpha = 0.78f), current)
         }
     val glowBlur = fontSizePx * if (onLight) 0.12f else (0.14f + 0.26f * current)
-    return if (textShadow == null) {
-        Shadow(color = glowColor, blurRadius = glowBlur)
-    } else {
-        Shadow(color = lerp(textShadow.color, glowColor, current), blurRadius = maxOf(textShadow.blurRadius, glowBlur))
-    }
+    val base =
+        if (textShadow == null) {
+            Shadow(color = glowColor, blurRadius = glowBlur)
+        } else {
+            Shadow(color = lerp(textShadow.color, glowColor, current), blurRadius = maxOf(textShadow.blurRadius, glowBlur))
+        }
+    // The readability shadow must not outlive its glyph: future words (brush alpha 0) would
+    // otherwise render as pure blurred silhouettes - the "jelly words" bug.
+    return base.copy(color = base.color.copy(alpha = base.color.alpha * glyphAlpha.coerceIn(0f, 1f)))
 }
 
 /** A small glyph shown beside words that have one, for the "visual" style family. */
@@ -354,7 +359,7 @@ private fun StageVisualWord(
             fontWeight = FontWeight.Bold,
             fontStyle = FontStyle.Italic,
             letterSpacing = (-0.02).sp,
-            shadow = stageWordGlow(textShadow, accentColor, current, fontSizePx),
+            shadow = stageWordGlow(textShadow, accentColor, current, fontSizePx, alpha),
         )
     val wordGap = with(density) { fontSize.toDp() } * 0.18f
     // Words rise a fraction of an em and fade in. The old masked slide (clipToBounds plus a
@@ -545,7 +550,7 @@ private fun StageShipWord(
         style =
             stageWordStyle(fontSize, textShadow).copy(
                 brush = stageWordBrush(textColor, lerp(accentColor, Color.White, 0.3f), accentColor, arrive, current, arrive),
-                shadow = stageWordGlow(textShadow, accentColor, current, fontSizePx),
+                shadow = stageWordGlow(textShadow, accentColor, current, fontSizePx, arrive),
             ),
         color = Color.Unspecified,
         maxLines = 1,

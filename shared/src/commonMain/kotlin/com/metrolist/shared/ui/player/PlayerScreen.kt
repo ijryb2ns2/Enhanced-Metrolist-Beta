@@ -1857,6 +1857,14 @@ fun PlayerScreen(
                                 },
                     ) {
                         val sharedTransitionScope = this
+                        val stageArtworkLuminance =
+                            remember(uiState.gradientColors) {
+                                uiState.gradientColors
+                                    .takeIf { it.isNotEmpty() }
+                                    ?.map { it.luminance() }
+                                    ?.average()
+                                    ?.toFloat() ?: 0.08f
+                            }
                         // Swapping tracks empties `lyrics` a frame or two before `isLyricsLoading`
                         // flips back on; without a grace window the stage collapses to the normal
                         // player for a frame and snaps straight back. Hold it through the gap and
@@ -1956,6 +1964,7 @@ fun PlayerScreen(
                                         null
                                     },
                                 motionBackgroundReady = stageCoverReady || renderStaticStageCover,
+                                artworkLuminance = stageArtworkLuminance,
                                 onShowAutoMixEditor = { showAutoMixEditor = true },
                                 modifier = Modifier.fillMaxSize(),
                             )
