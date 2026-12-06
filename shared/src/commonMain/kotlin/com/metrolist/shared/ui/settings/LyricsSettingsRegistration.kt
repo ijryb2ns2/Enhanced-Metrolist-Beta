@@ -38,20 +38,6 @@ import org.jetbrains.compose.resources.stringResource
 import org.koin.mp.KoinPlatform
 import kotlin.math.roundToInt
 
-private fun stageStyleLabel(id: Int): StringResource =
-    when (StageStyle.fromId(id)) {
-        StageStyle.SHIP -> Res.string.stage_style_ship
-        StageStyle.FISHEYE -> Res.string.stage_style_fisheye
-        StageStyle.VISUAL -> Res.string.stage_style_visual
-        StageStyle.FISHEYE_VISUAL -> Res.string.stage_style_fisheye_visual
-        StageStyle.CODESTYLE -> Res.string.stage_style_codestyle
-        StageStyle.CODESTYLE_VISUAL -> Res.string.stage_style_codestyle_visual
-        StageStyle.BRANCHES -> Res.string.stage_style_branches
-        StageStyle.WEB -> Res.string.stage_style_web
-        StageStyle.CONSTELLATION -> Res.string.stage_style_constellation
-        StageStyle.NATIVE_DESIGN -> Res.string.stage_style_native_design
-    }
-
 private fun isDirectLyricsTranslationProvider(provider: String): Boolean = provider == "DeepL (keyless)" || provider == "Google Translate"
 
 @Composable
@@ -225,66 +211,6 @@ internal fun SettingsUiRegistryBuilder.registerLyricsSettings(host: SharedSettin
                 range = 10f..40f,
                 steps = 29,
             ) { settings.subtitleTextSize = it.roundToInt().toFloat() }
-        }
-        group("stage", stringResource(Res.string.lyrics_stage)) {
-            switch(
-                id = "lyricsStageEnabled",
-                title = stringResource(Res.string.lyrics_stage),
-                description = stringResource(Res.string.lyrics_stage_desc),
-                checked = settings.lyricsStageEnabled,
-            ) { settings.lyricsStageEnabled = it }
-            choice(
-                id = "lyricsStageStyle",
-                title = stringResource(Res.string.lyrics_stage_style),
-                description = stringResource(Res.string.lyrics_stage_style_desc),
-                valueLabel = stringResource(stageStyleLabel(settings.lyricsStageStyle)),
-                choices =
-                    StageStyle.entries.map {
-                        SettingsChoice(it.name, stringResource(stageStyleLabel(it.id)), preview = { StageStyleMiniPreview(it) })
-                    },
-                selectedChoiceId = StageStyle.fromId(settings.lyricsStageStyle).name,
-                enabled = settings.lyricsStageEnabled,
-            ) { settings.lyricsStageStyle = StageStyle.valueOf(it).id }
-            switch(
-                id = "lyricsStageMotionBackground",
-                title = stringResource(Res.string.lyrics_stage_motion_background),
-                description = stringResource(Res.string.lyrics_stage_motion_background_desc),
-                checked = settings.lyricsStageMotionBackground,
-                enabled = settings.enableAnimatedCovers,
-            ) { settings.lyricsStageMotionBackground = it }
-            switch(
-                id = "ambientGlowEnabled",
-                title = stringResource(Res.string.ambient_glow),
-                description = stringResource(Res.string.ambient_glow_desc),
-                checked = settings.ambientGlowEnabled,
-            ) { settings.ambientGlowEnabled = it }
-            inlineSlider(
-                id = "ambientGlowIntensity",
-                title = stringResource(Res.string.ambient_glow_intensity),
-                valueLabel = "${(settings.ambientGlowIntensity * 100f).roundToInt()}%",
-                value = settings.ambientGlowIntensity,
-                defaultValue = settings.defaultValue(settings::ambientGlowIntensity),
-                range = 0f..1f,
-                steps = 19,
-                enabled = settings.ambientGlowEnabled,
-            ) { settings.ambientGlowIntensity = it.coerceIn(0f, 1f) }
-            inlineSlider(
-                id = "ambientGlowThickness",
-                title = stringResource(Res.string.ambient_glow_thickness),
-                valueLabel = "${(settings.ambientGlowThickness * 100f).roundToInt()}%",
-                value = settings.ambientGlowThickness,
-                defaultValue = settings.defaultValue(settings::ambientGlowThickness),
-                range = 0.04f..0.4f,
-                steps = 17,
-                enabled = settings.ambientGlowEnabled,
-            ) { settings.ambientGlowThickness = it.coerceIn(0.04f, 0.4f) }
-            switch(
-                id = "ambientGlowPulse",
-                title = stringResource(Res.string.ambient_glow_pulse),
-                description = stringResource(Res.string.ambient_glow_pulse_desc),
-                checked = settings.ambientGlowPulse,
-                enabled = settings.ambientGlowEnabled,
-            ) { settings.ambientGlowPulse = it }
         }
         group("accessibility", stringResource(Res.string.lyrics_accessibility)) {
             switch(
