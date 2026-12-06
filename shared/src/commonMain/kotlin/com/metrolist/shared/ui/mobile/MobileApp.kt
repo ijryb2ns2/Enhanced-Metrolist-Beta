@@ -1794,7 +1794,7 @@ fun MobileApp(
 
                             is MobileRoute.SongCollection -> {
                                 MobileSongCollectionScreen(
-                                    bottomContentPadding = playerContentPadding,
+                                    bottomContentPadding = playerContentPadding + routePadding.calculateBottomPadding(),
                                     onDownload = downloadSongs,
                                     onRemoveDownloads = removeDownloads,
                                     onAddToPlaylist = playlistWorkflow::select,
@@ -1810,7 +1810,13 @@ fun MobileApp(
                                         menuItem = song to remove
                                         menuRemoveLabel = removeLabel
                                     },
-                                    modifier = Modifier.fillMaxSize().padding(routePadding),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxSize()
+                                            .padding(
+                                                start = routePadding.calculateStartPadding(layoutDirection),
+                                                end = routePadding.calculateEndPadding(layoutDirection),
+                                            ),
                                 )
                             }
 
@@ -1883,7 +1889,7 @@ fun MobileApp(
                                     )
                                 } else if (route.id.isLikedMusicPlaylistId()) {
                                     MobileSongCollectionScreen(
-                                        bottomContentPadding = playerContentPadding,
+                                        bottomContentPadding = playerContentPadding + routePadding.calculateBottomPadding(),
                                         onDownload = downloadSongs,
                                         onRemoveDownloads = removeDownloads,
                                         onAddToPlaylist = playlistWorkflow::select,
@@ -1899,11 +1905,17 @@ fun MobileApp(
                                             menuItem = song to remove
                                             menuRemoveLabel = removeLabel
                                         },
-                                        modifier = Modifier.fillMaxSize().padding(routePadding),
+                                        modifier =
+                                            Modifier
+                                                .fillMaxSize()
+                                                .padding(
+                                                    start = routePadding.calculateStartPadding(layoutDirection),
+                                                    end = routePadding.calculateEndPadding(layoutDirection),
+                                                ),
                                     )
                                 } else {
                                     MobilePlaylistScreen(
-                                        bottomContentPadding = playerContentPadding,
+                                        bottomContentPadding = playerContentPadding + routePadding.calculateBottomPadding(),
                                         onDownload = downloadSongs,
                                         onAddToPlaylist = playlistWorkflow::select,
                                         database = database,
@@ -1916,7 +1928,13 @@ fun MobileApp(
                                         onMoreOptions = { menuItem = it to null },
                                         onEdit = { playlistEditor.show(it, deleting = false) },
                                         onSongMenu = { menuItem = it to null },
-                                        modifier = Modifier.fillMaxSize().padding(routePadding),
+                                        modifier =
+                                            Modifier
+                                                .fillMaxSize()
+                                                .padding(
+                                                    start = routePadding.calculateStartPadding(layoutDirection),
+                                                    end = routePadding.calculateEndPadding(layoutDirection),
+                                                ),
                                     )
                                 }
                             }

@@ -2,10 +2,12 @@ package com.metrolist.shared.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,7 +39,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -75,6 +81,7 @@ internal fun CollectionHeader(
     isMedium: Boolean,
     modifier: Modifier = Modifier,
     mediumArtworkSize: Dp = 176.dp,
+    fullBleedTop: Boolean = false,
     artwork: @Composable (Modifier, Dp) -> Unit,
     actions: @Composable (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
@@ -82,11 +89,36 @@ internal fun CollectionHeader(
     val headerModifier =
         when {
             isWide -> Modifier.fillMaxWidth()
+            fullBleedTop && isMedium -> Modifier.fillMaxWidth().padding(bottom = 16.dp)
+            fullBleedTop -> Modifier.fillMaxWidth().padding(bottom = 8.dp)
             isMedium -> Modifier.fillMaxWidth().padding(horizontal = CollectionHeaderHorizontalPadding, vertical = 16.dp)
             else -> Modifier.fillMaxWidth().padding(horizontal = CollectionHeaderHorizontalPadding).padding(vertical = 8.dp)
         }
+    val bodyPadding =
+        if (isWide) {
+            Modifier.padding(start = 24.dp)
+        } else {
+            Modifier.padding(horizontal = CollectionHeaderHorizontalPadding)
+        }
     Column(modifier.then(headerModifier)) {
-        if (isMedium && !isWide) {
+        if (fullBleedTop) {
+            Box(Modifier.fillMaxWidth()) {
+                val aspect = if (isMedium && !isWide) 1.85f else 1f
+                artwork(Modifier.fillMaxWidth().aspectRatio(aspect), 0.dp)
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color.Black.copy(alpha = 0.22f),
+                                0.20f to Color.Transparent,
+                            ),
+                        ),
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+            CollectionInfoCard(bodyPadding, content)
+        } else if (isMedium && !isWide) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(24.dp),
@@ -102,7 +134,11 @@ internal fun CollectionHeader(
         }
         actions?.let {
             Spacer(Modifier.height(16.dp))
-            it()
+            if (fullBleedTop) {
+                Box(bodyPadding) { it() }
+            } else {
+                it()
+            }
         }
     }
 }
@@ -126,16 +162,17 @@ fun CollectionInfoCard(
 fun DetailBackButton(
     onBackClick: () -> Unit,
     modifier: Modifier = Modifier,
+    tint: Color = MaterialTheme.colorScheme.onSurface,
 ) {
     IconButton(
         onClick = onBackClick,
-        modifier = modifier.padding(start = 8.dp, top = 8.dp).tvFocusHighlight(CircleShape),
+        modifier = Modifier.padding(start = 8.dp, top = 8.dp).then(modifier).tvFocusHighlight(CircleShape),
         shapes = IconButtonDefaults.shapes(),
     ) {
         Icon(
             MetrolistIcons.AutoMirrored.Filled.ArrowBack,
             contentDescription = stringResource(Res.string.go_back),
-            tint = MaterialTheme.colorScheme.onSurface,
+            tint = tint,
         )
     }
 }
@@ -148,6 +185,11 @@ fun CollectionHeaderNavigation(
     title: (@Composable () -> Unit)? = null,
     selectionControls: (@Composable () -> Unit)? = null,
     chromeAutoHide: Boolean = false,
+    overlayChrome: Boolean = false,
+    reserveTopSpace: Boolean = false,
+    chromeScrimVisible: Boolean = false,
+    moreOverArtwork: Boolean = true,
+    topInset: Dp = 0.dp,
     content: @Composable () -> Unit,
 ) {
     var chromeVisible by remember { mutableStateOf(true) }
@@ -170,46 +212,100 @@ fun CollectionHeaderNavigation(
         }
     val chromeTopPadding by
         animateDpAsState(
-            targetValue = if (onBackClick != null && (!chromeAutoHide || chromeVisible)) 64.dp else 0.dp,
+            targetValue =
+                when {
+                    onBackClick == null -> 0.dp
+                    overlayChrome -> if (reserveTopSpace) topInset + 64.dp else 0.dp
+                    !chromeAutoHide || chromeVisible -> 64.dp
+                    else -> 0.dp
+                },
             label = "collectionChromeTopPadding",
+        )
+    val scrimAlpha by
+        animateFloatAsState(
+            targetValue = if (overlayChrome && (chromeScrimVisible || reserveTopSpace)) 1f else 0f,
+            animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+            label = "collectionChromeScrimAlpha",
         )
     Box(Modifier.fillMaxSize().nestedScroll(chromeScrollConnection)) {
         if (selectionControls != null) {
             Column(Modifier.fillMaxSize()) {
-                selectionControls()
+                Box(if (overlayChrome && topInset > 0.dp) Modifier.padding(top = topInset) else Modifier) {
+                    selectionControls()
+                }
                 Box(Modifier.weight(1f).fillMaxWidth()) { content() }
             }
         } else {
             Box(Modifier.padding(top = chromeTopPadding)) { content() }
             if (onBackClick != null) {
                 AnimatedVisibility(
-                    visible = !chromeAutoHide || chromeVisible,
+                    visible = !chromeAutoHide || chromeVisible || reserveTopSpace,
                     enter = fadeIn() + slideInVertically { -it / 2 },
                     exit = fadeOut() + slideOutVertically { -it / 2 },
                 ) {
-                    Box(Modifier.fillMaxSize()) {
+                    val surfaceColor = MaterialTheme.colorScheme.surface
+                    val backTint =
+                        if (overlayChrome) {
+                            lerp(Color.White, MaterialTheme.colorScheme.onSurface, scrimAlpha)
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        }
+                    val backModifier =
+                        if (overlayChrome) {
+                            Modifier.drawBehind { drawCircle(Color.Black, alpha = 0.4f * (1f - scrimAlpha)) }
+                        } else {
+                            Modifier
+                        }
+                    val styleMoreOverArtwork = overlayChrome && moreOverArtwork
+                    val moreTint =
+                        if (styleMoreOverArtwork) {
+                            lerp(Color.White, MaterialTheme.colorScheme.onSurface, scrimAlpha)
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        }
+                    val moreModifier =
+                        if (styleMoreOverArtwork) {
+                            Modifier.drawBehind { drawCircle(Color.Black, alpha = 0.4f * (1f - scrimAlpha)) }
+                        } else {
+                            Modifier
+                        }
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (overlayChrome) {
+                                    Modifier.drawBehind { drawRect(surfaceColor, alpha = scrimAlpha) }.padding(top = topInset)
+                                } else {
+                                    Modifier
+                                },
+                            ).height(64.dp),
+                    ) {
                         if (title != null) {
                             Box(Modifier.fillMaxWidth().height(64.dp), contentAlignment = Alignment.CenterStart) { title() }
                         }
-                        DetailBackButton(onBackClick)
+                        DetailBackButton(onBackClick, modifier = backModifier, tint = backTint)
                         if (onMoreOptions != null) {
                             IconButton(
                                 onClick = onMoreOptions,
                                 modifier =
                                     Modifier
-                                        .align(
-                                            Alignment.TopEnd,
-                                        ).padding(end = 8.dp, top = 8.dp)
+                                        .align(Alignment.TopEnd)
+                                        .padding(end = 8.dp, top = 8.dp)
+                                        .then(moreModifier)
                                         .tvFocusHighlight(CircleShape)
                                         .navigationPopupSource(),
                                 shapes = IconButtonDefaults.shapes(),
                             ) {
-                                Icon(MetrolistIcons.Default.MoreVert, stringResource(Res.string.more_options))
+                                Icon(
+                                    MetrolistIcons.Default.MoreVert,
+                                    stringResource(Res.string.more_options),
+                                    tint = moreTint,
+                                )
                             }
                         }
                     }
                 }
-                if (chromeAutoHide && !chromeVisible) {
+                if (chromeAutoHide && !chromeVisible && !reserveTopSpace) {
                     // Re-trigger: while the bar is hidden, tapping the bare top edge brings it back.
                     Box(
                         Modifier

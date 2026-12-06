@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -112,6 +114,7 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -507,11 +510,19 @@ private fun ArtistScreenContent(
         val titleBottom = remember { mutableFloatStateOf(Float.POSITIVE_INFINITY) }
         val surface = MaterialTheme.colorScheme.surface
         val headerTop = contentPadding.calculateTopPadding()
+        val heroImageHeight = headerTop + headerImageHeight
+        val layoutDirection = LocalLayoutDirection.current
+        val listContentPadding =
+            PaddingValues(
+                start = contentPadding.calculateStartPadding(layoutDirection),
+                end = contentPadding.calculateEndPadding(layoutDirection),
+                bottom = contentPadding.calculateBottomPadding(),
+            )
         // The picture stays put while the list scrolls; the page content slides up over it.
         ArtistHeaderImage(
             imageUrl = if (squareHeader) artist.thumbnail ?: artist.banner else artist.banner ?: artist.thumbnail,
             square = squareHeader,
-            imageHeight = headerImageHeight,
+            imageHeight = heroImageHeight,
             headerVideoLayer = headerVideoLayer,
             wordmark = if (heroActionsActive) artist.displayTitle else null,
             heroActions =
@@ -530,9 +541,8 @@ private fun ArtistScreenContent(
                 },
             modifier =
                 Modifier
-                    .padding(top = headerTop)
                     .fillMaxWidth()
-                    .height(headerImageHeight)
+                    .height(heroImageHeight)
                     .clipToBounds()
                     .clickable(interactionSource = null, indication = null) { heroActionsVisible = !heroActionsVisible }
                     .then(
@@ -552,7 +562,7 @@ private fun ArtistScreenContent(
                         // Items below the header gap are transparent, so paint the page behind them.
                         val coverTop =
                             if (listState.firstVisibleItemIndex == 0) {
-                                (headerTop + headerImageHeight).toPx() - listState.firstVisibleItemScrollOffset
+                                heroImageHeight.toPx() - listState.firstVisibleItemScrollOffset
                             } else {
                                 0f
                             }
@@ -577,13 +587,13 @@ private fun ArtistScreenContent(
                             Modifier
                         },
                     ),
-            contentPadding = contentPadding,
+            contentPadding = listContentPadding,
         ) {
             item(key = "artist_header", contentType = "header") {
                 ArtistHeader(
                     artist = artist,
                     isPlaceholder = isPlaceholder,
-                    imageHeight = headerImageHeight,
+                    imageHeight = heroImageHeight,
                     heroActionsActive = heroActionsActive,
                     isWide = isWide,
                     isMedium = isMedium,
@@ -715,7 +725,7 @@ private fun ArtistScreenContent(
             )
         }
         if (unfold.active) {
-            val headerImageHeightPx = with(LocalDensity.current) { headerImageHeight.toPx() }
+            val headerImageHeightPx = with(LocalDensity.current) { heroImageHeight.toPx() }
             CollectionUnfoldOverlay(
                 thumbnail = aboutImageUrl,
                 artworkRect = unfold.artworkRectLocal,

@@ -11,11 +11,14 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -189,31 +192,42 @@ fun AlbumContent(
         }
 
     val showPlayback = displayedSongs.isNotEmpty()
+    val overlayChrome = !isDesktop && onBackClick != null
+    val effectiveTopInset =
+        if (overlayChrome) {
+            maxOf(topBarPadding, WindowInsets.statusBars.asPaddingValues().calculateTopPadding())
+        } else {
+            0.dp
+        }
     val headerIndex = if (header != null) 1 else 0
-    val showCollapsedTitle by remember(album.id, activeListState, headerIndex) {
+    val showCollapsedTitle by remember(album.id, activeListState, headerIndex, overlayChrome) {
         derivedStateOf {
             val visibleItem = activeListState.firstVisibleItemIndex
             visibleItem > headerIndex ||
-                (visibleItem == headerIndex && activeListState.firstVisibleItemScrollOffset > 48)
+                (!overlayChrome && visibleItem == headerIndex && activeListState.firstVisibleItemScrollOffset > 48)
         }
     }
 
     val unfold = rememberCollectionUnfold(album.id)
 
-    Box(modifier.fillMaxSize().padding(top = topBarPadding)) {
+    Box(modifier.fillMaxSize().padding(top = if (overlayChrome) 0.dp else topBarPadding)) {
         // The header row shows its own title, so the top bar hides the collapsed one beside it.
         var twoPane by remember { mutableStateOf(false) }
         val hingeSplit = rememberHingeSplitState()
+        val showTitleInBar = !twoPane && showCollapsedTitle && !isSearchOpen && !selectionActive
         CollectionHeaderNavigation(
             if (isSearchOpen) toggleSearch else onBackClick,
             onMoreOptions,
             chromeAutoHide = !isDesktop,
+            overlayChrome = overlayChrome,
+            reserveTopSpace = overlayChrome && !twoPane && isSearchOpen,
+            chromeScrimVisible = showTitleInBar,
+            moreOverArtwork = !twoPane,
+            topInset = effectiveTopInset,
             title = {
                 Box(Modifier.fillMaxWidth()) {
                     AnimatedVisibility(
-                        visible =
-                            !twoPane && showCollapsedTitle && !isSearchOpen &&
-                                !selectionActive,
+                        visible = showTitleInBar,
                         enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
                         exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
                     ) {
@@ -286,19 +300,27 @@ fun AlbumContent(
                                     .widthIn(max = ContentMaxWidth)
                                     .fillMaxWidth()
                                     .padding(end = 24.dp),
-                            firstPaneWidth = 384.dp,
-                            spacing = 0.dp,
+                            firstPaneWidth = if (overlayChrome) 360.dp else 384.dp,
+                            spacing = if (overlayChrome) 24.dp else 0.dp,
                             firstPane = {
                                 Column(
                                     modifier =
                                         Modifier
                                             .fillMaxSize()
-                                            .padding(horizontal = 24.dp)
+                                            .then(if (overlayChrome) Modifier else Modifier.padding(horizontal = 24.dp))
                                             .verticalScrollWithDrag(rememberScrollState()),
                                     horizontalAlignment = Alignment.Start,
                                 ) {
                                     if (header != null) {
-                                        header()
+                                        Box(
+                                            if (overlayChrome) {
+                                                Modifier.padding(top = effectiveTopInset + 64.dp, start = 24.dp)
+                                            } else {
+                                                Modifier
+                                            },
+                                        ) {
+                                            header()
+                                        }
                                     }
 
                                     AlbumHeader(
@@ -311,6 +333,7 @@ fun AlbumContent(
                                         description = description,
                                         showMoreLabel = text.showMore,
                                         showLessLabel = text.showLess,
+                                        fullBleedTop = overlayChrome,
                                         actions = playbackActions,
                                     )
                                     Spacer(Modifier.height(contentPadding.calculateBottomPadding()))
@@ -320,13 +343,23 @@ fun AlbumContent(
                                 Column(
                                     modifier = Modifier.fillMaxSize(),
                                 ) {
-                                    if (sortAvailable || searchAvailable) {
+                                    val hasControls = sortAvailable || searchAvailable
+                                    if (hasControls) {
                                         InlineSearchRow(
                                             isSearchOpen = isSearchOpen,
                                             query = effectiveQuery,
                                             onQueryChange = updateQuery,
                                             onClose = toggleSearch,
                                             onSearchToggle = toggleSearch.takeIf { searchAvailable },
+                                            modifier =
+                                                if (overlayChrome) {
+                                                    Modifier.padding(
+                                                        top = effectiveTopInset,
+                                                        end = if (onMoreOptions != null) 44.dp else 0.dp,
+                                                    )
+                                                } else {
+                                                    Modifier
+                                                },
                                         ) {
                                             if (sortAvailable) {
                                                 PlaylistOrderControls(
@@ -348,7 +381,16 @@ fun AlbumContent(
                                         DragScrollableColumn(
                                             state = activeListState,
                                             modifier = Modifier.fillMaxSize().padding(end = 16.dp),
-                                            contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding()),
+                                            contentPadding =
+                                                PaddingValues(
+                                                    top =
+                                                        if (overlayChrome && !hasControls) {
+                                                            effectiveTopInset + (if (onMoreOptions != null) 64.dp else 16.dp)
+                                                        } else {
+                                                            0.dp
+                                                        },
+                                                    bottom = contentPadding.calculateBottomPadding(),
+                                                ),
                                         ) {
                                             if (displayedSongs.isEmpty() && effectiveQuery.isNotBlank()) {
                                                 item(key = "search_no_results") {
@@ -470,7 +512,11 @@ fun AlbumContent(
 
                             if (header != null) {
                                 item(key = "custom_header") {
-                                    Box(itemModifier) {
+                                    Box(
+                                        itemModifier.then(
+                                            if (overlayChrome) Modifier.padding(top = effectiveTopInset + 64.dp) else Modifier,
+                                        ),
+                                    ) {
                                         header()
                                     }
                                 }
@@ -490,6 +536,7 @@ fun AlbumContent(
                                         showLessLabel = text.showLess,
                                         isMedium = isMedium,
                                         mediumArtworkSize = mediumArtworkSize,
+                                        fullBleedTop = overlayChrome,
                                         actions = playbackActions,
                                     )
                                 }

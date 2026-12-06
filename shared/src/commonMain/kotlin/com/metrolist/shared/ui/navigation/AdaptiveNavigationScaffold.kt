@@ -435,10 +435,18 @@ fun <T> AdaptiveNavigationScaffold(
                             },
                         ),
                 ) {
+                    val autoHidePill = if (topPillBar) Settings.shared.hideTopPillBar else false
+                    var pillVisible by remember(topPillBar) { mutableStateOf(!autoHidePill) }
+                    LaunchedEffect(autoHidePill) { pillVisible = !autoHidePill }
+                    val topPillPadding by
+                        animateDpAsState(
+                            targetValue = if (topPillBar && pillVisible) 56.dp else 0.dp,
+                            label = "topPillPadding",
+                        )
                     Box(
                         Modifier
                             .fillMaxSize()
-                            .then(if (topPillBar) Modifier.padding(top = 56.dp) else Modifier)
+                            .then(if (topPillBar) Modifier.padding(top = topPillPadding) else Modifier)
                             .then(if (floatingBar || slimBar) Modifier.clipToBounds() else Modifier),
                     ) {
                         // Custom navigation layouts use the same content color as a Material surface.
@@ -464,11 +472,8 @@ fun <T> AdaptiveNavigationScaffold(
                         }
                     }
                     if (topPillBar) {
-                        val autoHidePill = Settings.shared.hideTopPillBar
-                        var pillVisible by remember { mutableStateOf(!Settings.shared.hideTopPillBar) }
                         var pillDragSum by remember { mutableFloatStateOf(0f) }
                         val pillHideDragPx = with(density) { -24.dp.toPx() }
-                        LaunchedEffect(autoHidePill) { pillVisible = !autoHidePill }
                         Box(Modifier.align(Alignment.TopCenter)) {
                             PillBarVisibility(visible = pillVisible) {
                                 Box(
@@ -503,13 +508,15 @@ fun <T> AdaptiveNavigationScaffold(
                             }
                         }
                         if (!pillVisible) {
-                            // Re-trigger: tapping the bare top edge brings the bar back.
+                            val statusBarTop = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
+                            // Re-trigger: tapping the bare top edge brings the bar back without blocking
+                            // overlaid back/menu buttons at the corners or the search/sort row below.
                             Box(
                                 Modifier
                                     .align(Alignment.TopCenter)
-                                    .windowInsetsPadding(WindowInsets.statusBars)
                                     .fillMaxWidth()
-                                    .height(44.dp)
+                                    .padding(horizontal = 120.dp)
+                                    .height((statusBarTop + 18.dp).coerceAtLeast(28.dp))
                                     .clickable(interactionSource = null, indication = null) { pillVisible = true },
                             )
                         }

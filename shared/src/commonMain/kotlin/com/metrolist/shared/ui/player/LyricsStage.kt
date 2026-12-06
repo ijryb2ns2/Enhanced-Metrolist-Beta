@@ -592,8 +592,8 @@ internal fun LyricsStageScreen(
                             val artworkSize =
                                 minOf(
                                     (stagePaneWidth - 56.dp) / 2f - 40.dp,
-                                    stagePaneHeight - 350.dp,
-                                ).coerceIn(100.dp, 360.dp)
+                                    stagePaneHeight - 396.dp,
+                                ).coerceAtLeast(120.dp)
                             if (splitSong?.displayThumbnail != null) {
                                 CrossfadeArtwork(
                                     animate = LocalPlayerContentActive.current,

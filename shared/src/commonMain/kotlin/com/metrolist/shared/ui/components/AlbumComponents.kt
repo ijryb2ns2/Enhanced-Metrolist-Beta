@@ -58,6 +58,7 @@ fun AlbumHeader(
     showLessLabel: String,
     isMedium: Boolean = false,
     mediumArtworkSize: Dp = 176.dp,
+    fullBleedTop: Boolean = false,
     actions: @Composable (() -> Unit)? = null,
     titleModifier: Modifier = Modifier,
     onArtworkPlaced: ((LayoutCoordinates) -> Unit)? = null,
@@ -67,6 +68,7 @@ fun AlbumHeader(
         isMedium = isMedium,
         modifier = modifier,
         mediumArtworkSize = mediumArtworkSize,
+        fullBleedTop = fullBleedTop,
         artwork = { artworkModifier, cornerRadius ->
             AlbumHeaderArtwork(album, artworkModifier, cornerRadius, onArtworkPlaced)
         },

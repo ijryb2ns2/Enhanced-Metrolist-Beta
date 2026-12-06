@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -282,11 +285,18 @@ fun PlaylistContent(
     val onAddToLibrary = onFavorite.takeUnless { playlist?.isEditable == true || playlist?.isLocal == true }
     val layoutDirection = LocalLayoutDirection.current
     val headerIndex = if (header != null) 1 else 0
-    val showCollapsedTitle by remember(playlist?.id, activeListState, headerIndex) {
+    val overlayChrome = !isDesktop && onBackClick != null
+    val effectiveTopInset =
+        if (overlayChrome) {
+            WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        } else {
+            0.dp
+        }
+    val showCollapsedTitle by remember(playlist?.id, activeListState, headerIndex, overlayChrome) {
         derivedStateOf {
             val visibleItem = activeListState.firstVisibleItemIndex
             visibleItem > headerIndex ||
-                (visibleItem == headerIndex && activeListState.firstVisibleItemScrollOffset > 48)
+                (!overlayChrome && visibleItem == headerIndex && activeListState.firstVisibleItemScrollOffset > 48)
         }
     }
 
@@ -295,17 +305,20 @@ fun PlaylistContent(
         // The header row shows its own title, so the top bar hides the collapsed one beside it.
         var twoPane by remember { mutableStateOf(false) }
         val hingeSplit = rememberHingeSplitState()
+        val showTitleInBar = !twoPane && showCollapsedTitle && !isSearchOpen && !selectionActive && loadingHeader == null
         CollectionHeaderNavigation(
             if (isSearchOpen) toggleSearch else onBackClick,
             onMoreOptions,
             chromeAutoHide = !isDesktop,
+            overlayChrome = overlayChrome,
+            reserveTopSpace = overlayChrome && !twoPane && isSearchOpen,
+            chromeScrimVisible = showTitleInBar,
+            moreOverArtwork = !twoPane,
+            topInset = effectiveTopInset,
             title = {
                 Box(Modifier.fillMaxWidth()) {
                     AnimatedVisibility(
-                        visible =
-                            !twoPane && showCollapsedTitle && !isSearchOpen &&
-                                !selectionActive &&
-                                loadingHeader == null,
+                        visible = showTitleInBar,
                         enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
                         exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
                     ) {
@@ -414,19 +427,27 @@ fun PlaylistContent(
                                     .widthIn(max = ContentMaxWidth)
                                     .fillMaxWidth()
                                     .padding(end = 24.dp),
-                            firstPaneWidth = 384.dp,
-                            spacing = 0.dp,
+                            firstPaneWidth = if (overlayChrome) 360.dp else 384.dp,
+                            spacing = if (overlayChrome) 24.dp else 0.dp,
                             firstPane = {
                                 Column(
                                     modifier =
                                         Modifier
                                             .fillMaxSize()
-                                            .padding(horizontal = 24.dp)
+                                            .then(if (overlayChrome) Modifier else Modifier.padding(horizontal = 24.dp))
                                             .verticalScrollWithDrag(rememberScrollState()),
                                     horizontalAlignment = Alignment.Start,
                                 ) {
                                     if (header != null) {
-                                        header()
+                                        Box(
+                                            if (overlayChrome) {
+                                                Modifier.padding(top = effectiveTopInset + 64.dp, start = 24.dp)
+                                            } else {
+                                                Modifier
+                                            },
+                                        ) {
+                                            header()
+                                        }
                                     }
 
                                     if (loadingHeader != null) {
@@ -444,6 +465,7 @@ fun PlaylistContent(
                                             songCountLabel = songCountLabel,
                                             onAuthorClick = onArtistClick,
                                             fallbackIcon = fallbackIcon,
+                                            fullBleedTop = overlayChrome,
                                             actions =
                                                 if (showPlayback || onAddToLibrary != null) {
                                                     {
@@ -468,15 +490,30 @@ fun PlaylistContent(
                             },
                             secondPane = {
                                 Column(modifier = Modifier.fillMaxSize()) {
-                                    if (loadingHeader == null &&
-                                        (orderControls != null || aboveOrderControls != null || searchEnabled || isSearchOpen)
-                                    ) {
+                                    val hasControls =
+                                        loadingHeader == null &&
+                                            (
+                                                orderControls != null ||
+                                                    aboveOrderControls != null ||
+                                                    searchEnabled ||
+                                                    isSearchOpen
+                                            )
+                                    if (hasControls) {
                                         InlineSearchRow(
                                             onSearchToggle = toggleSearch.takeIf { searchEnabled && !reorderMode && searchOpen == null },
                                             isSearchOpen = isSearchOpen,
                                             query = effectiveQuery,
                                             onQueryChange = updateSearchQuery,
                                             onClose = toggleSearch,
+                                            modifier =
+                                                if (overlayChrome) {
+                                                    Modifier.padding(
+                                                        top = effectiveTopInset,
+                                                        end = if (onMoreOptions != null) 44.dp else 0.dp,
+                                                    )
+                                                } else {
+                                                    Modifier
+                                                },
                                             orderControls = orderControls,
                                             aboveOrderControls = aboveOrderControls,
                                         )
@@ -509,6 +546,15 @@ fun PlaylistContent(
                                                             activeListState,
                                                             enabled = reorderableState?.isAnyItemDragging != true,
                                                         ),
+                                                contentPadding =
+                                                    PaddingValues(
+                                                        top =
+                                                            if (overlayChrome && !hasControls) {
+                                                                effectiveTopInset + (if (onMoreOptions != null) 64.dp else 16.dp)
+                                                            } else {
+                                                                0.dp
+                                                            },
+                                                    ),
                                             ) {
                                                 itemsIndexed(displayedSongs, key = {
                                                     index,
@@ -623,7 +669,11 @@ fun PlaylistContent(
 
                             if (header != null) {
                                 item(key = "custom_header") {
-                                    Box(itemModifier) {
+                                    Box(
+                                        itemModifier.then(
+                                            if (overlayChrome) Modifier.padding(top = effectiveTopInset + 64.dp) else Modifier,
+                                        ),
+                                    ) {
                                         header()
                                     }
                                 }
@@ -648,6 +698,7 @@ fun PlaylistContent(
                                             fallbackIcon = fallbackIcon,
                                             isMedium = isMedium,
                                             mediumArtworkSize = mediumArtworkSize,
+                                            fullBleedTop = overlayChrome,
                                             actions =
                                                 if (showPlayback || onAddToLibrary != null) {
                                                     {
@@ -817,7 +868,9 @@ fun PlaylistContent(
         }
         if (isLoading) {
             ContainedLoadingIndicator(
-                Modifier.align(Alignment.TopCenter).padding(top = contentPadding.calculateTopPadding()),
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = maxOf(contentPadding.calculateTopPadding(), effectiveTopInset)),
             )
         }
 

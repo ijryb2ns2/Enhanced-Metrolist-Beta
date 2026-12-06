@@ -41,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
@@ -72,6 +73,7 @@ fun PlaylistHeader(
     fallbackIcon: ImageVector? = null,
     isMedium: Boolean = false,
     mediumArtworkSize: Dp = 176.dp,
+    fullBleedTop: Boolean = false,
     titleModifier: Modifier = Modifier,
     actions: @Composable (() -> Unit)? = null,
     artworkShadow: Boolean = false,
@@ -82,6 +84,7 @@ fun PlaylistHeader(
         isMedium = isMedium,
         modifier = modifier,
         mediumArtworkSize = mediumArtworkSize,
+        fullBleedTop = fullBleedTop,
         artwork = { artworkModifier, cornerRadius ->
             PlaylistHeaderArtwork(
                 playlist = playlist,
@@ -118,7 +121,7 @@ private fun PlaylistHeaderArtwork(
 ) {
     when {
         cover != null -> {
-            Image(painterResource(cover), null, modifier)
+            Image(painterResource(cover), null, modifier, contentScale = ContentScale.Crop)
         }
 
         !playlist?.customThumbnail.isNullOrBlank() -> {
