@@ -158,6 +158,7 @@ import com.metrolist.shared.settings.PlayerBackgroundStyle
 import com.metrolist.shared.settings.PlayerType
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.LocalIsTv
+import com.metrolist.shared.ui.components.AutoMixNextArtworkOverlay
 import com.metrolist.shared.ui.components.CrossfadeArtwork
 import com.metrolist.shared.ui.components.FloatingVocalControlPill
 import com.metrolist.shared.ui.components.PlayerConnectedButtonGroup
@@ -484,6 +485,10 @@ internal fun TabletPlayerContent(
                                         SeekFeedbackOverlay(
                                             feedback = seekFeedback,
                                             visible = seekFeedbackVisible,
+                                        )
+                                        AutoMixNextArtworkOverlay(
+                                            uiState = uiState,
+                                            modifier = Modifier.matchParentSize().clip(RoundedCornerShape(artworkCornerRadius)),
                                         )
                                     },
                                     adjacentArtwork = { url ->
@@ -1702,6 +1707,15 @@ internal fun LandscapePlayerContent(
                                         SeekFeedbackOverlay(
                                             feedback = seekFeedback,
                                             visible = seekFeedbackVisible,
+                                        )
+                                        AutoMixNextArtworkOverlay(
+                                            uiState = uiState,
+                                            modifier =
+                                                if (usesFullscreenThumbnail || usesCanvasThumbnail) {
+                                                    Modifier.matchParentSize()
+                                                } else {
+                                                    Modifier.matchParentSize().clip(RoundedCornerShape(PlayerArtworkCornerRadius))
+                                                },
                                         )
                                     },
                                     adjacentArtwork = { url ->

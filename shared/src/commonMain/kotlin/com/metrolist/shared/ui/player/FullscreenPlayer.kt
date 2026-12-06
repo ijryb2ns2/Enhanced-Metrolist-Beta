@@ -120,6 +120,7 @@ import com.metrolist.shared.ui.LocalIsInPipMode
 import com.metrolist.shared.ui.LocalIsTv
 import com.metrolist.shared.ui.components.ARTWORK_HEAD_CONFIDENCE_THRESHOLD
 import com.metrolist.shared.ui.components.ArtworkSmartAlignment
+import com.metrolist.shared.ui.components.AutoMixNextArtworkOverlay
 import com.metrolist.shared.ui.components.BlurredArtworkBackground
 import com.metrolist.shared.ui.components.FloatingVocalControlPill
 import com.metrolist.shared.ui.components.PlayerConnectedButtonGroup
@@ -281,6 +282,14 @@ fun FullscreenPlayerContent(
                                 ),
                         contentScale = ContentScale.Crop,
                         alignment = Alignment.Center,
+                    )
+                    AutoMixNextArtworkOverlay(
+                        uiState = uiState,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth(if (isSplitScreen) 1f else 0.8f)
+                                .aspectRatio(1f)
+                                .clip(RoundedCornerShape(uiEnhanced(16.dp, 28.dp))),
                     )
                 }
                 val isInPipMode = LocalIsInPipMode.current

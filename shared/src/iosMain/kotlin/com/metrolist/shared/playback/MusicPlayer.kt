@@ -187,6 +187,7 @@ internal sealed interface IosPlaybackOverlapEvent {
 private const val AUTOMIX_PREVIEW_LEAD_IN_MS = 1_500L
 private const val AUTOMIX_PREVIEW_LEAD_OUT_MS = 1_500L
 private const val AUTOMIX_PREVIEW_ZONE_LEFT = 0.14f
+private const val AUTOMIX_MIN_OUTGOING_MS = 20_000L
 private const val AUTOMIX_PREVIEW_ZONE_RIGHT = 0.86f
 
 @OptIn(ExperimentalForeignApi::class)
@@ -1706,6 +1707,8 @@ class MusicPlayer internal constructor(
         val outgoingSong = _currentSong.value ?: return null
         if (previewOverride == null) {
             if (!Settings.shared.autoMixEnabled) return null
+            // A track shorter than the mix window would spend its whole life fading; hand off cleanly instead.
+            if (durationMs in 1L until AUTOMIX_MIN_OUTGOING_MS) return null
             val hasExplicitOverride = AutoMixTransitionStore.getOverride(outgoingSong.id, prepared.song.id) != null
             if (!hasExplicitOverride && Settings.shared.crossfadeGapless && songsShareAlbum(outgoingSong, prepared.song)) {
                 return null
@@ -1781,6 +1784,7 @@ class MusicPlayer internal constructor(
 
         var deckAReady = false
         var deckBReady = false
+
         fun launchIfBothCued() {
             if (!deckAReady || !deckBReady) return
             if (seekGeneration != resourceReloadGeneration || seekPlaybackInstanceId != playbackInstanceId) return
@@ -2019,7 +2023,8 @@ class MusicPlayer internal constructor(
                     preparedAutoMixPlan(prepared, durationMs)
                 }
             val fadeDuration = autoMixPlan?.fadeDurationMs ?: preparedFadeDurationMs(prepared, durationMs)
-            val triggerPositionMs = autoMixPlan?.outgoingStartMs ?: (durationMs - fadeDuration).coerceAtLeast(0L)
+            val triggerPositionMs =
+                (autoMixPlan?.outgoingStartMs ?: (durationMs - fadeDuration)).coerceIn(0L, (durationMs - 1_200L).coerceAtLeast(0L))
             if (isAutoMixPreviewActive && autoMixPlan != null) {
                 if (positionMs < triggerPositionMs) {
                     val leadSpan = (triggerPositionMs - previewLeadInMs).coerceAtLeast(1L)
