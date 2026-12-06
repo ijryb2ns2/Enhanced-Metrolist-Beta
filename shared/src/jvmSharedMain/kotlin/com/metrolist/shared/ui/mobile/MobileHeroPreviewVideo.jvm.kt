@@ -21,6 +21,8 @@ internal actual fun MobileHeroPreviewVideo(
     modifier: Modifier,
     onReadyChanged: (Boolean) -> Unit,
     onFailed: () -> Unit,
+    endMs: Long?,
+    onEnded: () -> Unit,
 ) {
     Box(modifier)
 }

@@ -437,6 +437,7 @@ internal fun MobileArtistScreen(
     // song, queue, lyrics and progress bar never move during the audition.
     var heroPreviewStream by remember(artistId) { mutableStateOf<HeroPreviewStream?>(null) }
     var heroMvStartMs by remember(artistId) { mutableLongStateOf(0L) }
+    var heroMvEndMs by remember(artistId) { mutableStateOf<Long?>(null) }
     val heroMvAlpha by
         animateFloatAsState(
             if (heroMvActive && !heroMvEnding && heroMvReady) 1f else 0f,
@@ -456,6 +457,7 @@ internal fun MobileArtistScreen(
         heroMvActive = false
         heroMvEnding = false
         heroMvReady = false
+        heroMvEndMs = null
         heroPreviewStream = null
         if (!heroPreviewEnabled) return@LaunchedEffect
         val artistName = artist?.title ?: fallbackTitle ?: return@LaunchedEffect
@@ -537,14 +539,32 @@ internal fun MobileArtistScreen(
         val wasPlaying = playbackController.state.value.isPlaying
         if (wasPlaying) playbackController.togglePlayPause()
         val durationSec = mv.duration ?: 0L
-        val chorusMs = (durationSec * 35 / 100).coerceIn(20, 75) * 1000
+        val durationMs = durationSec.takeIf { it > 0L }?.times(1000L)
+        val trimmedPick = pick?.takeIf { it.songId == mv.id && it.hasTrimRange }
+        val trimRange =
+            if (trimmedPick != null && trimmedPick.startMs != null && trimmedPick.endMs != null) {
+                val clampedEnd = durationMs?.let { trimmedPick.endMs.coerceAtMost(it) } ?: trimmedPick.endMs
+                val clampedStart = trimmedPick.startMs.coerceIn(0L, (clampedEnd - 1_000L).coerceAtLeast(0L))
+                if (clampedEnd > clampedStart) clampedStart to clampedEnd else null
+            } else {
+                null
+            }
+        val startMs = trimRange?.first ?: ((durationSec * 35 / 100).coerceIn(20, 75) * 1000L)
+        val endMs = trimRange?.second
+        val windowMs =
+            if (trimRange != null) {
+                // Allow buffering headroom; MobileHeroPreviewVideo emits onEnded when currentPositionMs hits endMs.
+                (trimRange.second - trimRange.first).coerceAtLeast(1_000L) + 15_000L
+            } else {
+                Settings.shared.artistHeroMvSeconds.coerceIn(5, 20) * 1000L
+            }
         heroPreviewStream = stream
-        heroMvStartMs = chorusMs
+        heroMvStartMs = startMs
+        heroMvEndMs = endMs
         heroMvReady = false
         heroMvActive = true
         try {
-            val windowMs = Settings.shared.artistHeroMvSeconds.coerceIn(5, 20) * 1000L
-            // Skip tap or a stream failure both end the window; an unseen failure fades nothing.
+            // Skip tap, end of trimmed clip, or a stream failure all end the window.
             withTimeoutOrNull(windowMs) { heroSkipSignals.first() }
             heroMvEnding = true
             delay(650)
@@ -552,6 +572,7 @@ internal fun MobileArtistScreen(
             heroMvActive = false
             heroMvEnding = false
             heroMvReady = false
+            heroMvEndMs = null
             heroPreviewStream = null
             if (wasPlaying && !playbackController.state.value.isPlaying) playbackController.togglePlayPause()
         }
@@ -666,13 +687,15 @@ internal fun MobileArtistScreen(
                 if (heroMvOverlay) {
                     val previewStream = heroPreviewStream
                     if (previewStream != null) {
-                        // Positional on purpose: stream, start, playing, modifier, onReady, onFailed.
+                        // Positional on purpose: stream, start, playing, modifier, onReady, onFailed, end, onEnded.
                         MobileHeroPreviewVideo(
                             previewStream,
                             heroMvStartMs,
                             !heroMvEnding,
                             Modifier.fillMaxSize(),
                             { heroMvReady = it },
+                            { heroSkipSignals.tryEmit(Unit) },
+                            heroMvEndMs,
                             { heroSkipSignals.tryEmit(Unit) },
                         )
                     }

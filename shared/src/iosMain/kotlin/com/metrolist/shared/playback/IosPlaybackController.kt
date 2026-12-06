@@ -1918,18 +1918,80 @@ internal class IosPlaybackController(
     }
 
     /**
-     * Resolves the best available stream for the artist page preview. The preview plays in its own
-     * player, so the listening session keeps its song, queue, lyrics and progress untouched.
+     * Resolves the best available audio-bearing stream for the artist page preview. The preview
+     * plays in its own player, so the listening session keeps its song, queue, lyrics and progress
+     * untouched.
      */
     suspend fun resolveHeroPreviewStream(song: SongItem): HeroPreviewStream? {
         val videoSong = if (song.isVideoSong) song else song.copy(musicVideoType = MUSIC_VIDEO_TYPE_OMV)
+        val visitorData =
+            GlobalYouTube.innerTube.visitorData?.takeIf { it.isNotBlank() }
+                ?: runCatching { GlobalYouTube.innerTube.fetchFreshVisitorData() }.getOrNull()?.takeIf { it.isNotBlank() }
+        // Request self-contained audio+video first (HLS manifest, then highest-resolution progressive MP4)
+        // so standalone preview playback always carries an audio track instead of a video-only DASH stream.
+        val muxedDirect =
+            runCatching {
+                withContext(videoPlaybackDispatcher) {
+                    coroutineScope {
+                        listOf(
+                            YouTubeClient.VISIONOS_0_1,
+                            YouTubeClient.IOS,
+                            YouTubeClient.IPADOS,
+                            YouTubeClient.IOS_PRODUCER,
+                        ).map { client ->
+                            async { resolveDirectClientVideo(client, videoSong.id, visitorData, requireMuxed = true) }
+                        }.awaitAll()
+                    }.mapNotNull(::normalizeIosPlayableVideoResource)
+                        .filter { it.hasMuxedAudioTrack() }
+                }
+            }.getOrDefault(emptyList())
+        val bestDirect =
+            muxedDirect.maxWithOrNull(
+                compareBy<PlaybackResource> { it.isHlsStream() }.thenBy { it.videoHeight ?: 0 },
+            )
+        val directUrl = bestDirect?.videoUrl
+        if (bestDirect != null && !directUrl.isNullOrBlank()) {
+            return HeroPreviewStream(directUrl, bestDirect.headers)
+        }
         val candidates =
             runCatching { withContext(videoPlaybackDispatcher) { resolveIosVideoCandidates(videoSong) } }
                 .getOrNull()
                 ?: return null
-        val best = candidates.firstOrNull { !it.videoUrl.isNullOrBlank() } ?: return null
-        val url = best.videoUrl ?: return null
-        return HeroPreviewStream(url, best.headers)
+        val bestMuxed =
+            candidates
+                .filter { it.hasMuxedAudioTrack() }
+                .maxWithOrNull(
+                    compareBy<PlaybackResource> { it.isHlsStream() }.thenBy { it.videoHeight ?: 0 },
+                )
+        val muxedUrl = bestMuxed?.videoUrl
+        if (bestMuxed != null && !muxedUrl.isNullOrBlank()) {
+            return HeroPreviewStream(muxedUrl, bestMuxed.headers)
+        }
+        // Last resort: pair a split adaptive video stream with its matching audio URL.
+        val split =
+            candidates.firstOrNull {
+                !it.videoUrl.isNullOrBlank() &&
+                    it.url.startsWith("http", ignoreCase = true) &&
+                    it.url != it.videoUrl
+            } ?: return null
+        val splitVideoUrl = split.videoUrl ?: return null
+        return HeroPreviewStream(splitVideoUrl, split.headers, audioUrl = split.url)
+    }
+
+    private fun PlaybackResource.isHlsStream(): Boolean {
+        val video = videoUrl.orEmpty()
+        val mime = mimeType.orEmpty().lowercase()
+        val videoMime = videoMimeType.orEmpty().lowercase()
+        return mime.contains("mpegurl") ||
+            videoMime.contains("mpegurl") ||
+            video.substringBefore('?').endsWith(".m3u8", ignoreCase = true)
+    }
+
+    private fun PlaybackResource.hasMuxedAudioTrack(): Boolean {
+        val video = videoUrl?.takeIf { it.startsWith("http", ignoreCase = true) } ?: return false
+        if (isHlsStream()) return true
+        if (url != video) return false
+        return profileId.endsWith("_PROGRESSIVE") || mimeType.orEmpty().startsWith("video/", ignoreCase = true)
     }
 
     private suspend fun resolveMusicVideoBundle(song: SongItem): PrewarmedMusicVideo? {
@@ -2181,6 +2243,7 @@ internal class IosPlaybackController(
         client: YouTubeClient,
         videoId: String,
         visitorData: String?,
+        requireMuxed: Boolean = false,
     ): PlaybackResource? =
         runCatching {
             val response =
@@ -2215,57 +2278,65 @@ internal class IosPlaybackController(
 
             // 1. Prefer adaptive H.264 MP4 up to 1080p paired with the MV's own adaptive AAC audio/mp4
             // (both from the exact same mvVideoId -> guaranteed 100% lip-sync & full EQ/VocalControl tap).
-            var bestAdaptiveVideoUrl: String? = null
-            var bestAdaptiveHeight = 0
-            var bestAdaptiveWidth: Int? = null
-            var bestAdaptiveAudioUrl: String? = null
-            var bestAdaptiveAudioBitrate = -1
-            streamingData["adaptiveFormats"]?.jsonArray?.forEach { entry ->
-                val obj = entry as? JsonObject ?: return@forEach
-                val fmtUrl = obj["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("http", ignoreCase = true) } ?: return@forEach
-                val mimeType =
-                    obj["mimeType"]
-                        ?.jsonPrimitive
-                        ?.contentOrNull
-                        ?.lowercase()
-                        .orEmpty()
-                if (mimeType.startsWith("video/mp4")) {
-                    if (mimeType.contains("av01") || mimeType.contains("vp09") || mimeType.contains("vp9")) return@forEach
-                    val height = obj["height"]?.jsonPrimitive?.intOrNull ?: 0
-                    val width = obj["width"]?.jsonPrimitive?.intOrNull
-                    if (height in (bestAdaptiveHeight + 1)..1080 || (bestAdaptiveVideoUrl == null && height > 0)) {
-                        bestAdaptiveVideoUrl = fmtUrl
-                        bestAdaptiveHeight = height
-                        bestAdaptiveWidth = width
-                    }
-                } else if (mimeType.startsWith("audio/mp4")) {
-                    val bitrate = obj["bitrate"]?.jsonPrimitive?.intOrNull ?: obj["averageBitrate"]?.jsonPrimitive?.intOrNull ?: 0
-                    if (bestAdaptiveAudioUrl == null || bitrate > bestAdaptiveAudioBitrate) {
-                        bestAdaptiveAudioUrl = fmtUrl
-                        bestAdaptiveAudioBitrate = bitrate
+            // Standalone previews pass requireMuxed = true to pick self-contained HLS / progressive streams.
+            if (!requireMuxed) {
+                var bestAdaptiveVideoUrl: String? = null
+                var bestAdaptiveHeight = 0
+                var bestAdaptiveWidth: Int? = null
+                var bestAdaptiveAudioUrl: String? = null
+                var bestAdaptiveAudioBitrate = -1
+                streamingData["adaptiveFormats"]?.jsonArray?.forEach { entry ->
+                    val obj = entry as? JsonObject ?: return@forEach
+                    val fmtUrl =
+                        obj["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("http", ignoreCase = true) }
+                            ?: return@forEach
+                    val mimeType =
+                        obj["mimeType"]
+                            ?.jsonPrimitive
+                            ?.contentOrNull
+                            ?.lowercase()
+                            .orEmpty()
+                    if (mimeType.startsWith("video/mp4")) {
+                        if (mimeType.contains("av01") || mimeType.contains("vp09") || mimeType.contains("vp9")) return@forEach
+                        val height = obj["height"]?.jsonPrimitive?.intOrNull ?: 0
+                        val width = obj["width"]?.jsonPrimitive?.intOrNull
+                        if (height in (bestAdaptiveHeight + 1)..1080 || (bestAdaptiveVideoUrl == null && height > 0)) {
+                            bestAdaptiveVideoUrl = fmtUrl
+                            bestAdaptiveHeight = height
+                            bestAdaptiveWidth = width
+                        }
+                    } else if (mimeType.startsWith("audio/mp4")) {
+                        val bitrate =
+                            obj["bitrate"]?.jsonPrimitive?.intOrNull
+                                ?: obj["averageBitrate"]?.jsonPrimitive?.intOrNull
+                                ?: 0
+                        if (bestAdaptiveAudioUrl == null || bitrate > bestAdaptiveAudioBitrate) {
+                            bestAdaptiveAudioUrl = fmtUrl
+                            bestAdaptiveAudioBitrate = bitrate
+                        }
                     }
                 }
-            }
-            val adaptiveVideoUrl = bestAdaptiveVideoUrl
-            val adaptiveAudioUrl = bestAdaptiveAudioUrl
-            if (adaptiveVideoUrl != null && adaptiveAudioUrl != null) {
-                return@runCatching PlaybackResource(
-                    videoId = videoId,
-                    url = adaptiveAudioUrl,
-                    videoUrl = adaptiveVideoUrl,
-                    headers = headers,
-                    loudnessDb = null,
-                    expiresAt = null,
-                    mimeType = "audio/mp4",
-                    videoMimeType = "video/mp4",
-                    videoCodecs = "avc1",
-                    videoWidth = bestAdaptiveWidth,
-                    videoHeight = bestAdaptiveHeight.takeIf { it > 0 },
-                    clientName = client.clientName,
-                    profileId = "${client.clientName}_MP4_DIRECT",
-                    durationSeconds = durationSeconds,
-                    requireBoundedRange = false,
-                )
+                val adaptiveVideoUrl = bestAdaptiveVideoUrl
+                val adaptiveAudioUrl = bestAdaptiveAudioUrl
+                if (adaptiveVideoUrl != null && adaptiveAudioUrl != null) {
+                    return@runCatching PlaybackResource(
+                        videoId = videoId,
+                        url = adaptiveAudioUrl,
+                        videoUrl = adaptiveVideoUrl,
+                        headers = headers,
+                        loudnessDb = null,
+                        expiresAt = null,
+                        mimeType = "audio/mp4",
+                        videoMimeType = "video/mp4",
+                        videoCodecs = "avc1",
+                        videoWidth = bestAdaptiveWidth,
+                        videoHeight = bestAdaptiveHeight.takeIf { it > 0 },
+                        clientName = client.clientName,
+                        profileId = "${client.clientName}_MP4_DIRECT",
+                        durationSeconds = durationSeconds,
+                        requireBoundedRange = false,
+                    )
+                }
             }
 
             // 2. Native Apple HLS manifest if returned (muxed MV audio + video)

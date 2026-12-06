@@ -18,12 +18,18 @@ internal enum class HeroPickKind {
 internal class HeroPick(
     val songId: String,
     val kind: HeroPickKind,
-)
+    val startMs: Long? = null,
+    val endMs: Long? = null,
+) {
+    val hasTrimRange: Boolean
+        get() = startMs != null && endMs != null && startMs >= 0L && endMs > startMs
+}
 
 /**
- * Per-artist hero preview pick, stored as "artistId=mv:songId" / "artistId=canvas:songId" pairs in
- * one preference string. Values written before kinds existed parse as [HeroPickKind.ANY], which keeps
- * the original canvas-first behaviour.
+ * Per-artist hero preview pick, stored as "artistId=mv:songId", "artistId=mv:songId@startMs-endMs",
+ * or "artistId=canvas:songId" pairs in one preference string. Values written before kinds or trim
+ * ranges existed parse with [HeroPickKind.ANY] and null [HeroPick.startMs]/[HeroPick.endMs],
+ * keeping the original canvas-first and chorus-start behaviour.
  */
 internal fun heroPickFor(
     picks: String,
@@ -35,12 +41,32 @@ internal fun heroPickFor(
         ?.substringAfter('=')
         ?.takeIf { it.isNotBlank() }
         ?.let { value ->
-            when {
-                value.startsWith("mv:") -> HeroPick(value.removePrefix("mv:"), HeroPickKind.MV)
-                value.startsWith("canvas:") -> HeroPick(value.removePrefix("canvas:"), HeroPickKind.CANVAS)
-                else -> HeroPick(value, HeroPickKind.ANY)
-            }
+            val (kind, body) =
+                when {
+                    value.startsWith("mv:") -> HeroPickKind.MV to value.removePrefix("mv:")
+                    value.startsWith("canvas:") -> HeroPickKind.CANVAS to value.removePrefix("canvas:")
+                    else -> HeroPickKind.ANY to value
+                }
+            val songId = body.substringBefore('@')
+            val rangePart = body.substringAfter('@', "")
+            val parsedRange = if (kind == HeroPickKind.MV) parseTrimRange(rangePart) else null
+            HeroPick(
+                songId = songId,
+                kind = kind,
+                startMs = parsedRange?.first,
+                endMs = parsedRange?.second,
+            )
         }?.takeIf { it.songId.isNotBlank() }
+
+private fun parseTrimRange(raw: String): Pair<Long, Long>? {
+    if (raw.isBlank()) return null
+    val dash = raw.indexOf('-')
+    if (dash <= 0 || dash >= raw.lastIndex) return null
+    val start = raw.substring(0, dash).toLongOrNull() ?: return null
+    val end = raw.substring(dash + 1).toLongOrNull() ?: return null
+    if (start < 0L || end <= start) return null
+    return start to end
+}
 
 /** Rewrites the pick for [artistId]; a null [songId] puts that artist back to automatic. */
 internal fun withHeroPick(
@@ -48,6 +74,8 @@ internal fun withHeroPick(
     artistId: String,
     songId: String?,
     kind: HeroPickKind = HeroPickKind.ANY,
+    startMs: Long? = null,
+    endMs: Long? = null,
 ): String {
     val rest = picks.split(';').filter { it.isNotBlank() && !it.startsWith("$artistId=") }
     val added =
@@ -60,7 +88,14 @@ internal fun withHeroPick(
                     HeroPickKind.MV -> "mv:"
                     HeroPickKind.ANY -> ""
                 }
-            listOf("$artistId=$prefix$songId")
+            val safeStart = startMs?.coerceAtLeast(0L)
+            val rangeSuffix =
+                if (kind == HeroPickKind.MV && safeStart != null && endMs != null && endMs > safeStart) {
+                    "@$safeStart-$endMs"
+                } else {
+                    ""
+                }
+            listOf("$artistId=$prefix$songId$rangeSuffix")
         }
     return (rest + added).joinToString(";")
 }

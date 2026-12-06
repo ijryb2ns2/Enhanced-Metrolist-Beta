@@ -12,6 +12,7 @@ import com.metrolist.shared.ui.playback.PlaybackController
 internal data class HeroPreviewStream(
     val url: String,
     val headers: Map<String, String>,
+    val audioUrl: String? = null,
 )
 
 /** Resolves the best available stream for [song], or null when the platform has no video player. */
@@ -21,9 +22,10 @@ internal expect suspend fun resolveHeroPreviewStream(
 ): HeroPreviewStream?
 
 /**
- * Plays [stream] from [startMs] in a self-contained player with its own audio. [playing] pauses the
- * clip (the fade-out holds the last frame), [onReadyChanged] reports the first rendered frame so
- * the caller can fade the layer in without a black flash.
+ * Plays [stream] from [startMs] (stopping at [endMs] when set) in a self-contained player with its
+ * own audio. [playing] pauses the clip (the fade-out holds the last frame), [onReadyChanged]
+ * reports the first rendered frame so the caller can fade the layer in without a black flash, and
+ * [onEnded] fires when the trimmed range or media finishes naturally.
  */
 @Composable
 internal expect fun MobileHeroPreviewVideo(
@@ -33,4 +35,6 @@ internal expect fun MobileHeroPreviewVideo(
     modifier: Modifier,
     onReadyChanged: (Boolean) -> Unit,
     onFailed: () -> Unit,
+    endMs: Long? = null,
+    onEnded: () -> Unit = {},
 )

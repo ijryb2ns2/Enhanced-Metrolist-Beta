@@ -31,8 +31,6 @@ import platform.UIKit.UIApplicationState
 import platform.UIKit.UIApplicationWillResignActiveNotification
 import platform.UIKit.UIColor
 import platform.UIKit.UIView
-import kotlin.time.TimeMark
-import kotlin.time.TimeSource
 
 internal actual suspend fun resolveHeroPreviewStream(
     controller: PlaybackController,
@@ -48,18 +46,29 @@ internal actual fun MobileHeroPreviewVideo(
     modifier: Modifier,
     onReadyChanged: (Boolean) -> Unit,
     onFailed: () -> Unit,
+    endMs: Long?,
+    onEnded: () -> Unit,
 ) {
     // The surface player ships muted (the session owns audio there); this preview is standalone,
-    // so it asks for its own audio track.
-    val video = remember(stream) { IosMusicVideoSurfacePlayer(stream.url, stream.headers, withAudio = true) }
+    // so it asks for its own audio track (plus companion audioUrl when only split adaptive exists).
+    val video =
+        remember(stream) {
+            IosMusicVideoSurfacePlayer(
+                url = stream.url,
+                headers = stream.headers,
+                withAudio = true,
+                audioUrl = stream.audioUrl,
+            )
+        }
     var foreground by remember {
         mutableStateOf(UIApplication.sharedApplication.applicationState == UIApplicationState.UIApplicationStateActive)
     }
+    val latestStartMs by rememberUpdatedState(startMs)
+    val latestEndMs by rememberUpdatedState(endMs)
     val latestPlaying by rememberUpdatedState(playing)
     val latestOnReady by rememberUpdatedState(onReadyChanged)
     val latestOnFailed by rememberUpdatedState(onFailed)
-    // No attach(): the surface player only allows prewarmAt() while no surface is attached, and
-    // this preview pre-positions the clip at the chorus before the first frame.
+    val latestOnEnded by rememberUpdatedState(onEnded)
     DisposableEffect(video) {
         video.setForeground(foreground)
         val center = NSNotificationCenter.defaultCenter
@@ -81,29 +90,35 @@ internal actual fun MobileHeroPreviewVideo(
     }
     LaunchedEffect(video) { video.setFillContainer(true) }
     LaunchedEffect(video, foreground) {
-        var targetMs = startMs
-        var prewarmed = false
+        var appliedStartMs: Long? = null
         var readyReported = false
-        var lastTick: TimeMark? = null
         while (isActive) {
             if (video.hasFailed() || video.driftRecoveryFailed) {
                 latestOnFailed()
                 break
             }
-            if (video.ready && !prewarmed) {
-                prewarmed = true
-                video.prewarmAt(startMs)
-                targetMs = startMs
-            }
-            if (prewarmed) {
-                val now = TimeSource.Monotonic.markNow()
-                if (latestPlaying && foreground && video.ready) {
-                    lastTick?.let { mark -> targetMs += mark.elapsedNow().inWholeMilliseconds }
+            val targetStartMs = latestStartMs.coerceAtLeast(0L)
+            if (video.ready && appliedStartMs != targetStartMs) {
+                appliedStartMs = targetStartMs
+                video.startStandaloneAt(targetStartMs, latestPlaying && foreground)
+            } else if (appliedStartMs != null) {
+                val clipEndMs = latestEndMs
+                val currentMs = video.currentPositionMs()
+                val reachedTrimEnd =
+                    clipEndMs != null &&
+                        latestPlaying &&
+                        foreground &&
+                        !video.isStandaloneSeeking &&
+                        currentMs != null &&
+                        currentMs >= clipEndMs
+                if (video.ended || reachedTrimEnd) {
+                    video.setStandalonePlaying(false)
+                    latestOnEnded()
+                    break
                 }
-                lastTick = now
-                video.synchronize(targetMs, latestPlaying && foreground, 1f, true)
+                video.setStandalonePlaying(latestPlaying && foreground)
             }
-            if (video.ready && foreground && !readyReported) {
+            if (video.ready && appliedStartMs != null && !video.isStandaloneSeeking && foreground && !readyReported) {
                 readyReported = true
                 latestOnReady(true)
             }

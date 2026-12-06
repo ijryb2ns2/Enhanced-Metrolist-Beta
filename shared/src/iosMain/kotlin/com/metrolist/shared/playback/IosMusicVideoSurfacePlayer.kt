@@ -2,10 +2,14 @@ package com.metrolist.shared.playback
 
 import com.metrolist.shared.api.artwork.CanvasPlaybackWatchdog
 import kotlinx.cinterop.ExperimentalForeignApi
+import platform.AVFAudio.AVAudioSession
+import platform.AVFAudio.AVAudioSessionCategoryPlayback
+import platform.AVFAudio.setActive
 import platform.AVFoundation.AVLayerVideoGravityResizeAspect
 import platform.AVFoundation.AVLayerVideoGravityResizeAspectFill
 import platform.AVFoundation.AVPlayer
 import platform.AVFoundation.AVPlayerItem
+import platform.AVFoundation.AVPlayerItemDidPlayToEndTimeNotification
 import platform.AVFoundation.AVPlayerItemFailedToPlayToEndTimeNotification
 import platform.AVFoundation.AVPlayerItemStatusFailed
 import platform.AVFoundation.AVPlayerItemStatusReadyToPlay
@@ -17,11 +21,13 @@ import platform.AVFoundation.currentItem
 import platform.AVFoundation.currentTime
 import platform.AVFoundation.muted
 import platform.AVFoundation.pause
+import platform.AVFoundation.play
 import platform.AVFoundation.preferredForwardBufferDuration
 import platform.AVFoundation.rate
 import platform.AVFoundation.replaceCurrentItemWithPlayerItem
 import platform.AVFoundation.seekToTime
 import platform.AVFoundation.status
+import platform.AVFoundation.volume
 import platform.CoreMedia.CMTimeGetSeconds
 import platform.CoreMedia.CMTimeMakeWithSeconds
 import platform.Foundation.NSNotificationCenter
@@ -35,9 +41,12 @@ import kotlin.time.TimeSource
 internal class IosMusicVideoSurfacePlayer(
     url: String,
     headers: Map<String, String>,
-    withAudio: Boolean = false,
+    private val withAudio: Boolean = false,
+    audioUrl: String? = null,
 ) {
     private val player = AVPlayer()
+    private val audioPlayer: AVPlayer? =
+        if (withAudio && !audioUrl.isNullOrBlank() && audioUrl != url) AVPlayer() else null
     val layer = AVPlayerLayer.playerLayerWithPlayer(player)
     private var closed = false
     private var surfaceGeneration = 0L
@@ -60,23 +69,27 @@ internal class IosMusicVideoSurfacePlayer(
     private var completedSeekGeneration = 0L
     private var lastProgressSeekGeneration = 0L
     private var seekCooldownStartedAt: TimeMark? = null
+    private var standaloneSeekGeneration = 0L
+    private var standaloneSeekInFlight = false
+    private var audioSyncCooldownStartedAt: TimeMark? = null
     private val watchdog = CanvasPlaybackWatchdog()
     private val watchdogClock = TimeSource.Monotonic.markNow()
     private var failureObserver: Any? = null
+    private var endObserver: Any? = null
+    private var audioFailureObserver: Any? = null
     private var didFail = false
+    private var didReachEnd = false
 
     init {
-        // The artist page preview is a standalone audition: it owns its audio track.
-        player.muted = !withAudio
-        player.automaticallyWaitsToMinimizeStalling = false
+        // The artist page preview is a standalone audition: it owns its audio track and session.
+        if (withAudio) ensurePlaybackAudioSession()
+        applyAudioRouting()
+        player.automaticallyWaitsToMinimizeStalling = withAudio
         setFillContainer(false)
+        val headerOptions = headers.takeIf { it.isNotEmpty() }?.let { mapOf("AVURLAssetHTTPHeaderFieldsKey" to it) }
         val nativeUrl = NSURL.URLWithString(url)
         if (nativeUrl != null) {
-            val asset =
-                AVURLAsset(
-                    uRL = nativeUrl,
-                    options = headers.takeIf { it.isNotEmpty() }?.let { mapOf("AVURLAssetHTTPHeaderFieldsKey" to it) },
-                )
+            val asset = AVURLAsset(uRL = nativeUrl, options = headerOptions)
             val item = AVPlayerItem(asset = asset)
             item.preferredForwardBufferDuration = 3.0
             player.replaceCurrentItemWithPlayerItem(item)
@@ -88,14 +101,168 @@ internal class IosMusicVideoSurfacePlayer(
                 ) {
                     didFail = true
                 }
+            endObserver =
+                NSNotificationCenter.defaultCenter.addObserverForName(
+                    AVPlayerItemDidPlayToEndTimeNotification,
+                    item,
+                    NSOperationQueue.mainQueue,
+                ) {
+                    didReachEnd = true
+                }
+        }
+        val companion = audioPlayer
+        val nativeAudioUrl = audioUrl?.takeIf { companion != null }?.let(NSURL::URLWithString)
+        if (companion != null && nativeAudioUrl != null) {
+            companion.muted = false
+            companion.volume = 1f
+            companion.automaticallyWaitsToMinimizeStalling = true
+            val audioAsset = AVURLAsset(uRL = nativeAudioUrl, options = headerOptions)
+            val audioItem = AVPlayerItem(asset = audioAsset)
+            audioItem.preferredForwardBufferDuration = 3.0
+            companion.replaceCurrentItemWithPlayerItem(audioItem)
+            audioFailureObserver =
+                NSNotificationCenter.defaultCenter.addObserverForName(
+                    AVPlayerItemFailedToPlayToEndTimeNotification,
+                    audioItem,
+                    NSOperationQueue.mainQueue,
+                ) {
+                    didFail = true
+                }
         }
     }
 
     val failed: Boolean
-        get() = closed || didFail || player.currentItem == null || player.currentItem?.status == AVPlayerItemStatusFailed
+        get() =
+            closed ||
+                didFail ||
+                player.currentItem == null ||
+                player.currentItem?.status == AVPlayerItemStatusFailed ||
+                (
+                    audioPlayer != null &&
+                        (audioPlayer.currentItem == null || audioPlayer.currentItem?.status == AVPlayerItemStatusFailed)
+                )
 
     val ready: Boolean
-        get() = !closed && (layer.readyForDisplay || player.currentItem?.status == AVPlayerItemStatusReadyToPlay)
+        get() =
+            !closed &&
+                (layer.readyForDisplay || player.currentItem?.status == AVPlayerItemStatusReadyToPlay) &&
+                (audioPlayer == null || audioPlayer.currentItem?.status == AVPlayerItemStatusReadyToPlay)
+
+    val ended: Boolean
+        get() = !closed && didReachEnd
+
+    val isStandaloneSeeking: Boolean
+        get() = !closed && standaloneSeekInFlight
+
+    private fun applyAudioRouting() {
+        val videoOwnsAudio = withAudio && audioPlayer == null
+        player.muted = !videoOwnsAudio
+        player.volume = if (videoOwnsAudio) 1f else 0f
+        audioPlayer?.let { companion ->
+            companion.muted = !withAudio
+            companion.volume = if (withAudio) 1f else 0f
+        }
+    }
+
+    private fun ensurePlaybackAudioSession() {
+        if (!withAudio || closed) return
+        runCatching {
+            val session = AVAudioSession.sharedInstance()
+            if (session.category != AVAudioSessionCategoryPlayback) {
+                session.setCategory(AVAudioSessionCategoryPlayback, error = null)
+            }
+            session.setActive(true, error = null)
+        }
+    }
+
+    fun currentPositionMs(): Long? {
+        if (closed) return null
+        val seconds = CMTimeGetSeconds((audioPlayer ?: player).currentTime())
+        if (!seconds.isFinite()) return null
+        return (seconds * 1000.0).toLong().coerceAtLeast(0L)
+    }
+
+    /**
+     * Seeks a standalone preview once to [positionMs] and starts native AVPlayer clock playback
+     * once the seek completes, preventing the frame-0 audio blip and drift-seek stutters.
+     */
+    fun startStandaloneAt(
+        positionMs: Long,
+        playing: Boolean,
+    ) {
+        if (closed) return
+        val targetMs = positionMs.coerceAtLeast(0L)
+        val gen = ++standaloneSeekGeneration
+        didReachEnd = false
+        expectingProgress = playing
+        watchdog.reset()
+        audioSyncCooldownStartedAt = null
+        player.pause()
+        audioPlayer?.pause()
+        player.currentItem?.cancelPendingSeeks()
+        audioPlayer?.currentItem?.cancelPendingSeeks()
+        val currentMs = currentPositionMs() ?: 0L
+        if (targetMs == 0L && currentMs <= 50L) {
+            standaloneSeekInFlight = false
+            setStandalonePlaying(playing)
+            return
+        }
+        standaloneSeekInFlight = true
+        val target = CMTimeMakeWithSeconds(targetMs / 1000.0, 600)
+        val tolerance = CMTimeMakeWithSeconds(0.1, 600)
+        val companion = audioPlayer
+        var remaining = if (companion != null) 2 else 1
+        val onSeekFinished: (Boolean) -> Unit = { _ ->
+            if (!closed && gen == standaloneSeekGeneration) {
+                remaining--
+                if (remaining <= 0) {
+                    standaloneSeekInFlight = false
+                    completedSeekGeneration++
+                    setStandalonePlaying(expectingProgress)
+                }
+            }
+        }
+        player.seekToTime(target, toleranceBefore = tolerance, toleranceAfter = tolerance) { finished ->
+            onSeekFinished(finished)
+        }
+        companion?.seekToTime(target, toleranceBefore = tolerance, toleranceAfter = tolerance) { finished ->
+            onSeekFinished(finished)
+        }
+    }
+
+    /** Drives standalone preview play/pause while keeping AVAudioSession active and unmuted. */
+    fun setStandalonePlaying(playing: Boolean) {
+        if (closed) return
+        if (expectingProgress != playing) {
+            expectingProgress = playing
+            watchdog.reset()
+        }
+        if (!playing || !foreground || didReachEnd) {
+            if (player.rate != 0f) player.pause()
+            audioPlayer?.let { if (it.rate != 0f) it.pause() }
+            return
+        }
+        if (standaloneSeekInFlight) return
+        ensurePlaybackAudioSession()
+        applyAudioRouting()
+        if (player.rate == 0f) player.play()
+        val companion = audioPlayer ?: return
+        if (companion.rate == 0f) companion.play()
+        val lastSyncMs = audioSyncCooldownStartedAt?.elapsedNow()?.inWholeMilliseconds
+        if (lastSyncMs != null && lastSyncMs < SEEK_RETRY_COOLDOWN_MS) return
+        val videoSec = CMTimeGetSeconds(player.currentTime())
+        val audioSec = CMTimeGetSeconds(companion.currentTime())
+        if (videoSec.isFinite() && audioSec.isFinite() && abs((videoSec - audioSec) * 1000.0) > STANDALONE_AV_DRIFT_MS) {
+            audioSyncCooldownStartedAt = TimeSource.Monotonic.markNow()
+            val target = CMTimeMakeWithSeconds(audioSec.coerceAtLeast(0.0), 600)
+            val tolerance = CMTimeMakeWithSeconds(0.1, 600)
+            player.seekToTime(target, toleranceBefore = tolerance, toleranceAfter = tolerance) { _ ->
+                if (!closed && expectingProgress && foreground && player.rate == 0f) {
+                    player.play()
+                }
+            }
+        }
+    }
 
     fun setFillContainer(fillContainer: Boolean) {
         if (!closed) {
@@ -174,9 +341,13 @@ internal class IosMusicVideoSurfacePlayer(
      */
     private fun syncPlaybackRate() {
         if (closed || !expectingProgress || !foreground) return
+        if (withAudio) {
+            ensurePlaybackAudioSession()
+            applyAudioRouting()
+        }
         val itemReady = player.currentItem?.status == AVPlayerItemStatusReadyToPlay
         val baseRate = latestPlaybackSpeed.coerceAtLeast(0.25f)
-        if (!itemReady || seekLifecycle.seekInFlight) {
+        if (withAudio || !itemReady || seekLifecycle.seekInFlight) {
             if (player.rate != baseRate) player.rate = baseRate
             return
         }
@@ -212,11 +383,16 @@ internal class IosMusicVideoSurfacePlayer(
             driftRetryPolicy.reset()
             driftRecoveryFailed = false
             player.pause()
+            audioPlayer?.pause()
         } else if (!wasForeground && isForeground) {
             userSeekPending = false
             seekCooldownStartedAt = null
             driftRetryPolicy.reset()
             driftRecoveryFailed = false
+            if (withAudio) {
+                ensurePlaybackAudioSession()
+                applyAudioRouting()
+            }
         }
     }
 
@@ -291,6 +467,7 @@ internal class IosMusicVideoSurfacePlayer(
 
     fun hasFailed(): Boolean {
         if (failed) return true
+        if (didReachEnd) return false
         val seconds = CMTimeGetSeconds(player.currentTime())
         if (seconds.isFinite()) {
             val positionMs = (seconds * 1000.0).toLong()
@@ -304,7 +481,11 @@ internal class IosMusicVideoSurfacePlayer(
             lastPositionMs = positionMs
             lastProgressSeekGeneration = completedSeekGeneration
         }
-        return watchdog.isStalled(watchdogClock.elapsedNow().inWholeMilliseconds, renderedProgress, expectingProgress && foreground)
+        return watchdog.isStalled(
+            watchdogClock.elapsedNow().inWholeMilliseconds,
+            renderedProgress,
+            expectingProgress && foreground && !standaloneSeekInFlight,
+        )
     }
 
     fun detach(surfaceGeneration: Long) {
@@ -317,6 +498,7 @@ internal class IosMusicVideoSurfacePlayer(
         seekCooldownStartedAt = null
         watchdog.reset()
         player.pause()
+        audioPlayer?.pause()
     }
 
     fun close() {
@@ -324,15 +506,23 @@ internal class IosMusicVideoSurfacePlayer(
         attachedSurfaceGeneration = null
         seekLifecycle.setForeground(false)
         expectingProgress = false
+        standaloneSeekGeneration++
+        standaloneSeekInFlight = false
         cancelPendingSeek()
         userSeekPending = false
         watchdog.reset()
         player.pause()
+        audioPlayer?.pause()
         closed = true
         failureObserver?.let { NSNotificationCenter.defaultCenter.removeObserver(it) }
         failureObserver = null
+        endObserver?.let { NSNotificationCenter.defaultCenter.removeObserver(it) }
+        endObserver = null
+        audioFailureObserver?.let { NSNotificationCenter.defaultCenter.removeObserver(it) }
+        audioFailureObserver = null
         layer.player = null
         player.replaceCurrentItemWithPlayerItem(null)
+        audioPlayer?.replaceCurrentItemWithPlayerItem(null)
     }
 
     private companion object {
@@ -342,6 +532,7 @@ internal class IosMusicVideoSurfacePlayer(
         const val SEEK_USER_TARGET_CHANGE_TOLERANCE_MS = 600L
         const val SEEK_RETRY_COOLDOWN_MS = 1_200L
         const val SEEK_DECODE_LEAD_MS = 120L
+        const val STANDALONE_AV_DRIFT_MS = 350.0
         const val MICRO_DRIFT_START_MS = 35L
         const val MICRO_DRIFT_LOCK_MS = 18L
         const val MAX_SLOW_SEEK_CORRECTIONS = 3
@@ -350,5 +541,6 @@ internal class IosMusicVideoSurfacePlayer(
     private fun cancelPendingSeek() {
         seekLifecycle.cancelSeek()
         player.currentItem?.cancelPendingSeeks()
+        audioPlayer?.currentItem?.cancelPendingSeeks()
     }
 }

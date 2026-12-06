@@ -3171,6 +3171,11 @@
     <string name="artist_hero_mv_official">Official music video</string>
     <string name="artist_hero_mv_live">Live version</string>
     <string name="artist_hero_mv_video">Video</string>
+    <string name="artist_hero_trim_action">Trim clip</string>
+    <string name="artist_hero_trim_title">Trim playback range</string>
+    <string name="artist_hero_trim_chorus">Default chorus</string>
+    <string name="artist_hero_trim_duration">Selected %1$s</string>
+    <string name="artist_hero_trim_hint">Drag either handle to set start and end</string>
     <!-- Translators: Supporting text beneath the AutoMix switch in Playback > Sound settings. -->
     <string name="automix_desc">Beat-aware DJ transitions with automatic mix zone detection, volume curves, bass swap EQ, and filter effects</string>
     <!-- Translators: Label for the default AutoMix preset style option. -->
