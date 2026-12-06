@@ -49,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -114,6 +115,7 @@ import com.metrolist.shared.state.SongLikeState
 import com.metrolist.shared.state.SongMetadataState
 import com.metrolist.shared.state.setArtistSubscribed
 import com.metrolist.shared.ui.components.AddSongSheetContent
+import com.metrolist.shared.ui.components.BlurredArtworkBackground
 import com.metrolist.shared.ui.components.CollectionPreviews
 import com.metrolist.shared.ui.components.ContainedLoadingIndicator
 import com.metrolist.shared.ui.components.LoadingScreen
@@ -670,7 +672,7 @@ internal fun MobileArtistScreen(
                             previewStream,
                             heroMvStartMs,
                             !heroMvEnding,
-                            if (heroMvReady) Modifier.fillMaxSize() else Modifier.size(0.dp),
+                            Modifier.fillMaxSize(),
                             { heroMvReady = it },
                             { heroSkipSignals.tryEmit(Unit) },
                         )
@@ -681,19 +683,27 @@ internal fun MobileArtistScreen(
                         playing = !heroCanvasDismissed,
                         onReadyChanged = { heroCanvasReady = it },
                         onError = { heroCanvasFailed = true },
-                        modifier = if (heroCanvasReady) Modifier.fillMaxSize() else Modifier.size(0.dp),
+                        modifier = Modifier.fillMaxSize(),
                     )
                 }
                 // Drawn after the native video view: Compose layers ordered after a UIKitView paint
-                // above it, so this cover is what actually fades the preview in and out.
+                // above it, so this cover is what actually fades the preview in and out. Until the
+                // decoder's first frame lands it hides the opaque native host with the artist's
+                // blurred artwork (never a black screen), then crossfades to the video.
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .background(Color.Black)
                         .graphicsLayer {
                             alpha = (1f - (if (heroMvOverlay) heroMvAlpha else heroCanvasAlpha)).coerceIn(0f, 1f)
                         },
-                )
+                ) {
+                    BlurredArtworkBackground(
+                        url = artist?.banner ?: artist?.thumbnail,
+                        modifier = Modifier.fillMaxSize(),
+                        blurRadiusPx = with(LocalDensity.current) { 48.dp.toPx() },
+                        scrimAlpha = 0.45f,
+                    )
+                }
                 Row(
                     Modifier
                         .align(Alignment.TopEnd)

@@ -23,6 +23,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,15 +42,13 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -88,7 +88,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -132,6 +131,7 @@ import com.metrolist.shared.ui.components.cyclingGlowEdge
 import com.metrolist.shared.ui.components.lyrics.rememberCaptionLyricsPositionState
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.utils.LocalAppDeviceType
+import com.metrolist.shared.utils.formatDuration
 import com.metrolist.shared.viewmodels.PlayerViewModel
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
@@ -555,252 +555,284 @@ internal fun LyricsStageScreen(
                 val splitVolume by
                     splitPlayerSession?.volume?.collectWhilePlayerActive() ?: remember { mutableFloatStateOf(1f) }
                 val splitShowTranslations = Settings.shared.lyricsShowTranslations
-                Row(
-                    modifier =
-                        Modifier
-                            .fillMaxSize()
-                            .windowInsetsPadding(WindowInsets.safeDrawing)
-                            .padding(horizontal = 28.dp, vertical = 18.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(28.dp),
+                // The split room always reads as white ink on the artwork (Apple's landscape player),
+                // so the backdrop is dimmed to keep the contrast: harder over a light wash.
+                val splitOnLight = LocalStageOnLight.current
+                val splitText = Color.White
+                val splitShadow = Shadow(color = Color.Black.copy(alpha = 0.55f), blurRadius = 14f)
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = if (splitOnLight) 0.62f else 0.30f)),
+                )
+                CompositionLocalProvider(
+                    LocalStageOnLight provides false,
+                    LocalContentColor provides splitText,
                 ) {
-                    // Left pane: cover, title/artist, like + more, slim progress, plain transport, volume, accents.
-                    Column(
+                    Row(
                         modifier =
                             Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .verticalScroll(rememberScrollState()),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                                .fillMaxSize()
+                                .windowInsetsPadding(WindowInsets.safeDrawing)
+                                .padding(horizontal = 28.dp, vertical = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(28.dp),
                     ) {
-                        val artworkSize =
-                            (minOf(stagePaneWidth / 2.2f, stagePaneHeight - 330.dp)).coerceIn(150.dp, 400.dp)
-                        if (splitSong?.displayThumbnail != null) {
-                            CrossfadeArtwork(
-                                animate = LocalPlayerContentActive.current,
-                                currentUrl = splitSong.displayThumbnail,
-                                nextUrl = crossfadeNextArtworkUrl,
-                                progress = artworkCrossfadeProgress,
-                                contentDescription = stringResource(Res.string.album_art),
-                                modifier =
-                                    Modifier
-                                        .size(artworkSize)
-                                        .clip(RoundedCornerShape(10.dp)),
-                                contentScale = ContentScale.Crop,
-                            )
-                        } else {
-                            Box(
-                                modifier =
-                                    Modifier
-                                        .size(artworkSize)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(Color.White.copy(alpha = 0.08f)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = MetrolistIcons.Outlined.MusicNote,
-                                    contentDescription = null,
-                                    tint = stageTextColor.copy(alpha = 0.6f),
-                                    modifier = Modifier.size(36.dp),
-                                )
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
+                        // Left pane: cover, title/artist, like + more, slim progress, plain transport, volume, accents.
+                        Column(
+                            modifier =
+                                Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = splitSong?.title.orEmpty(),
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = stageTextColor,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                            // Fixed pane: the cover absorbs whatever is left after the chrome below it,
+                            // so the bottom accent circles always stay on screen (nothing scrolls).
+                            val artworkSize =
+                                minOf(
+                                    (stagePaneWidth - 56.dp) / 2f - 40.dp,
+                                    stagePaneHeight - 350.dp,
+                                ).coerceIn(100.dp, 360.dp)
+                            if (splitSong?.displayThumbnail != null) {
+                                CrossfadeArtwork(
+                                    animate = LocalPlayerContentActive.current,
+                                    currentUrl = splitSong.displayThumbnail,
+                                    nextUrl = crossfadeNextArtworkUrl,
+                                    progress = artworkCrossfadeProgress,
+                                    contentDescription = stringResource(Res.string.album_art),
+                                    modifier =
+                                        Modifier
+                                            .size(artworkSize)
+                                            .clip(RoundedCornerShape(10.dp)),
+                                    contentScale = ContentScale.Crop,
                                 )
-                                Text(
-                                    text = splitSong?.artists?.joinToString(", ") { it.name }.orEmpty(),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = stageTextColor.copy(alpha = 0.65f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            StageCircleButton(
-                                icon =
-                                    if (splitLiked) {
-                                        MetrolistIcons.Default.Favorite
-                                    } else {
-                                        MetrolistIcons.Outlined.FavoriteBorder
-                                    },
-                                contentDescription = stringResource(if (splitLiked) Res.string.unlike else Res.string.action_like),
-                                size = 38.dp,
-                                iconSize = 19.dp,
-                                active = splitLiked,
-                                onClick = { viewModel.toggleLike() },
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            StageCircleButton(
-                                icon = MetrolistIcons.Default.MoreHoriz,
-                                contentDescription = stringResource(Res.string.more),
-                                size = 38.dp,
-                                iconSize = 19.dp,
-                                onClick = onShowPlayerMenu,
-                            )
-                        }
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            PlayerProgressSlider(
-                                viewModel = viewModel,
-                                duration = duration,
-                                isPlaying = isPlaying,
-                                textBackgroundColor = stageTextColor,
-                                canSeek = canControlPlayback && !isLive,
-                                isCasting = isCasting,
-                                songId = songId,
-                                isLive = isLive,
-                                progressColor = accent,
-                            )
-                            if (Settings.shared.audioQuality == "HIGH") {
+                            } else {
                                 Box(
                                     modifier =
                                         Modifier
-                                            .padding(top = 2.dp)
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(stageTextColor.copy(alpha = 0.12f))
-                                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                                            .size(artworkSize)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(Color.White.copy(alpha = 0.08f)),
+                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    Text(
-                                        text = stringResource(Res.string.player_quality_lossless),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        letterSpacing = 0.4.sp,
-                                        color = stageTextColor.copy(alpha = 0.75f),
+                                    Icon(
+                                        imageVector = MetrolistIcons.Outlined.MusicNote,
+                                        contentDescription = null,
+                                        tint = splitText.copy(alpha = 0.6f),
+                                        modifier = Modifier.size(36.dp),
                                     )
                                 }
                             }
-                        }
-                        PlayerPrimaryControls(
-                            isPlaying = isPlaying,
-                            isLoading = isPlaybackLoading,
-                            playText = stringResource(Res.string.play),
-                            pauseText = stringResource(Res.string.pause),
-                            plainGlyphs = true,
-                            onSkipPrevious = if (canControlPlayback) viewModel::previous else null,
-                            onTogglePlay = { if (canControlPlayback) viewModel.togglePlayPause() },
-                            onSkipNext = if (canControlPlayback) viewModel::next else null,
-                            modifier = Modifier.fillMaxWidth(),
-                            buttonHeight = 56.dp,
-                            showLabels = false,
-                            playPauseFocusRequester = if (isTv) playPauseFocusRequester else null,
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                imageVector = MetrolistIcons.AutoMirrored.Filled.VolumeDown,
-                                contentDescription = null,
-                                tint = stageTextColor.copy(alpha = 0.7f),
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Slider(
-                                value = splitVolume,
-                                onValueChange = { splitPlayerSession?.setVolume(it) },
-                                modifier = Modifier.weight(1f),
-                            )
-                            Icon(
-                                imageVector = MetrolistIcons.AutoMirrored.Filled.VolumeUp,
-                                contentDescription = null,
-                                tint = stageTextColor.copy(alpha = 0.7f),
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            StageCircleButton(
-                                icon = MetrolistIcons.Default.Lyrics,
-                                contentDescription = stringResource(Res.string.lyrics),
-                                tint = accent,
-                                size = 46.dp,
-                                iconSize = 20.dp,
-                                onClick = onShowPlayerMenu,
-                            )
-                            if (onOpenCast != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = splitSong?.title.orEmpty(),
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = splitText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = splitSong?.artists?.joinToString(", ") { it.name }.orEmpty(),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = splitText.copy(alpha = 0.7f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                                 StageCircleButton(
-                                    icon = MetrolistIcons.Filled.Cast,
-                                    contentDescription = stringResource(Res.string.cast),
-                                    tint = accent,
-                                    size = 46.dp,
-                                    iconSize = 20.dp,
-                                    active = isCasting,
-                                    onClick = onOpenCast,
-                                )
-                            }
-                            StageCircleButton(
-                                icon = MetrolistIcons.AutoMirrored.Rounded.QueueMusic,
-                                contentDescription = stringResource(Res.string.queue),
-                                tint = accent,
-                                size = 46.dp,
-                                iconSize = 20.dp,
-                                active = stageUiState.isQueueVisible,
-                                onClick = { viewModel.setQueueVisible(!stageUiState.isQueueVisible) },
-                            )
-                        }
-                    }
-                    // Right pane: drag handle, two circles, then the huge synced line with the next lines dimmed.
-                    Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                        Box(modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
-                            Box(
-                                modifier =
-                                    Modifier
-                                        .align(Alignment.Center)
-                                        .size(width = 36.dp, height = 4.dp)
-                                        .clip(CircleShape)
-                                        .background(stageTextColor.copy(alpha = 0.3f)),
-                            )
-                            Row(modifier = Modifier.align(Alignment.CenterEnd)) {
-                                StageCircleButton(
-                                    icon = MetrolistIcons.Outlined.Translate,
-                                    contentDescription = stringResource(Res.string.lyrics_show_translations),
+                                    icon =
+                                        if (splitLiked) {
+                                            MetrolistIcons.Default.Favorite
+                                        } else {
+                                            MetrolistIcons.Outlined.FavoriteBorder
+                                        },
+                                    contentDescription = stringResource(if (splitLiked) Res.string.unlike else Res.string.action_like),
                                     size = 38.dp,
-                                    iconSize = 18.dp,
-                                    active = splitShowTranslations,
-                                    onClick = { Settings.shared.lyricsShowTranslations = !splitShowTranslations },
+                                    iconSize = 19.dp,
+                                    active = splitLiked,
+                                    onClick = { viewModel.toggleLike() },
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 StageCircleButton(
-                                    icon = MetrolistIcons.Default.Close,
-                                    contentDescription = stringResource(Res.string.close),
+                                    icon = MetrolistIcons.Default.MoreHoriz,
+                                    contentDescription = stringResource(Res.string.more),
                                     size = 38.dp,
-                                    iconSize = 18.dp,
-                                    onClick = onHideLyrics,
+                                    iconSize = 19.dp,
+                                    onClick = onShowPlayerMenu,
+                                )
+                            }
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                PlayerProgressSlider(
+                                    viewModel = viewModel,
+                                    duration = duration,
+                                    isPlaying = isPlaying,
+                                    textBackgroundColor = splitText,
+                                    canSeek = canControlPlayback && !isLive,
+                                    isCasting = isCasting,
+                                    songId = songId,
+                                    isLive = isLive,
+                                    progressColor = accent,
+                                    showTimers = false,
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = formatDuration(stagePositionMs.longValue),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = splitText.copy(alpha = 0.8f),
+                                    )
+                                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                        if (Settings.shared.audioQuality == "HIGH") {
+                                            Box(
+                                                modifier =
+                                                    Modifier
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .background(splitText.copy(alpha = 0.16f))
+                                                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                                            ) {
+                                                Text(
+                                                    text = stringResource(Res.string.player_quality_lossless),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    letterSpacing = 0.4.sp,
+                                                    color = splitText.copy(alpha = 0.8f),
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = "-" + formatDuration((duration - stagePositionMs.longValue).coerceAtLeast(0L)),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = splitText.copy(alpha = 0.8f),
+                                    )
+                                }
+                            }
+                            PlayerPrimaryControls(
+                                isPlaying = isPlaying,
+                                isLoading = isPlaybackLoading,
+                                playText = stringResource(Res.string.play),
+                                pauseText = stringResource(Res.string.pause),
+                                plainGlyphs = true,
+                                onSkipPrevious = if (canControlPlayback) viewModel::previous else null,
+                                onTogglePlay = { if (canControlPlayback) viewModel.togglePlayPause() },
+                                onSkipNext = if (canControlPlayback) viewModel::next else null,
+                                modifier = Modifier.fillMaxWidth(),
+                                buttonHeight = 56.dp,
+                                showLabels = false,
+                                playPauseFocusRequester = if (isTv) playPauseFocusRequester else null,
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = MetrolistIcons.AutoMirrored.Filled.VolumeDown,
+                                    contentDescription = null,
+                                    tint = splitText.copy(alpha = 0.7f),
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                StageVolumeBar(
+                                    volume = splitVolume,
+                                    onVolumeChange = { splitPlayerSession?.setVolume(it) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Icon(
+                                    imageVector = MetrolistIcons.AutoMirrored.Filled.VolumeUp,
+                                    contentDescription = null,
+                                    tint = splitText.copy(alpha = 0.7f),
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                StageAccentCircle(
+                                    icon = MetrolistIcons.Default.Lyrics,
+                                    contentDescription = stringResource(Res.string.lyrics),
+                                    containerColor = accent,
+                                    contentColor = onAccentColor,
+                                    onClick = onShowPlayerMenu,
+                                )
+                                if (onOpenCast != null) {
+                                    StageAccentCircle(
+                                        icon = MetrolistIcons.Filled.Cast,
+                                        contentDescription = stringResource(Res.string.cast),
+                                        containerColor = accent,
+                                        contentColor = onAccentColor,
+                                        onClick = onOpenCast,
+                                    )
+                                }
+                                StageAccentCircle(
+                                    icon = MetrolistIcons.AutoMirrored.Rounded.QueueMusic,
+                                    contentDescription = stringResource(Res.string.queue),
+                                    containerColor = accent,
+                                    contentColor = onAccentColor,
+                                    onClick = { viewModel.setQueueVisible(!stageUiState.isQueueVisible) },
                                 )
                             }
                         }
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            when {
-                                isLoading -> {
-                                    LoadingIndicator(color = stageTextColor)
-                                }
-
-                                lyrics.isEmpty() -> {
-                                    Text(
-                                        text = stringResource(Res.string.lyrics_not_found),
-                                        style = MaterialTheme.typography.titleLarge,
-                                        color = stageTextColor.copy(alpha = 0.7f),
+                        // Right pane: drag handle, two circles, then the huge synced line with the next lines dimmed.
+                        Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                            Box(modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+                                Box(
+                                    modifier =
+                                        Modifier
+                                            .align(Alignment.Center)
+                                            .size(width = 36.dp, height = 4.dp)
+                                            .clip(CircleShape)
+                                            .background(splitText.copy(alpha = 0.35f)),
+                                )
+                                Row(modifier = Modifier.align(Alignment.CenterEnd)) {
+                                    StageCircleButton(
+                                        icon = MetrolistIcons.Outlined.Translate,
+                                        contentDescription = stringResource(Res.string.lyrics_show_translations),
+                                        size = 38.dp,
+                                        iconSize = 18.dp,
+                                        active = splitShowTranslations,
+                                        onClick = { Settings.shared.lyricsShowTranslations = !splitShowTranslations },
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    StageCircleButton(
+                                        icon = MetrolistIcons.Default.Close,
+                                        contentDescription = stringResource(Res.string.close),
+                                        size = 38.dp,
+                                        iconSize = 18.dp,
+                                        onClick = onHideLyrics,
                                     )
                                 }
+                            }
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                when {
+                                    isLoading -> {
+                                        LoadingIndicator(color = splitText)
+                                    }
 
-                                else -> {
-                                    StageSplitLyrics(
-                                        lyrics = lyrics,
-                                        positionState = positionState,
-                                        textColor = stageTextColor,
-                                        accentColor = accent,
-                                        onAccentColor = onAccentColor,
-                                        textShadow = textShadow,
-                                    )
+                                    lyrics.isEmpty() -> {
+                                        Text(
+                                            text = stringResource(Res.string.lyrics_not_found),
+                                            style = MaterialTheme.typography.titleLarge,
+                                            color = splitText.copy(alpha = 0.7f),
+                                        )
+                                    }
+
+                                    else -> {
+                                        StageSplitLyrics(
+                                            lyrics = lyrics,
+                                            positionState = positionState,
+                                            textColor = splitText,
+                                            accentColor = accent,
+                                            onAccentColor = onAccentColor,
+                                            textShadow = splitShadow,
+                                            showTranslations = splitShowTranslations,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -808,6 +840,81 @@ internal fun LyricsStageScreen(
                 }
             }
         }
+    }
+}
+
+/** Apple-style filled accent circle for the split room's bottom actions. */
+@Composable
+private fun StageAccentCircle(
+    icon: ImageVector,
+    contentDescription: String?,
+    containerColor: Color,
+    contentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 46.dp,
+    iconSize: Dp = 20.dp,
+) {
+    Box(
+        modifier =
+            modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(containerColor)
+                .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            modifier = Modifier.size(iconSize),
+            tint = contentColor,
+        )
+    }
+}
+
+/** Thin Apple-style volume bar: drag or tap anywhere on the track to set the level. */
+@Composable
+private fun StageVolumeBar(
+    volume: Float,
+    onVolumeChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier =
+            modifier
+                .height(22.dp)
+                .pointerInput(onVolumeChange) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val width = size.width.toFloat()
+                        if (width <= 0f) return@awaitEachGesture
+                        onVolumeChange((down.position.x / width).coerceIn(0f, 1f))
+                        down.consume()
+                        while (true) {
+                            val change = awaitPointerEvent().changes.firstOrNull() ?: break
+                            if (!change.pressed) break
+                            onVolumeChange((change.position.x / width).coerceIn(0f, 1f))
+                            change.consume()
+                        }
+                    }
+                },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.25f)),
+        )
+        Box(
+            Modifier
+                .fillMaxWidth(volume.coerceIn(0.03f, 1f))
+                .height(4.dp)
+                .clip(CircleShape)
+                .background(Color.White),
+        )
     }
 }
 
@@ -820,6 +927,7 @@ private fun StageSplitLyrics(
     accentColor: Color,
     onAccentColor: Color,
     textShadow: Shadow?,
+    showTranslations: Boolean,
 ) {
     val mainIndex by remember(lyrics, positionState) {
         derivedStateOf { stageMainIndex(lyrics, positionState.value) }
@@ -864,17 +972,29 @@ private fun StageSplitLyrics(
                             }
                         }
                     }
-                Text(
-                    text = annotated,
-                    style =
-                        TextStyle(
-                            fontSize = 40.sp,
-                            lineHeight = 48.sp,
-                            fontStyle = FontStyle.Italic,
-                            letterSpacing = (-0.5).sp,
-                            shadow = textShadow,
-                        ),
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = annotated,
+                        style =
+                            TextStyle(
+                                fontSize = 40.sp,
+                                lineHeight = 48.sp,
+                                letterSpacing = (-0.5).sp,
+                                shadow = textShadow,
+                            ),
+                    )
+                    // The Translate circle only does something when the pane honours it.
+                    val translation = if (showTranslations) entry.translatedText?.takeIf { it.isNotBlank() } else null
+                    if (translation != null) {
+                        Text(
+                            text = translation,
+                            style = TextStyle(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Medium),
+                            color = textColor.copy(alpha = 0.72f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
             var shown = 0
             for (i in (index + 1).coerceAtLeast(0) until lyrics.size) {
