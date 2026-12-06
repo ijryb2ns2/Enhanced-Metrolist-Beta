@@ -1916,38 +1916,6 @@ fun PlayerScreen(
                                 !isInPipMode &&
                                 (lyricsStageEligible || lyricsStageHeld)
                         if (showLyricsStage) {
-                            val stageCanvasLayer =
-                                remember(
-                                    currentSong,
-                                    platform,
-                                    canvasLayers.failed,
-                                    artworkAllowedOnNetwork,
-                                    Settings.shared.enableAnimatedCovers,
-                                    Settings.shared.animatedCoverResolution,
-                                    Settings.shared.lyricsStageMotionBackground,
-                                    isLandscape,
-                                ) {
-                                    if (artworkAllowedOnNetwork && Settings.shared.lyricsStageMotionBackground) {
-                                        canvasLayers.select(
-                                            song = currentSong,
-                                            platform = platform,
-                                            preferTall = !isLandscape,
-                                            onlySource = CanvasContentSource.APPLE_MUSIC,
-                                        )
-                                    } else {
-                                        null
-                                    }
-                                }
-                            val renderStageCover =
-                                stageCanvasLayer != null && canvasLayers.shouldRender(stageCanvasLayer, playerContentState)
-                            val stageCoverReady = renderStageCover && stageCanvasLayer?.key in canvasLayers.ready
-                            // No animated cover for this track: keep the stage cinematic with the
-                            // static artwork, slowly breathing, instead of a plain dark backdrop.
-                            val stageStaticCoverUrl = currentSong?.displayThumbnail
-                            // The breathing static cover is the stage's baseline look, so it must not
-                            // depend on the motion-background setting or the artwork network gate -
-                            // with either off the stage used to collapse to a flat dark backdrop.
-                            val renderStaticStageCover = !renderStageCover && stageStaticCoverUrl != null
                             LyricsStageScreen(
                                 viewModel = viewModel,
                                 lyrics = uiState.lyrics,
@@ -1976,25 +1944,10 @@ fun PlayerScreen(
                                 videoModeActive = isVideoModeActive,
                                 onOpenQueue = { viewModel.setQueueVisible(true) },
                                 onNavigateToArtist = onNavigateToArtist,
-                                motionBackground =
-                                    if (renderStageCover) {
-                                        { backgroundModifier ->
-                                            canvasLayers.Render(
-                                                current = stageCanvasLayer,
-                                                playing = isPlaying,
-                                                onError = { layer -> viewModel.retryMusicVideoCanvas(layer.songId, layer.url) },
-                                                modifier = backgroundModifier,
-                                            )
-                                        }
-                                    } else if (renderStaticStageCover) {
-                                        { backgroundModifier ->
-                                            StageStaticCover(url = stageStaticCoverUrl, modifier = backgroundModifier)
-                                        }
-                                    } else {
-                                        null
-                                    },
-                                motionBackgroundReady = stageCoverReady || renderStaticStageCover,
+                                motionBackground = null,
+                                motionBackgroundReady = false,
                                 artworkLuminance = stageArtworkLuminance,
+                                washColors = gradientColors,
                                 onShowAutoMixEditor = { showAutoMixEditor = true },
                                 modifier = Modifier.fillMaxSize(),
                             )
@@ -3654,19 +3607,3 @@ private fun SongItem.toTransitionSongUiModel(
     )
 
 private const val LYRICS_STAGE_HOLD_MS = 900L
-
-/** Static-album-art stand-in for the animated cover: the plain album cover, full-bleed. */
-@Composable
-private fun StageStaticCover(
-    url: String,
-    modifier: Modifier,
-) {
-    AsyncImage(
-        url = url,
-        contentDescription = null,
-        contentScale = ContentScale.Crop,
-        alignment = Alignment.Center,
-        smartCrop = false,
-        modifier = modifier,
-    )
-}

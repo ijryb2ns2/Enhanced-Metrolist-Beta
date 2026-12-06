@@ -45,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -55,6 +56,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextMeasurer
@@ -1207,4 +1209,46 @@ internal fun wrapStageWords(
     }
     if (current.isNotEmpty()) rows += StageRow(current, width)
     return rows
+}
+
+/**
+ * Apple Music-style backdrop: a soft vertical wash mixed from the album palette instead of the
+ * album photo. Stops are tamed to stay dark enough for white lyrics and chrome to sit on.
+ */
+@Composable
+internal fun AlbumColorWashBackground(
+    colors: List<Color>,
+    modifier: Modifier = Modifier,
+) {
+    val stops =
+        remember(colors) {
+            val base = colors.ifEmpty { listOf(Color(0xFF24222B), Color(0xFF1B1A20), Color(0xFF141318)) }
+
+            fun Color.tamed(target: Float): Color {
+                val l = luminance()
+                if (l <= target || l < 0.001f) return this
+                val k = (target / l).coerceIn(0.2f, 1f)
+                return Color(red = red * k, green = green * k, blue = blue * k, alpha = 1f)
+            }
+            listOf(
+                base.first().tamed(0.20f),
+                base[(base.size - 1) / 2].tamed(0.14f),
+                base.last().tamed(0.09f),
+            )
+        }
+    Box(
+        modifier =
+            modifier
+                .background(Brush.verticalGradient(stops))
+                .drawWithContent {
+                    drawContent()
+                    drawRect(
+                        Brush.radialGradient(
+                            colors = listOf(Color.White.copy(alpha = 0.08f), Color.Transparent),
+                            center = Offset(size.width * 0.5f, size.height * 0.30f),
+                            radius = maxOf(size.width, size.height) * 0.8f,
+                        ),
+                    )
+                },
+    )
 }

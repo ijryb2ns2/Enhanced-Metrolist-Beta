@@ -144,6 +144,7 @@ internal fun LyricsStageScreen(
     motionBackground: (@Composable (Modifier) -> Unit)? = null,
     motionBackgroundReady: Boolean = false,
     artworkLuminance: Float = 0.08f,
+    washColors: List<Color> = emptyList(),
     onShowAutoMixEditor: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -199,7 +200,7 @@ internal fun LyricsStageScreen(
     // on a dark stage.
     val backdropLuminanceTarget =
         when {
-            motionBackground == null -> MaterialTheme.colorScheme.background.luminance()
+            motionBackground == null -> 0.12f
             motionBackgroundReady -> artworkLuminance
             else -> 0.08f
         }
@@ -268,6 +269,7 @@ internal fun LyricsStageScreen(
     ) {
         val density = LocalDensity.current
         CompositionLocalProvider(LocalStageOnLight provides onLight) {
+            AlbumColorWashBackground(colors = washColors, modifier = Modifier.fillMaxSize())
             if (motionBackground != null) {
                 val driftXPx = with(density) { 10.dp.toPx() }
                 val driftYPx = with(density) { 6.dp.toPx() }

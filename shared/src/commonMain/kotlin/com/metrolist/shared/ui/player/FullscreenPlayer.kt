@@ -71,6 +71,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -122,16 +123,19 @@ import com.metrolist.shared.ui.components.PlayerLikeShareButtons
 import com.metrolist.shared.ui.components.PlayerPrimaryControls
 import com.metrolist.shared.ui.components.applySheetBackContentTransform
 import com.metrolist.shared.ui.components.applySheetBackTransform
+import com.metrolist.shared.ui.components.cyclingGlowEdge
 import com.metrolist.shared.ui.components.formatSleepTimerRemaining
 import com.metrolist.shared.ui.components.images.AsyncImage
 import com.metrolist.shared.ui.components.lyrics.ActiveLyricsLineContent
 import com.metrolist.shared.ui.components.lyrics.rememberCaptionLyricsPositionState
+import com.metrolist.shared.ui.components.rememberAlbumFallbackGradient
 import com.metrolist.shared.ui.components.rememberArtworkSmartMetrics
 import com.metrolist.shared.ui.components.rememberSheetBackProgress
 import com.metrolist.shared.ui.components.sliders.collectPlaybackDisplayState
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.navigation.blockInput
 import com.metrolist.shared.ui.navigation.navigationPopupSource
+import com.metrolist.shared.ui.theme.DefaultThemeColor
 import com.metrolist.shared.ui.theme.uiEnhanced
 import com.metrolist.shared.ui.utils.nativeBlurCompat
 import com.metrolist.shared.ui.utils.supportsNativeBlur
@@ -143,9 +147,6 @@ import kotlinx.coroutines.flow.first
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
-
-/** How far the fullscreen backdrop zooms in so the subject can pan clear of the artwork card. */
-private const val BACKDROP_AVOIDANCE_ZOOM = 1.72f
 
 @Composable
 fun FullscreenPlayerContent(
@@ -195,140 +196,14 @@ fun FullscreenPlayerContent(
     Box(
         modifier = Modifier.fillMaxSize(),
     ) {
-        if (currentSong?.displayThumbnail != null) {
-            // The backdrop crops the same cover the card shows, so a plain fill-crop parks the
-            // detected head/subject exactly behind the card. Zoom in a little and pan the
-            // subject into the visible band beside the card instead.
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                val metrics = rememberArtworkSmartMetrics(currentSong.displayThumbnail, loadIfMissing = true)
-                val analyzed = metrics.isAnalyzed
-                val subjectX =
-                    if (analyzed) {
-                        (if (metrics.headConfidence >= ARTWORK_HEAD_CONFIDENCE_THRESHOLD) metrics.headX else metrics.focalX)
-                            .coerceIn(0f, 1f)
-                    } else {
-                        0.5f
-                    }
-                val subjectY =
-                    if (analyzed) {
-                        (if (metrics.headConfidence >= ARTWORK_HEAD_CONFIDENCE_THRESHOLD) metrics.headY else metrics.focalY)
-                            .coerceIn(0f, 1f)
-                    } else {
-                        0.45f
-                    }
-                // The artwork card is gone, so the only no-go zone is the bottom controls stack:
-                // aim the detected subject at ~38% height, clear of the side edges.
-                val targetY = 0.38f
-                val targetX = subjectX.coerceIn(0.28f, 0.72f)
-                val imageAspect = metrics.aspectRatio.coerceIn(0.35f, 3f)
-                val viewAspect = (maxWidth / maxHeight).coerceIn(0.25f, 4f)
-                val verticalCrop = imageAspect <= viewAspect
-                val visibleHeight = if (verticalCrop) (imageAspect / viewAspect).coerceIn(0.1f, 1f) else 1f
-                val visibleWidth = if (verticalCrop) 1f else (viewAspect / imageAspect).coerceIn(0.1f, 1f)
-                // Smallest zoom whose crop window + pan reach can put an edge-hugging subject at
-                // the target (the backdrop is blurred anyway, so extra zoom costs no detail).
-                val cropSpan = if (verticalCrop) visibleHeight else visibleWidth
-                val cropSubject = if (verticalCrop) subjectY else subjectX
-                val cropTarget = if (verticalCrop) targetY else targetX
-                val farEdgeZoom =
-                    if (cropSubject > 0.55f && 1f - cropSubject > 0.01f) {
-                        cropSpan * (1f - cropTarget) / (1f - cropSubject)
-                    } else {
-                        BACKDROP_AVOIDANCE_ZOOM
-                    }
-                val nearEdgeZoom =
-                    if (cropSubject < 0.2f && cropSpan - 2f * cropSubject > 0.01f) {
-                        cropSpan * (1f - 2f * cropTarget).coerceAtLeast(0f) / (cropSpan - 2f * cropSubject)
-                    } else {
-                        BACKDROP_AVOIDANCE_ZOOM
-                    }
-                val backdropZoomTarget = maxOf(BACKDROP_AVOIDANCE_ZOOM, farEdgeZoom, nearEdgeZoom).coerceIn(BACKDROP_AVOIDANCE_ZOOM, 4.5f)
-                val backdropZoom by
-                    animateFloatAsState(
-                        targetValue = backdropZoomTarget,
-                        animationSpec = tween(durationMillis = 700),
-                        label = "BackdropZoom",
-                    )
-                val maxPan = (backdropZoomTarget - 1f) / 2f
-                val bandH = visibleHeight / backdropZoomTarget
-                val bandW = visibleWidth / backdropZoomTarget
-                val windowTop = if (verticalCrop) (subjectY - targetY * bandH).coerceIn(0f, 1f - bandH) else 0f
-                val windowLeft = if (verticalCrop) 0f else (subjectX - targetX * bandW).coerceIn(0f, 1f - bandW)
-                val preZoomTop = (windowTop - (visibleHeight - bandH) / 2f).coerceIn(0f, 1f - visibleHeight)
-                val preZoomLeft = (windowLeft - (visibleWidth - bandW) / 2f).coerceIn(0f, 1f - visibleWidth)
-                val backdropBiasY by
-                    animateFloatAsState(
-                        targetValue =
-                            if (visibleHeight < 0.999f) {
-                                (preZoomTop * 2f / (1f - visibleHeight) - 1f).coerceIn(-1f, 1f)
-                            } else {
-                                0f
-                            },
-                        animationSpec = tween(durationMillis = 700),
-                        label = "BackdropBiasY",
-                    )
-                val backdropBiasX by
-                    animateFloatAsState(
-                        targetValue =
-                            if (visibleWidth < 0.999f) {
-                                (preZoomLeft * 2f / (1f - visibleWidth) - 1f).coerceIn(-1f, 1f)
-                            } else {
-                                0f
-                            },
-                        animationSpec = tween(durationMillis = 700),
-                        label = "BackdropBiasX",
-                    )
-                val subjectScreenY = if (verticalCrop) (subjectY - windowTop) / bandH else subjectY
-                val subjectScreenX = if (verticalCrop) subjectX else (subjectX - windowLeft) / bandW
-                val backdropPanX by
-                    animateFloatAsState(
-                        targetValue = (targetX - subjectScreenX).coerceIn(-maxPan, maxPan),
-                        animationSpec = tween(durationMillis = 700),
-                        label = "BackdropPanX",
-                    )
-                val backdropPanY by
-                    animateFloatAsState(
-                        targetValue = (targetY - subjectScreenY).coerceIn(-maxPan, maxPan),
-                        animationSpec = tween(durationMillis = 700),
-                        label = "BackdropPanY",
-                    )
-                Box(
-                    modifier =
-                        Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                scaleX = backdropZoom
-                                scaleY = backdropZoom
-                                translationX = backdropPanX * size.width
-                                translationY = backdropPanY * size.height
-                            },
-                ) {
-                    if (!supportsNativeBlur()) {
-                        BlurredArtworkBackground(
-                            url = currentSong.displayThumbnail,
-                            modifier = Modifier.fillMaxSize().alpha(0.35f),
-                            blurRadiusPx = 120f,
-                            verticalBias = backdropBiasY,
-                            crossfade = true,
-                        )
-                    } else {
-                        AsyncImage(
-                            url = currentSong.displayThumbnail,
-                            contentDescription = null,
-                            modifier =
-                                Modifier
-                                    .fillMaxSize()
-                                    .alpha(0.35f)
-                                    .nativeBlurCompat(120f, enabled = true),
-                            contentScale = ContentScale.Crop,
-                            alignment = ArtworkSmartAlignment(backdropBiasX, backdropBiasY),
-                            smartCrop = false,
-                        )
-                    }
-                }
+        val fallbackWash = rememberAlbumFallbackGradient(currentSong?.displayThumbnail)
+        val washColors =
+            if (uiState.dominantColor != DefaultThemeColor) {
+                uiState.gradientColors
+            } else {
+                fallbackWash ?: uiState.gradientColors
             }
-        }
-
+        AlbumColorWashBackground(colors = washColors, modifier = Modifier.fillMaxSize())
         Row(
             modifier = Modifier.fillMaxSize(),
             verticalAlignment = Alignment.CenterVertically,
@@ -364,6 +239,23 @@ fun FullscreenPlayerContent(
                         useSurfaceView = false,
                         onFullscreenClick = null,
                         onPiPClick = null,
+                    )
+                } else if (currentSong?.displayThumbnail != null) {
+                    AsyncImage(
+                        url = currentSong.displayThumbnail,
+                        contentDescription = stringResource(Res.string.album_art),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth(if (isSplitScreen) 1f else 0.8f)
+                                .aspectRatio(1f)
+                                .clip(RoundedCornerShape(uiEnhanced(16.dp, 28.dp)))
+                                .shadow(24.dp, RoundedCornerShape(uiEnhanced(16.dp, 28.dp)))
+                                .cyclingGlowEdge(
+                                    accent = uiState.gradientColors.firstOrNull() ?: MaterialTheme.colorScheme.primary,
+                                    cornerRadius = uiEnhanced(16.dp, 28.dp),
+                                ),
+                        contentScale = ContentScale.Crop,
+                        alignment = Alignment.Center,
                     )
                 }
                 val isInPipMode = LocalIsInPipMode.current
