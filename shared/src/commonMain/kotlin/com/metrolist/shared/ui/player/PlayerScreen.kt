@@ -1083,7 +1083,8 @@ fun PlayerScreen(
                     (bottomSheetState.isExpanded && (isImmersive || uiState.isLyricsExpanded || lyricsStageRequested))
             )
 
-    val playerType = Settings.shared.playerType
+    // Single player design now: the Apple Music-style modern layout, everywhere.
+    val playerType = PlayerType.MODERN
     // Opt-in layout that moves the top bar actions into the bottom controls.
     val playerActionsAtBottom = Settings.shared.playerActionsAtBottom && playerType != PlayerType.CLASSIC
     val usesFullscreenThumbnail = playerThumbnailStyle == PlayerThumbnailStyle.FULLSCREEN
