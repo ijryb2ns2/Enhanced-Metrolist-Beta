@@ -3150,6 +3150,7 @@
     <string name="automix">AutoMix</string>
     <string name="mixing">Mixing</string>
     <string name="artist_hero_preview">Artist MV preview</string>
+    <string name="mono_white">White</string>
     <string name="artist_hero_preview_desc">Opening an artist page plays a chorus clip of their most popular music video in the hero, then fades out</string>
     <!-- Translators: Supporting text beneath the AutoMix switch in Playback > Sound settings. -->
     <string name="automix_desc">Beat-aware DJ transitions with automatic mix zone detection, volume curves, bass swap EQ, and filter effects</string>

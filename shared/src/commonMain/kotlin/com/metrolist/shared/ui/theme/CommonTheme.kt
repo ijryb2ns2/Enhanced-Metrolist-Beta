@@ -11,6 +11,8 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -72,6 +74,75 @@ fun parseThemeSeedColor(value: Long): Color {
     }
 }
 
+private fun monochromeColorScheme(dark: Boolean): ColorScheme =
+    if (dark) {
+        darkColorScheme(
+            primary = Color.White,
+            onPrimary = Color.Black,
+            primaryContainer = Color(0xFF1C1C1E),
+            onPrimaryContainer = Color.White,
+            secondary = Color.White,
+            onSecondary = Color.Black,
+            secondaryContainer = Color(0xFF1C1C1E),
+            onSecondaryContainer = Color.White,
+            tertiary = Color.White,
+            onTertiary = Color.Black,
+            tertiaryContainer = Color(0xFF1C1C1E),
+            onTertiaryContainer = Color.White,
+            background = Color.Black,
+            onBackground = Color.White,
+            surface = Color.Black,
+            onSurface = Color.White,
+            surfaceVariant = Color(0xFF1C1C1E),
+            onSurfaceVariant = Color(0xFFB4B4B4),
+            surfaceContainerLowest = Color.Black,
+            surfaceContainerLow = Color(0xFF0D0D0D),
+            surfaceContainer = Color(0xFF141414),
+            surfaceContainerHigh = Color(0xFF1D1D1D),
+            surfaceContainerHighest = Color(0xFF262626),
+            outline = Color(0xFF3A3A3C),
+            outlineVariant = Color(0xFF262628),
+            inverseSurface = Color.White,
+            inverseOnSurface = Color.Black,
+            surfaceBright = Color(0xFF262626),
+            surfaceDim = Color.Black,
+            scrim = Color.Black,
+        )
+    } else {
+        lightColorScheme(
+            primary = Color.Black,
+            onPrimary = Color.White,
+            primaryContainer = Color(0xFFE9E9E9),
+            onPrimaryContainer = Color.Black,
+            secondary = Color.Black,
+            onSecondary = Color.White,
+            secondaryContainer = Color(0xFFE9E9E9),
+            onSecondaryContainer = Color.Black,
+            tertiary = Color.Black,
+            onTertiary = Color.White,
+            tertiaryContainer = Color(0xFFE9E9E9),
+            onTertiaryContainer = Color.Black,
+            background = Color.White,
+            onBackground = Color.Black,
+            surface = Color.White,
+            onSurface = Color.Black,
+            surfaceVariant = Color(0xFFE9E9E9),
+            onSurfaceVariant = Color(0xFF4C4C4C),
+            surfaceContainerLowest = Color.White,
+            surfaceContainerLow = Color(0xFFFAFAFA),
+            surfaceContainer = Color(0xFFF4F4F4),
+            surfaceContainerHigh = Color(0xFFEDEDED),
+            surfaceContainerHighest = Color(0xFFE6E6E6),
+            outline = Color(0xFFC6C6C6),
+            outlineVariant = Color(0xFFDEDEDE),
+            inverseSurface = Color.Black,
+            inverseOnSurface = Color.White,
+            surfaceBright = Color.White,
+            surfaceDim = Color(0xFFE6E6E6),
+            scrim = Color.Black,
+        )
+    }
+
 fun resolveThemeSeedColor(
     materialYouEnabled: Boolean,
     songArtworkColorsEnabled: Boolean,
@@ -96,14 +167,9 @@ fun MetrolistTheme(
 ) {
     val baseColorScheme = colorScheme ?: rememberDynamicColorScheme(seedColor, darkTheme, seedFromArtwork)
 
-    val colorScheme =
-        remember(baseColorScheme, pureBlack, darkTheme) {
-            if (darkTheme && pureBlack) {
-                baseColorScheme.pureBlack()
-            } else {
-                baseColorScheme
-            }
-        }
+    // Monochrome mandate: chrome is strictly black/white and the only accent is white (dark)
+    // or black (light). Artwork seeds, Material You and palettes no longer tint the interface.
+    val colorScheme = remember(darkTheme) { monochromeColorScheme(darkTheme) }
 
     val motionScheme = remember { MotionScheme.expressive() }
     val animatedColorScheme = animateColorScheme(colorScheme, motionScheme)

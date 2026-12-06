@@ -38,7 +38,7 @@ val GridTileSpacing = 6.dp
 
 val CarouselItemSize = 115.dp
 val CarouselItemSpacing = 5.dp
-val CarouselItemCornerRadius = 12.dp
+val CarouselItemCornerRadius = 10.dp
 
 val GridRowSpacing = 12.dp
 

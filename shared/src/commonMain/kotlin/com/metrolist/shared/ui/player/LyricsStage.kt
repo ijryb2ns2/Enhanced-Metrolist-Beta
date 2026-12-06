@@ -272,7 +272,7 @@ internal fun LyricsStageScreen(
         val density = LocalDensity.current
         CompositionLocalProvider(LocalStageOnLight provides onLight) {
             if (backdropUrl.isNullOrBlank()) {
-                AlbumColorWashBackground(colors = washColors, modifier = Modifier.fillMaxSize())
+                AlbumColorWashBackground(colors = emptyList(), modifier = Modifier.fillMaxSize())
             } else {
                 BlurredArtworkBackground(
                     url = backdropUrl,

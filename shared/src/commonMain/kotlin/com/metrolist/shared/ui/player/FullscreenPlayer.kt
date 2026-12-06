@@ -211,7 +211,7 @@ fun FullscreenPlayerContent(
         // so the wash now only backs the player while artwork is unavailable.
         val backdropUrl = currentSong?.displayThumbnail
         if (backdropUrl.isNullOrBlank()) {
-            AlbumColorWashBackground(colors = washColors, modifier = Modifier.fillMaxSize())
+            AlbumColorWashBackground(colors = emptyList(), modifier = Modifier.fillMaxSize())
         } else {
             BlurredArtworkBackground(
                 url = backdropUrl,
@@ -274,7 +274,7 @@ fun FullscreenPlayerContent(
                                 .clip(RoundedCornerShape(uiEnhanced(16.dp, 28.dp)))
                                 .shadow(24.dp, RoundedCornerShape(uiEnhanced(16.dp, 28.dp)))
                                 .cyclingGlowEdge(
-                                    accent = washColors.firstOrNull() ?: MaterialTheme.colorScheme.primary,
+                                    accent = MaterialTheme.colorScheme.primary,
                                     cornerRadius = uiEnhanced(16.dp, 28.dp),
                                 ),
                         contentScale = ContentScale.Crop,
@@ -293,7 +293,7 @@ fun FullscreenPlayerContent(
                         showVideoSurface = showVideoSurface,
                         volume = sessionVolumeValue,
                         onVolumeChange = { playerSession?.setVolume(it) },
-                        fabAccent = washColors.firstOrNull(),
+                        fabAccent = Color.White,
                         isAutoMixing = isAutoMixing,
                         onTogglePlay = viewModel::togglePlayPause,
                         onSkipNext = viewModel::next,

@@ -108,61 +108,21 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                     selectedChoiceId = settings.appIcon,
                 ) { host.onHostChoiceSelected(SettingsHostChoice.APP_ICON, it) }
             }
-            if (host.platform == SettingsPlatform.DESKTOP) {
-                switch(
-                    id = "matugen",
-                    title = stringResource(Res.string.matugen_colors),
-                    description = stringResource(Res.string.matugen_colors_description),
-                    checked = settings.matugenTheme,
-                ) { settings.matugenTheme = it }
-            }
-            val matugenActive = host.platform == SettingsPlatform.DESKTOP && settings.matugenTheme
-            switch(
-                id = "materialYou",
-                title = stringResource(Res.string.material_you),
-                description = stringResource(Res.string.material_you_description),
-                checked = settings.materialYouEnabled,
-                enabled = !matugenActive,
-            ) { settings.materialYouEnabled = it }
+            val matugenActive = false
             switch(
                 id = "uiEnhancements",
                 title = stringResource(Res.string.ui_enhancements),
                 description = stringResource(Res.string.ui_enhancements_description),
                 checked = settings.uiEnhancements,
             ) { settings.uiEnhancements = it }
-            if (!settings.materialYouEnabled && !matugenActive) {
-                custom(
-                    id = "themeColor",
-                    title = stringResource(Res.string.settings_theme_color),
-                    description = stringResource(Res.string.settings_theme_color_description),
-                ) {
-                    ThemeSeedColorSetting(
-                        title = stringResource(Res.string.settings_theme_color),
-                        description = stringResource(Res.string.settings_theme_color_description),
-                        selectedValue = settings.selectedThemeColor,
-                        onColorSelected = { color ->
-                            settings.selectedThemeColor = color
-                            host.onSeedColorSelected(color)
-                        },
-                    )
-                }
-            }
-            switch(
-                id = "dynamicTheme",
-                title = stringResource(Res.string.song_artwork_colors),
-                description = stringResource(Res.string.song_artwork_colors_description),
-                checked = settings.dynamicTheme,
-                enabled = settings.materialYouEnabled && !matugenActive,
-            ) { settings.dynamicTheme = it }
             choice(
-                id = "paletteStyle",
-                title = stringResource(Res.string.theme_palette_style),
-                valueLabel = selectedPalette,
-                choices = paletteChoices,
-                selectedChoiceId = settings.themePaletteStyle.name,
-                description = stringResource(Res.string.settings_palette_style_summary),
-                enabled = !matugenActive,
-            ) { settings.themePaletteStyle = ThemePaletteStyle.valueOf(it) }
+                id = "themeColor",
+                title = stringResource(Res.string.settings_theme_color),
+                description = stringResource(Res.string.settings_theme_color_description),
+                valueLabel = stringResource(Res.string.mono_white),
+                choices = listOf(SettingsChoice("white", stringResource(Res.string.mono_white))),
+                selectedChoiceId = "white",
+            ) { }
             if (SettingsPageId.FONTS in host.availablePages) {
                 navigation(
                     id = "fonts",

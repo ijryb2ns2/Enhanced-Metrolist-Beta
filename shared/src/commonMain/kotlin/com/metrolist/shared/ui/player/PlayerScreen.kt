@@ -1955,7 +1955,7 @@ fun PlayerScreen(
                                 isCasting = castState.isConnected,
                                 isBuffering = castState.isBuffering,
                                 canControlPlayback = !isListenTogetherGuest,
-                                accentColor = gradientColors.firstOrNull() ?: MaterialTheme.colorScheme.primary,
+                                accentColor = MaterialTheme.colorScheme.primary,
                                 playPauseFocusRequester = playPauseFocusRequester,
                                 onClose = { if (isFullscreen) viewModel.toggleFullscreen() else onClose() },
                                 onHideLyrics = { viewModel.setLyricsVisible(false) },

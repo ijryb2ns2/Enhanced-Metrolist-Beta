@@ -793,9 +793,6 @@ private fun HomeCarouselShelf(
                 Modifier
                     .fillMaxWidth()
                     .padding(horizontal = if (isWide) 24.dp else 16.dp)
-                    .shadow(2.dp, RoundedCornerShape(CarouselItemCornerRadius))
-                    .background(MaterialTheme.colorScheme.surfaceContainerLow, RoundedCornerShape(CarouselItemCornerRadius))
-                    .clip(RoundedCornerShape(CarouselItemCornerRadius))
                     .carouselScroll(state, carouselFling),
         ) { index ->
             val item = shelf.items[index]
