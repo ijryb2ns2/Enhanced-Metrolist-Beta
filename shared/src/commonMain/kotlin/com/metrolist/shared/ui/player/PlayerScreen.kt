@@ -1916,6 +1916,31 @@ fun PlayerScreen(
                                 !isInPipMode &&
                                 (lyricsStageEligible || lyricsStageHeld)
                         if (showLyricsStage) {
+                            val stageCanvasLayer =
+                                remember(
+                                    currentSong,
+                                    platform,
+                                    canvasLayers.failed,
+                                    artworkAllowedOnNetwork,
+                                    Settings.shared.enableAnimatedCovers,
+                                    Settings.shared.animatedCoverResolution,
+                                    Settings.shared.lyricsStageMotionBackground,
+                                    isLandscape,
+                                ) {
+                                    if (artworkAllowedOnNetwork && Settings.shared.lyricsStageMotionBackground) {
+                                        canvasLayers.select(
+                                            song = currentSong,
+                                            platform = platform,
+                                            preferTall = !isLandscape,
+                                            onlySource = CanvasContentSource.APPLE_MUSIC,
+                                        )
+                                    } else {
+                                        null
+                                    }
+                                }
+                            val renderStageCover =
+                                stageCanvasLayer != null && canvasLayers.shouldRender(stageCanvasLayer, playerContentState)
+                            val stageCoverReady = renderStageCover && stageCanvasLayer?.key in canvasLayers.ready
                             LyricsStageScreen(
                                 viewModel = viewModel,
                                 lyrics = uiState.lyrics,
@@ -1944,8 +1969,20 @@ fun PlayerScreen(
                                 videoModeActive = isVideoModeActive,
                                 onOpenQueue = { viewModel.setQueueVisible(true) },
                                 onNavigateToArtist = onNavigateToArtist,
-                                motionBackground = null,
-                                motionBackgroundReady = false,
+                                motionBackground =
+                                    if (renderStageCover) {
+                                        { backgroundModifier ->
+                                            canvasLayers.Render(
+                                                current = stageCanvasLayer,
+                                                playing = isPlaying,
+                                                onError = { layer -> viewModel.retryMusicVideoCanvas(layer.songId, layer.url) },
+                                                modifier = backgroundModifier,
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                motionBackgroundReady = stageCoverReady,
                                 artworkLuminance = stageArtworkLuminance,
                                 washColors = gradientColors,
                                 onShowAutoMixEditor = { showAutoMixEditor = true },
