@@ -45,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -519,7 +520,14 @@ private fun StageShipWall(
             },
     ) {
         layout.rows.forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(layout.wordGap)) {
+            // Apple-style depth of field: only the singing line stays sharp, the rest blurs out.
+            val rowStart = row.words.firstOrNull()?.startMs ?: 0L
+            val rowEnd = row.words.lastOrNull()?.endMs ?: 0L
+            val rowActive = positionState.value in rowStart..(rowEnd + 500L)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(layout.wordGap),
+                modifier = if (rowActive) Modifier else Modifier.blur(6.dp),
+            ) {
                 row.words.forEachIndexed { index, word ->
                     StageShipWord(word, index, positionState, textColor, accentColor, layout.fontSize, density, textShadow)
                 }

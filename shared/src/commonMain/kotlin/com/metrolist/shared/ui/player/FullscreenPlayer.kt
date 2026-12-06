@@ -75,6 +75,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -138,6 +139,8 @@ import com.metrolist.shared.ui.navigation.blockInput
 import com.metrolist.shared.ui.navigation.navigationPopupSource
 import com.metrolist.shared.ui.theme.DefaultThemeColor
 import com.metrolist.shared.ui.theme.uiEnhanced
+import com.metrolist.shared.ui.utils.AppDeviceType
+import com.metrolist.shared.ui.utils.LocalAppDeviceType
 import com.metrolist.shared.ui.utils.nativeBlurCompat
 import com.metrolist.shared.ui.utils.supportsNativeBlur
 import com.metrolist.shared.utils.formatDuration
@@ -194,7 +197,7 @@ fun FullscreenPlayerContent(
             }
         }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier.fillMaxSize(),
     ) {
         val fallbackWash = rememberAlbumFallbackGradient(currentSong?.displayThumbnail)
@@ -204,7 +207,26 @@ fun FullscreenPlayerContent(
             } else {
                 fallbackWash ?: uiState.gradientColors
             }
-        AlbumColorWashBackground(colors = washColors, modifier = Modifier.fillMaxSize())
+        // Portrait iPad follows the Apple reference: pure black stage with a soft halo behind the
+        // cover card; every other panel keeps the album-color wash.
+        val portraitTablet = LocalAppDeviceType.current == AppDeviceType.IPAD && maxHeight > maxWidth
+        if (portraitTablet) {
+            val haloColor = washColors.firstOrNull()?.let { lerp(it, Color.White, 0.45f) } ?: Color.White
+            Box(Modifier.fillMaxSize().background(Color.Black))
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.72f)
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(haloColor.copy(alpha = 0.22f), Color.Transparent),
+                        ),
+                    ),
+            )
+        } else {
+            AlbumColorWashBackground(colors = washColors, modifier = Modifier.fillMaxSize())
+        }
         val playerSession = LocalPlayerSession.current
         val sessionVolume = playerSession?.volume?.collectAsState()
         val sessionVolumeValue = sessionVolume?.value
@@ -558,16 +580,34 @@ private fun FullscreenControlsOverlay(
                 }
 
                 if (canControlPlayback && volume != null) {
-                    Slider(
-                        value = volume,
-                        onValueChange = onVolumeChange,
+                    Row(
                         modifier =
                             Modifier
                                 .align(Alignment.Center)
-                                .widthIn(max = 300.dp)
+                                .widthIn(max = 340.dp)
                                 .fillMaxWidth()
                                 .padding(top = 8.dp),
-                    )
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = MetrolistIcons.AutoMirrored.Filled.VolumeDown,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.7f),
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Slider(
+                            value = volume,
+                            onValueChange = onVolumeChange,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Icon(
+                            imageVector = MetrolistIcons.AutoMirrored.Filled.VolumeUp,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.7f),
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
                 }
 
                 Column(
