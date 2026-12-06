@@ -932,7 +932,7 @@ internal fun LyricsStageScreen(
                                 }
                             }
                             if (queueContent != null) {
-                                AnimatedVisibility(
+                                androidx.compose.animation.AnimatedVisibility(
                                     visible = stageUiState.isQueueVisible,
                                     enter = fadeIn(tween(180)),
                                     exit = fadeOut(tween(150)),

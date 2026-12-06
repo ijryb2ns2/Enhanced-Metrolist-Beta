@@ -103,7 +103,8 @@ internal class IosMusicVideoSurfacePlayer(
         applyAudioRouting()
         player.automaticallyWaitsToMinimizeStalling = withAudio
         setFillContainer(false)
-        val headerOptions = headers.takeIf { it.isNotEmpty() }?.let { mapOf("AVURLAssetHTTPHeaderFieldsKey" to it) }
+        val headerOptions: Map<Any?, *>? =
+            headers.takeIf { it.isNotEmpty() }?.let { mapOf<Any?, Any>("AVURLAssetHTTPHeaderFieldsKey" to it) }
         val nativeUrl = NSURL.URLWithString(url)
         if (nativeUrl != null) {
             val asset = AVURLAsset(uRL = nativeUrl, options = headerOptions)
