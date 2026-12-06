@@ -48,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.metrolist.shared.api.PlaylistNotFoundException
@@ -99,6 +100,7 @@ import com.metrolist.shared.playlist.moveSongInStoredPlaylist
 import com.metrolist.shared.playlist.removeSongsFromStoredPlaylist
 import com.metrolist.shared.settings.AnimatedCoverResolution
 import com.metrolist.shared.settings.BlockedContent
+import com.metrolist.shared.settings.MusicVideoQuality
 import com.metrolist.shared.settings.SavedPlaylistSongSorting
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.state.AlbumLikeState
@@ -435,13 +437,20 @@ internal fun MobileArtistScreen(
     val heroSkipSignals = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
     val heroPreviewSession = LocalPlayerSession.current
     val heroCanvasUrlNow = heroCanvasUrl
+    var heroPickSheet by remember(artistId) { mutableStateOf(false) }
+    var heroCanvasCandidates by remember(artistId) { mutableStateOf<List<Pair<SongItem, String>>>(emptyList()) }
+    var heroMvCandidates by remember(artistId) { mutableStateOf<List<SongItem>>(emptyList()) }
+    var heroPreviewNonce by remember { mutableIntStateOf(0) }
+    val heroPick = heroPickFor(Settings.shared.artistHeroPicks, artistId)
     val latestPage = rememberUpdatedState(page)
-    LaunchedEffect(artistId, heroPreviewEnabled) {
+    LaunchedEffect(artistId, heroPreviewEnabled, heroPreviewNonce) {
         heroCanvasUrl = null
         heroCanvasReady = false
         heroCanvasFailed = false
         heroMvActive = false
         heroMvEnding = false
+        heroCanvasCandidates = emptyList()
+        heroMvCandidates = emptyList()
         if (!heroPreviewEnabled) return@LaunchedEffect
         val artistName = artist?.title ?: fallbackTitle ?: return@LaunchedEffect
         val songs =
@@ -460,27 +469,52 @@ internal fun MobileArtistScreen(
                 }
                 list
             } ?: return@LaunchedEffect
-        for (song in songs.take(10)) {
-            val result =
-                heroCanvasService.fetchAnimatedCover(
-                    title = song.title,
-                    artist = artistName,
-                    album = song.album?.name,
-                    explicit = song.isExplicit,
-                    resolution = AnimatedCoverResolution.ORIGINAL,
-                )
-            val url = result?.url?.takeIf(String::isNotBlank)
+        val pick = heroPickFor(Settings.shared.artistHeroPicks, artistId)
+        heroMvCandidates = songs.filter { it.isVideoSong }.take(8)
+        // Probe canvases with the picked track first: the first usable canvas (or the picked one)
+        // becomes the preview while every hit feeds the picker list.
+        val ordered =
+            buildList {
+                pick?.let { id -> songs.firstOrNull { it.id == id }?.let { add(it) } }
+                songs.take(6).forEach { if (it.id != pick) add(it) }
+            }
+        val probed = mutableListOf<Pair<SongItem, String>>()
+        var previewUrl: String? = null
+        for (song in ordered) {
+            val url =
+                heroCanvasService
+                    .fetchAnimatedCover(
+                        title = song.title,
+                        artist = artistName,
+                        album = song.album?.name,
+                        explicit = song.isExplicit,
+                        resolution = AnimatedCoverResolution.ORIGINAL,
+                    )?.url
+                    ?.takeIf(String::isNotBlank)
             if (url != null) {
-                // Spotify Canvas wins: it simply loops in the hero, no skip control, no timer.
-                heroCanvasUrl = url
-                return@LaunchedEffect
+                probed += song to url
+                heroCanvasCandidates = probed.toList()
+                if (previewUrl == null && (pick == null || pick == song.id)) previewUrl = url
+                if (previewUrl != null && (pick != null || probed.size >= 3)) break
             }
         }
-        // No canvas anywhere: highlight the chorus of the artist's most popular MV for 10-15s.
+        if (previewUrl != null) {
+            // Canvas wins: it simply loops in the hero, no skip control, no timer.
+            heroCanvasUrl = previewUrl
+            return@LaunchedEffect
+        }
+        // No canvas (or the picked track has none): highlight the chorus of the chosen MV.
         val session = heroPreviewSession ?: return@LaunchedEffect
-        val mv = songs.firstOrNull { it.isOfficialMusicVideo } ?: songs.firstOrNull { it.isVideoSong }
+        val mv =
+            pick?.let { id -> songs.firstOrNull { it.id == id && it.isVideoSong } }
+                ?: songs.firstOrNull { it.isOfficialMusicVideo }
+                ?: songs.firstOrNull { it.isVideoSong }
         if (mv == null) return@LaunchedEffect
         val before = playbackController.state.value
+        // The highlight always streams at the top tier; the user setting is handed back before the
+        // previous song returns, so normal playback keeps its own quality.
+        val previousQuality = Settings.shared.musicVideoQuality
+        Settings.shared.musicVideoQuality = MusicVideoQuality.P2160
         playbackController.play(mv, listOf(mv))
         session.setVideoMode(true)
         val started =
@@ -494,6 +528,7 @@ internal fun MobileArtistScreen(
             } != null
         if (!started) {
             session.setVideoMode(false)
+            Settings.shared.musicVideoQuality = previousQuality
             restoreHeroPreviewPlayback(playbackController, session, before)
             return@LaunchedEffect
         }
@@ -502,14 +537,15 @@ internal fun MobileArtistScreen(
         session.seekTo(chorusMs)
         heroMvActive = true
         try {
-            // 12s sits inside the requested 10-15s window; the skip button ends it earlier.
-            withTimeoutOrNull(12_000) { heroSkipSignals.first() }
+            val windowMs = Settings.shared.artistHeroMvSeconds.coerceIn(5, 20) * 1000L
+            withTimeoutOrNull(windowMs) { heroSkipSignals.first() }
             heroMvEnding = true
             delay(650)
         } finally {
             heroMvActive = false
             heroMvEnding = false
             session.setVideoMode(false)
+            Settings.shared.musicVideoQuality = previousQuality
             restoreHeroPreviewPlayback(playbackController, session, before)
         }
     }
@@ -614,7 +650,7 @@ internal fun MobileArtistScreen(
                                     modifier =
                                         Modifier
                                             .align(Alignment.TopEnd)
-                                            .padding(10.dp)
+                                            .padding(top = 10.dp, end = 56.dp)
                                             .size(40.dp)
                                             .background(Color.Black.copy(alpha = 0.35f), CircleShape),
                                     shapes = IconButtonDefaults.shapes(),
@@ -645,6 +681,122 @@ internal fun MobileArtistScreen(
             contentPadding = PaddingValues(bottom = 88.dp),
             modifier = modifier.fillMaxSize(),
         )
+        if ((heroMvActive || heroCanvasUrlNow != null) && heroCanvasCandidates.size + heroMvCandidates.size > 1) {
+            IconButton(
+                onClick = { heroPickSheet = true },
+                modifier =
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .windowInsetsPadding(WindowInsets.statusBars)
+                        .padding(top = 6.dp, end = 10.dp)
+                        .size(40.dp)
+                        .background(Color.Black.copy(alpha = 0.35f), CircleShape),
+                shapes = IconButtonDefaults.shapes(),
+            ) {
+                Icon(
+                    imageVector = MetrolistIcons.Outlined.Tune,
+                    contentDescription = stringResource(Res.string.artist_hero_pick_title),
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+        PopupVisibility(visible = heroPickSheet) {
+            ModalBottomSheet(onDismissRequest = { heroPickSheet = false }) {
+                Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+                    Text(
+                        text = stringResource(Res.string.artist_hero_pick_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+                    )
+                    HeroPickRow(
+                        label = stringResource(Res.string.artist_hero_pick_auto),
+                        selected = heroPick == null,
+                        onClick = {
+                            Settings.shared.artistHeroPicks =
+                                withHeroPick(Settings.shared.artistHeroPicks, artistId, null)
+                            heroPickSheet = false
+                            heroPreviewNonce++
+                        },
+                    )
+                    heroCanvasCandidates.forEach { (song, _) ->
+                        HeroPickRow(
+                            label = "Canvas · ${song.title}",
+                            selected = heroPick == song.id,
+                            onClick = {
+                                Settings.shared.artistHeroPicks =
+                                    withHeroPick(Settings.shared.artistHeroPicks, artistId, song.id)
+                                heroPickSheet = false
+                                heroPreviewNonce++
+                            },
+                        )
+                    }
+                    heroMvCandidates.forEach { song ->
+                        HeroPickRow(
+                            label = "MV · ${song.title}",
+                            selected = heroPick == song.id,
+                            onClick = {
+                                Settings.shared.artistHeroPicks =
+                                    withHeroPick(Settings.shared.artistHeroPicks, artistId, song.id)
+                                heroPickSheet = false
+                                heroPreviewNonce++
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Per-artist hero preview pick, stored as "artistId=songId" pairs in one preference string.
+private fun heroPickFor(
+    picks: String,
+    artistId: String,
+): String? =
+    picks
+        .split(';')
+        .firstOrNull { it.startsWith("$artistId=") }
+        ?.substringAfter('=')
+        ?.takeIf { it.isNotBlank() }
+
+private fun withHeroPick(
+    picks: String,
+    artistId: String,
+    songId: String?,
+): String {
+    val rest = picks.split(';').filter { it.isNotBlank() && !it.startsWith("$artistId=") }
+    val added = if (songId == null) emptyList() else listOf("$artistId=$songId")
+    return (rest + added).joinToString(";")
+}
+
+@Composable
+private fun HeroPickRow(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 24.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (selected) {
+            Icon(
+                imageVector = MetrolistIcons.Default.Check,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+        }
     }
 }
 

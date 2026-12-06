@@ -48,6 +48,8 @@ import com.metrolist.shared.constants.AppleMusicArtistCacheJsonKey
 import com.metrolist.shared.constants.AppleMusicArtistImagesKey
 import com.metrolist.shared.constants.AppleMusicArtistVideoResolutionKey
 import com.metrolist.shared.constants.AppleMusicArtistVideosKey
+import com.metrolist.shared.constants.ArtistHeroMvSecondsKey
+import com.metrolist.shared.constants.ArtistHeroPicksKey
 import com.metrolist.shared.constants.ArtistHeroVideoPreviewKey
 import com.metrolist.shared.constants.ArtistNameAliasesJsonKey
 import com.metrolist.shared.constants.AudioBoostDbKey
@@ -482,6 +484,8 @@ class Settings(
     var useRoundedRectPlayButton by preference(false)
     var playerActionsAtBottom by preference(PlayerActionsAtBottomKey, false)
     var artistHeroVideoPreview by preference(ArtistHeroVideoPreviewKey, true)
+    var artistHeroMvSeconds by preference(ArtistHeroMvSecondsKey, 12)
+    var artistHeroPicks by preference(ArtistHeroPicksKey, "")
     var cropAlbumArt by preference(true)
     var swapPlayerControls by preference(false)
     var immersivePlayer by preference(false)

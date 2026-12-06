@@ -666,6 +666,16 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                         description = stringResource(Res.string.artist_hero_preview_desc),
                         checked = settings.artistHeroVideoPreview,
                     ) { settings.artistHeroVideoPreview = it }
+                    inlineSlider(
+                        id = "artistHeroMvSeconds",
+                        title = stringResource(Res.string.artist_hero_mv_seconds),
+                        valueLabel = "${settings.artistHeroMvSeconds}s",
+                        value = settings.artistHeroMvSeconds.toFloat(),
+                        defaultValue = 12f,
+                        range = 5f..20f,
+                        steps = 14,
+                        enabled = settings.artistHeroVideoPreview,
+                    ) { settings.artistHeroMvSeconds = it.roundToInt().coerceIn(5, 20) }
                 }
                 if (host.platform != SettingsPlatform.DESKTOP) {
                     switch(
