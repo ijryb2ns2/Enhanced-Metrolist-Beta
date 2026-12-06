@@ -579,7 +579,10 @@ private final class IosNowPlayingAnimatedArtworkHost: NSObject, IosNowPlayingAni
 
         let asset = AVURLAsset(url: fileURL)
         guard (try? await asset.load(.isPlayable)) == true else { return nil }
-        guard let sourceTrack = try? await asset.loadTracks(withMediaType: .video).first else { return nil }
+        // try? over an async call already yields an optional, so keep .first off that expression:
+        // binding it directly would leave a double optional behind.
+        let videoTracks = (try? await asset.loadTracks(withMediaType: .video)) ?? []
+        guard let sourceTrack = videoTracks.first else { return nil }
         guard let naturalSize = try? await sourceTrack.load(.naturalSize) else { return nil }
         let transform = (try? await sourceTrack.load(.preferredTransform)) ?? .identity
         // Rotated masters would need per-corner math; canvas uploads are upright, so skip anything else.
@@ -614,7 +617,8 @@ private final class IosNowPlayingAnimatedArtworkHost: NSObject, IosNowPlayingAni
         } catch {
             return nil
         }
-        if let audioTrack = try? await asset.loadTracks(withMediaType: .audio).first,
+        let audioTracks = (try? await asset.loadTracks(withMediaType: .audio)) ?? []
+        if let audioTrack = audioTracks.first,
            let compositionAudio = composition.addMutableTrack(
                withMediaType: .audio,
                preferredTrackID: kCMPersistentTrackID_Invalid
