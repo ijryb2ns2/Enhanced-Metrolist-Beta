@@ -35,6 +35,7 @@ import kotlin.time.TimeSource
 internal class IosMusicVideoSurfacePlayer(
     url: String,
     headers: Map<String, String>,
+    withAudio: Boolean = false,
 ) {
     private val player = AVPlayer()
     val layer = AVPlayerLayer.playerLayerWithPlayer(player)
@@ -65,7 +66,8 @@ internal class IosMusicVideoSurfacePlayer(
     private var didFail = false
 
     init {
-        player.muted = true
+        // The artist page preview is a standalone audition: it owns its audio track.
+        player.muted = !withAudio
         player.automaticallyWaitsToMinimizeStalling = false
         setFillContainer(false)
         val nativeUrl = NSURL.URLWithString(url)

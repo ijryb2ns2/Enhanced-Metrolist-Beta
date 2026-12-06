@@ -416,6 +416,17 @@ fun <T> AdaptiveNavigationScaffold(
                         .then(
                             if (desktopRail) {
                                 Modifier.background(MaterialTheme.colorScheme.surfaceContainer)
+                            } else if (topPillBar) {
+                                // The pill layout insets content below the bar; paint the strip with the
+                                // same color as the pages so the transparent scaffold never exposes the
+                                // black window behind it (visible as a black band in the light theme).
+                                Modifier.background(
+                                    if (containerColor != Color.Transparent) {
+                                        containerColor
+                                    } else {
+                                        MaterialTheme.colorScheme.surface
+                                    },
+                                )
                             } else {
                                 Modifier
                             },

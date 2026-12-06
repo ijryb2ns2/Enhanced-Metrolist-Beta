@@ -37,6 +37,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -93,8 +94,6 @@ import com.metrolist.shared.model.playlistSearchIndices
 import com.metrolist.shared.model.sortedForPlaylist
 import com.metrolist.shared.model.toSongItem
 import com.metrolist.shared.model.withDownloadsPlayable
-import com.metrolist.shared.playback.LocalPlayerSession
-import com.metrolist.shared.playback.PlayerSession
 import com.metrolist.shared.playback.fullArtistShelfQueue
 import com.metrolist.shared.playlist.PlaylistChanges
 import com.metrolist.shared.playlist.addSongToStoredPlaylist
@@ -103,7 +102,6 @@ import com.metrolist.shared.playlist.removeSongsFromStoredPlaylist
 import com.metrolist.shared.settings.AnimatedCoverResolution
 import com.metrolist.shared.settings.BlockedContent
 import com.metrolist.shared.settings.HeroPickKind
-import com.metrolist.shared.settings.MusicVideoQuality
 import com.metrolist.shared.settings.SavedPlaylistSongSorting
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.settings.heroPickFor
@@ -129,7 +127,6 @@ import com.metrolist.shared.ui.navigation.AdaptiveWidthBreakpoint
 import com.metrolist.shared.ui.navigation.navigationPopupSource
 import com.metrolist.shared.ui.navigation.widthBreakpoint
 import com.metrolist.shared.ui.playback.PlaybackController
-import com.metrolist.shared.ui.playback.PlaybackUiState
 import com.metrolist.shared.ui.playback.listState
 import com.metrolist.shared.ui.player.AnimatedCoverVideo
 import com.metrolist.shared.ui.screens.AboutArtistContent
@@ -434,14 +431,18 @@ internal fun MobileArtistScreen(
         )
     var heroMvActive by remember(artistId) { mutableStateOf(false) }
     var heroMvEnding by remember(artistId) { mutableStateOf(false) }
+    var heroMvReady by remember(artistId) { mutableStateOf(false) }
+    // The preview owns its player: the session only waits (paused) while the clip runs, so the
+    // song, queue, lyrics and progress bar never move during the audition.
+    var heroPreviewStream by remember(artistId) { mutableStateOf<HeroPreviewStream?>(null) }
+    var heroMvStartMs by remember(artistId) { mutableLongStateOf(0L) }
     val heroMvAlpha by
         animateFloatAsState(
-            if (heroMvActive && !heroMvEnding) 1f else 0f,
+            if (heroMvActive && !heroMvEnding && heroMvReady) 1f else 0f,
             animationSpec = tween(600),
             label = "heroMvAlpha",
         )
     val heroSkipSignals = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
-    val heroPreviewSession = LocalPlayerSession.current
     val heroCanvasUrlNow = heroCanvasUrl
     // Choosing a clip in Settings re-runs the preview even when this page is still on the back stack.
     val heroPicksNow by Settings.shared::artistHeroPicks
@@ -453,6 +454,8 @@ internal fun MobileArtistScreen(
         heroCanvasDismissed = false
         heroMvActive = false
         heroMvEnding = false
+        heroMvReady = false
+        heroPreviewStream = null
         if (!heroPreviewEnabled) return@LaunchedEffect
         val artistName = artist?.title ?: fallbackTitle ?: return@LaunchedEffect
         val songs =
@@ -521,50 +524,35 @@ internal fun MobileArtistScreen(
             heroCanvasUrl = previewUrl
             return@LaunchedEffect
         }
-        // No canvas (or the picked track has none): highlight the chorus of the chosen MV.
-        val session = heroPreviewSession ?: return@LaunchedEffect
+        // No canvas (or the picked track has none): highlight the chorus of the chosen MV in a
+        // standalone preview player. Nothing in the listening session changes: it only waits
+        // (paused) while the audition runs, then resumes exactly where it stopped.
         val mv =
             pickedMv
                 ?: songs.firstOrNull { it.isOfficialMusicVideo }
                 ?: songs.firstOrNull { it.isVideoSong }
         if (mv == null) return@LaunchedEffect
-        val before = playbackController.state.value
-        // The highlight always streams at the top tier; the user setting is handed back before the
-        // previous song returns, so normal playback keeps its own quality.
-        val previousQuality = Settings.shared.musicVideoQuality
-        Settings.shared.musicVideoQuality = MusicVideoQuality.P2160
-        playbackController.play(mv, listOf(mv))
-        session.setVideoMode(true)
-        val started =
-            withTimeoutOrNull(8_000) {
-                var ok = false
-                while (!ok) {
-                    ok = session.isPlaying.value && session.currentSong.value?.id == mv.id
-                    if (!ok) delay(200)
-                }
-                true
-            } != null
-        if (!started) {
-            session.setVideoMode(false)
-            Settings.shared.musicVideoQuality = previousQuality
-            restoreHeroPreviewPlayback(playbackController, session, before)
-            return@LaunchedEffect
-        }
-        val durationSec = mv.duration ?: (session.duration.value / 1000).takeIf { it > 0 } ?: 0L
+        val stream = resolveHeroPreviewStream(playbackController, mv) ?: return@LaunchedEffect
+        val wasPlaying = playbackController.state.value.isPlaying
+        if (wasPlaying) playbackController.togglePlayPause()
+        val durationSec = mv.duration ?: 0L
         val chorusMs = (durationSec * 35 / 100).coerceIn(20, 75) * 1000
-        session.seekTo(chorusMs)
+        heroPreviewStream = stream
+        heroMvStartMs = chorusMs
+        heroMvReady = false
         heroMvActive = true
         try {
             val windowMs = Settings.shared.artistHeroMvSeconds.coerceIn(5, 20) * 1000L
+            // Skip tap or a stream failure both end the window; an unseen failure fades nothing.
             withTimeoutOrNull(windowMs) { heroSkipSignals.first() }
             heroMvEnding = true
             delay(650)
         } finally {
             heroMvActive = false
             heroMvEnding = false
-            session.setVideoMode(false)
-            Settings.shared.musicVideoQuality = previousQuality
-            restoreHeroPreviewPlayback(playbackController, session, before)
+            heroMvReady = false
+            heroPreviewStream = null
+            if (wasPlaying && !playbackController.state.value.isPlaying) playbackController.togglePlayPause()
         }
     }
 
@@ -673,13 +661,18 @@ internal fun MobileArtistScreen(
                     .clickable(interactionSource = null, indication = null) {},
             ) {
                 if (heroMvOverlay) {
-                    MobileMusicVideoSurface(
-                        modifier = Modifier.fillMaxSize(),
-                        cornerRadius = 0.dp,
-                        fillContainer = true,
-                        showControls = false,
-                        onFullscreenClick = null,
-                    )
+                    val previewStream = heroPreviewStream
+                    if (previewStream != null) {
+                        // Positional on purpose: stream, start, playing, modifier, onReady, onFailed.
+                        MobileHeroPreviewVideo(
+                            previewStream,
+                            heroMvStartMs,
+                            !heroMvEnding,
+                            Modifier.fillMaxSize(),
+                            { heroMvReady = it },
+                            { heroSkipSignals.tryEmit(Unit) },
+                        )
+                    }
                 } else if (heroCanvasUrlNow != null) {
                     AnimatedCoverVideo(
                         url = heroCanvasUrlNow,
@@ -717,24 +710,6 @@ internal fun MobileArtistScreen(
             }
         }
     }
-}
-
-// The MV highlight borrows the session, so hand the previous song, queue, shuffle state and
-// position back exactly as they were once the highlight ends or the page goes away.
-private fun restoreHeroPreviewPlayback(
-    controller: PlaybackController,
-    session: PlayerSession,
-    before: PlaybackUiState,
-) {
-    val prev = before.currentSong
-    if (prev == null) {
-        if (controller.state.value.isPlaying) session.togglePlayPause()
-        return
-    }
-    controller.play(prev, before.queue.ifEmpty { listOf(prev) })
-    if (before.isShuffled != controller.state.value.isShuffled) controller.toggleShuffle()
-    session.seekTo(before.positionMs)
-    if (!before.isPlaying && controller.state.value.isPlaying) session.togglePlayPause()
 }
 
 @Composable

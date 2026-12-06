@@ -1,0 +1,26 @@
+package com.metrolist.shared.ui.mobile
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import com.metrolist.shared.model.SongItem
+import com.metrolist.shared.ui.playback.PlaybackController
+
+// Desktop and Android have no standalone music-video player: the artist preview simply skips the
+// MV highlight there (the Spotify Canvas branch still works wherever animated covers render).
+internal actual suspend fun resolveHeroPreviewStream(
+    controller: PlaybackController,
+    song: SongItem,
+): HeroPreviewStream? = null
+
+@Composable
+internal actual fun MobileHeroPreviewVideo(
+    stream: HeroPreviewStream,
+    startMs: Long,
+    playing: Boolean,
+    modifier: Modifier,
+    onReadyChanged: (Boolean) -> Unit,
+    onFailed: () -> Unit,
+) {
+    Box(modifier)
+}
