@@ -7,6 +7,7 @@
 
 package com.metrolist.shared.ui.player
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -17,6 +18,8 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,7 +29,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,11 +40,15 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -48,6 +57,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -73,24 +83,35 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.metrolist.shared.api.lyrics.LyricsUtils
 import com.metrolist.shared.generated.resources.Res
+import com.metrolist.shared.generated.resources.action_like
+import com.metrolist.shared.generated.resources.album_art
 import com.metrolist.shared.generated.resources.ambient_glow
 import com.metrolist.shared.generated.resources.automix
+import com.metrolist.shared.generated.resources.cast
 import com.metrolist.shared.generated.resources.close
 import com.metrolist.shared.generated.resources.lyrics
 import com.metrolist.shared.generated.resources.lyrics_not_found
 import com.metrolist.shared.generated.resources.lyrics_show_translations
 import com.metrolist.shared.generated.resources.lyrics_stage_style
+import com.metrolist.shared.generated.resources.more
 import com.metrolist.shared.generated.resources.next
 import com.metrolist.shared.generated.resources.pause
 import com.metrolist.shared.generated.resources.play
+import com.metrolist.shared.generated.resources.player_quality_lossless
 import com.metrolist.shared.generated.resources.previous
 import com.metrolist.shared.generated.resources.queue
 import com.metrolist.shared.generated.resources.settings
@@ -98,14 +119,19 @@ import com.metrolist.shared.generated.resources.skip_back_15
 import com.metrolist.shared.generated.resources.skip_forward_15
 import com.metrolist.shared.generated.resources.switch_to_audio
 import com.metrolist.shared.generated.resources.switch_to_video
+import com.metrolist.shared.generated.resources.unlike
 import com.metrolist.shared.model.LyricsEntry
+import com.metrolist.shared.playback.LocalPlayerSession
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.LocalIsTv
 import com.metrolist.shared.ui.components.BlurredArtworkBackground
+import com.metrolist.shared.ui.components.CrossfadeArtwork
 import com.metrolist.shared.ui.components.FloatingVocalControlPill
+import com.metrolist.shared.ui.components.PlayerPrimaryControls
 import com.metrolist.shared.ui.components.cyclingGlowEdge
 import com.metrolist.shared.ui.components.lyrics.rememberCaptionLyricsPositionState
 import com.metrolist.shared.ui.icons.MetrolistIcons
+import com.metrolist.shared.ui.utils.LocalAppDeviceType
 import com.metrolist.shared.viewmodels.PlayerViewModel
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
@@ -148,6 +174,10 @@ internal fun LyricsStageScreen(
     artworkLuminance: Float = 0.08f,
     washColors: List<Color> = emptyList(),
     backdropUrl: String? = null,
+    displaySong: PlayerViewModel.SongUiModel? = null,
+    crossfadeNextArtworkUrl: String? = null,
+    artworkCrossfadeProgress: () -> Float = { 0f },
+    onOpenCast: (() -> Unit)? = null,
     onShowAutoMixEditor: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -271,6 +301,15 @@ internal fun LyricsStageScreen(
                 ),
     ) {
         val density = LocalDensity.current
+        // iPad in landscape becomes the split lyric room: artwork plus full transport on the
+        // left, one huge synced line with the following lines dimmed on the right.
+        val stageSplitLayout =
+            !isTv &&
+                LocalAppDeviceType.current == com.metrolist.shared.ui.utils.AppDeviceType.IPAD &&
+                maxWidth > maxHeight &&
+                maxWidth >= 600.dp &&
+                maxHeight >= 320.dp
+        val stageUiState by viewModel.uiState.collectWhilePlayerActive()
         CompositionLocalProvider(LocalStageOnLight provides onLight) {
             if (backdropUrl.isNullOrBlank()) {
                 AlbumColorWashBackground(colors = emptyList(), modifier = Modifier.fillMaxSize())
@@ -401,44 +440,51 @@ internal fun LyricsStageScreen(
             val stageWidth = (maxWidth - horizontalPadding * 2).coerceAtLeast(120.dp)
             val stageHeight = (maxHeight - safeTop - safeBottom - topReserve - bottomReserve).coerceAtLeast(96.dp)
 
-            Column(
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            translationX = -drift * with(density) { 4.dp.toPx() }
-                            translationY = drift * with(density) { 2.5.dp.toPx() }
-                        }.windowInsetsPadding(WindowInsets.safeDrawing)
-                        .padding(horizontal = horizontalPadding)
-                        .padding(top = topReserve, bottom = bottomReserve),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
+            AnimatedVisibility(
+                visible = !stageSplitLayout,
+                enter = fadeIn(tween(durationMillis = 320)),
+                exit = fadeOut(tween(durationMillis = 220)),
+                modifier = Modifier.fillMaxSize(),
             ) {
-                when {
-                    isLoading -> {
-                        LoadingIndicator(color = stageTextColor)
-                    }
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                translationX = -drift * with(density) { 4.dp.toPx() }
+                                translationY = drift * with(density) { 2.5.dp.toPx() }
+                            }.windowInsetsPadding(WindowInsets.safeDrawing)
+                            .padding(horizontal = horizontalPadding)
+                            .padding(top = topReserve, bottom = bottomReserve),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    when {
+                        isLoading -> {
+                            LoadingIndicator(color = stageTextColor)
+                        }
 
-                    lyrics.isEmpty() -> {
-                        Text(
-                            text = stringResource(Res.string.lyrics_not_found),
-                            style = MaterialTheme.typography.titleLarge,
-                            color = stageTextColor.copy(alpha = 0.7f),
-                        )
-                    }
+                        lyrics.isEmpty() -> {
+                            Text(
+                                text = stringResource(Res.string.lyrics_not_found),
+                                style = MaterialTheme.typography.titleLarge,
+                                color = stageTextColor.copy(alpha = 0.7f),
+                            )
+                        }
 
-                    else -> {
-                        StageStyleContent(
-                            style = stageStyle,
-                            lyrics = lyrics,
-                            positionState = positionState,
-                            textColor = stageTextColor,
-                            accentColor = accent,
-                            onAccentColor = onAccentColor,
-                            maxWidth = stageWidth,
-                            maxHeight = (stageHeight - 24.dp).coerceAtLeast(96.dp),
-                            textShadow = textShadow,
-                        )
+                        else -> {
+                            StageStyleContent(
+                                style = stageStyle,
+                                lyrics = lyrics,
+                                positionState = positionState,
+                                textColor = stageTextColor,
+                                accentColor = accent,
+                                onAccentColor = onAccentColor,
+                                maxWidth = stageWidth,
+                                maxHeight = (stageHeight - 24.dp).coerceAtLeast(96.dp),
+                                textShadow = textShadow,
+                            )
+                        }
                     }
                 }
             }
@@ -453,7 +499,7 @@ internal fun LyricsStageScreen(
             )
 
             AnimatedVisibility(
-                visible = controlsVisible,
+                visible = controlsVisible && !stageSplitLayout,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier =
@@ -481,13 +527,363 @@ internal fun LyricsStageScreen(
                 )
             }
 
-            val hairlinePosition by viewModel.currentPosition.collectWhilePlayerActive()
-            val hairlineFraction = if (duration > 0) (hairlinePosition.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
-            val hairlineTrack = if (onLight) Color.Black.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.14f)
-            Canvas(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp)) {
-                val y = size.height / 2f
-                drawLine(hairlineTrack, Offset(0f, y), Offset(size.width, y), strokeWidth = size.height)
-                drawLine(accent, Offset(0f, y), Offset(size.width * hairlineFraction, y), strokeWidth = size.height)
+            if (!stageSplitLayout) {
+                val hairlinePosition by viewModel.currentPosition.collectWhilePlayerActive()
+                val hairlineFraction = if (duration > 0) (hairlinePosition.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
+                val hairlineTrack = if (onLight) Color.Black.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.14f)
+                Canvas(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp)) {
+                    val y = size.height / 2f
+                    drawLine(hairlineTrack, Offset(0f, y), Offset(size.width, y), strokeWidth = size.height)
+                    drawLine(accent, Offset(0f, y), Offset(size.width * hairlineFraction, y), strokeWidth = size.height)
+                }
+            }
+
+            // ==== iPad landscape: the split lyric room (artwork + transport left, big synced line right) ====
+            AnimatedVisibility(
+                visible = stageSplitLayout,
+                enter = fadeIn(tween(durationMillis = 320)),
+                exit = fadeOut(tween(durationMillis = 220)),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                val splitSong = displaySong ?: stageUiState.currentSong
+                val splitLiked = stageUiState.isLiked
+                val splitPlayerSession = LocalPlayerSession.current
+                val splitVolume by
+                    splitPlayerSession?.volume?.collectWhilePlayerActive() ?: remember { mutableFloatStateOf(1f) }
+                val splitShowTranslations = Settings.shared.lyricsShowTranslations
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .windowInsetsPadding(WindowInsets.safeDrawing)
+                            .padding(horizontal = 28.dp, vertical = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(28.dp),
+                ) {
+                    // Left pane: cover, title/artist, like + more, slim progress, plain transport, volume, accents.
+                    Column(
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        val artworkSize =
+                            (minOf(maxWidth / 2.2f, maxHeight - 330.dp)).coerceIn(150.dp, 400.dp)
+                        if (splitSong?.displayThumbnail != null) {
+                            CrossfadeArtwork(
+                                animate = LocalPlayerContentActive.current,
+                                currentUrl = splitSong.displayThumbnail,
+                                nextUrl = crossfadeNextArtworkUrl,
+                                progress = artworkCrossfadeProgress,
+                                contentDescription = stringResource(Res.string.album_art),
+                                modifier =
+                                    Modifier
+                                        .size(artworkSize)
+                                        .clip(RoundedCornerShape(10.dp)),
+                                contentScale = ContentScale.Crop,
+                            )
+                        } else {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .size(artworkSize)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color.White.copy(alpha = 0.08f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = MetrolistIcons.Outlined.MusicNote,
+                                    contentDescription = null,
+                                    tint = stageTextColor.copy(alpha = 0.6f),
+                                    modifier = Modifier.size(36.dp),
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = splitSong?.title.orEmpty(),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = stageTextColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = splitSong?.artists?.joinToString(", ") { it.name }.orEmpty(),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = stageTextColor.copy(alpha = 0.65f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            StageCircleButton(
+                                icon =
+                                    if (splitLiked) {
+                                        MetrolistIcons.Default.Favorite
+                                    } else {
+                                        MetrolistIcons.Outlined.FavoriteBorder
+                                    },
+                                contentDescription = stringResource(if (splitLiked) Res.string.unlike else Res.string.action_like),
+                                size = 38.dp,
+                                iconSize = 19.dp,
+                                active = splitLiked,
+                                onClick = { viewModel.toggleLike() },
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            StageCircleButton(
+                                icon = MetrolistIcons.Default.MoreHoriz,
+                                contentDescription = stringResource(Res.string.more),
+                                size = 38.dp,
+                                iconSize = 19.dp,
+                                onClick = onShowPlayerMenu,
+                            )
+                        }
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            PlayerProgressSlider(
+                                viewModel = viewModel,
+                                duration = duration,
+                                isPlaying = isPlaying,
+                                textBackgroundColor = stageTextColor,
+                                canSeek = canControlPlayback && !isLive,
+                                isCasting = isCasting,
+                                songId = songId,
+                                isLive = isLive,
+                                progressColor = accent,
+                            )
+                            if (Settings.shared.audioQuality == "HIGH") {
+                                Box(
+                                    modifier =
+                                        Modifier
+                                            .padding(top = 2.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(stageTextColor.copy(alpha = 0.12f))
+                                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(Res.string.player_quality_lossless),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        letterSpacing = 0.4.sp,
+                                        color = stageTextColor.copy(alpha = 0.75f),
+                                    )
+                                }
+                            }
+                        }
+                        PlayerPrimaryControls(
+                            isPlaying = isPlaying,
+                            isLoading = isPlaybackLoading,
+                            playText = stringResource(Res.string.play),
+                            pauseText = stringResource(Res.string.pause),
+                            onSkipPrevious = if (canControlPlayback) viewModel::previous else null,
+                            onTogglePlay = { if (canControlPlayback) viewModel.togglePlayPause() },
+                            onSkipNext = if (canControlPlayback) viewModel::next else null,
+                            modifier = Modifier.fillMaxWidth(),
+                            buttonHeight = 56.dp,
+                            showLabels = false,
+                            playPauseFocusRequester = if (isTv) playPauseFocusRequester else null,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = MetrolistIcons.AutoMirrored.Filled.VolumeDown,
+                                contentDescription = null,
+                                tint = stageTextColor.copy(alpha = 0.7f),
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Slider(
+                                value = splitVolume,
+                                onValueChange = { splitPlayerSession?.setVolume(it) },
+                                modifier = Modifier.weight(1f),
+                            )
+                            Icon(
+                                imageVector = MetrolistIcons.AutoMirrored.Filled.VolumeUp,
+                                contentDescription = null,
+                                tint = stageTextColor.copy(alpha = 0.7f),
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            StageCircleButton(
+                                icon = MetrolistIcons.Default.Lyrics,
+                                contentDescription = stringResource(Res.string.lyrics),
+                                tint = accent,
+                                size = 46.dp,
+                                iconSize = 20.dp,
+                                onClick = onShowPlayerMenu,
+                            )
+                            if (onOpenCast != null) {
+                                StageCircleButton(
+                                    icon = MetrolistIcons.Filled.Cast,
+                                    contentDescription = stringResource(Res.string.cast),
+                                    tint = accent,
+                                    size = 46.dp,
+                                    iconSize = 20.dp,
+                                    active = isCasting,
+                                    onClick = onOpenCast,
+                                )
+                            }
+                            StageCircleButton(
+                                icon = MetrolistIcons.AutoMirrored.Rounded.QueueMusic,
+                                contentDescription = stringResource(Res.string.queue),
+                                tint = accent,
+                                size = 46.dp,
+                                iconSize = 20.dp,
+                                active = stageUiState.isQueueVisible,
+                                onClick = { viewModel.setQueueVisible(!stageUiState.isQueueVisible) },
+                            )
+                        }
+                    }
+                    // Right pane: drag handle, two circles, then the huge synced line with the next lines dimmed.
+                    Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        Box(modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .align(Alignment.Center)
+                                        .size(width = 36.dp, height = 4.dp)
+                                        .clip(CircleShape)
+                                        .background(stageTextColor.copy(alpha = 0.3f)),
+                            )
+                            Row(modifier = Modifier.align(Alignment.CenterEnd)) {
+                                StageCircleButton(
+                                    icon = MetrolistIcons.Outlined.Translate,
+                                    contentDescription = stringResource(Res.string.lyrics_show_translations),
+                                    size = 38.dp,
+                                    iconSize = 18.dp,
+                                    active = splitShowTranslations,
+                                    onClick = { Settings.shared.lyricsShowTranslations = !splitShowTranslations },
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                StageCircleButton(
+                                    icon = MetrolistIcons.Default.Close,
+                                    contentDescription = stringResource(Res.string.close),
+                                    size = 38.dp,
+                                    iconSize = 18.dp,
+                                    onClick = onHideLyrics,
+                                )
+                            }
+                        }
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            when {
+                                isLoading -> {
+                                    LoadingIndicator(color = stageTextColor)
+                                }
+
+                                lyrics.isEmpty() -> {
+                                    Text(
+                                        text = stringResource(Res.string.lyrics_not_found),
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = stageTextColor.copy(alpha = 0.7f),
+                                    )
+                                }
+
+                                else -> {
+                                    StageSplitLyrics(
+                                        lyrics = lyrics,
+                                        positionState = positionState,
+                                        textColor = stageTextColor,
+                                        accentColor = accent,
+                                        onAccentColor = onAccentColor,
+                                        textShadow = textShadow,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** The split room's lyric pane: one huge lit line, the following lines large but dimmed. */
+@Composable
+private fun StageSplitLyrics(
+    lyrics: List<LyricsEntry>,
+    positionState: State<Long>,
+    textColor: Color,
+    accentColor: Color,
+    onAccentColor: Color,
+    textShadow: Shadow?,
+) {
+    val mainIndex by remember(lyrics, positionState) {
+        derivedStateOf { stageMainIndex(lyrics, positionState.value) }
+    }
+    AnimatedContent(
+        targetState = mainIndex,
+        transitionSpec = {
+            (fadeIn(tween(durationMillis = 260)) + slideInVertically { it / 8 })
+                .togetherWith(fadeOut(tween(durationMillis = 160)))
+                .using(null)
+        },
+        label = "SplitLyrics",
+        modifier = Modifier.fillMaxWidth(),
+    ) { index ->
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalAlignment = Alignment.Start,
+        ) {
+            val entry = lyrics.getOrNull(index)
+            if (entry != null) {
+                val words = remember(entry, index, lyrics) { stageWords(entry, lyrics.getOrNull(index + 1)) }
+                val position = positionState.value
+                val annotated =
+                    buildAnnotatedString {
+                        words.forEach { word ->
+                            val state = stageWordState(word, position)
+                            val color =
+                                when (state) {
+                                    StageWordState.CURRENT -> onAccentColor
+                                    StageWordState.PAST -> onAccentColor.copy(alpha = 0.82f)
+                                    StageWordState.FUTURE -> onAccentColor.copy(alpha = 0.38f)
+                                }
+                            withStyle(
+                                SpanStyle(
+                                    color = color,
+                                    fontWeight = if (state == StageWordState.CURRENT) FontWeight.ExtraBold else FontWeight.Bold,
+                                ),
+                            ) {
+                                append(word.text)
+                                append(" ")
+                            }
+                        }
+                    }
+                Text(
+                    text = annotated,
+                    style =
+                        TextStyle(
+                            fontSize = 40.sp,
+                            lineHeight = 48.sp,
+                            fontStyle = FontStyle.Italic,
+                            letterSpacing = (-0.5).sp,
+                            shadow = textShadow,
+                        ),
+                )
+            }
+            var shown = 0
+            for (i in (index + 1).coerceAtLeast(0) until lyrics.size) {
+                val next = lyrics[i]
+                if (!stageIsSingable(next)) continue
+                Text(
+                    text = next.text,
+                    style = TextStyle(fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Medium),
+                    color = textColor.copy(alpha = if (shown == 0) 0.45f else 0.26f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                shown++
+                if (shown >= 3) break
             }
         }
     }

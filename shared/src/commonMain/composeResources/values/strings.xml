@@ -498,6 +498,8 @@
     <string name="audio_quality_high">High</string>
     <!-- Translators: Option or section label for audio quality low in the settings. -->
     <string name="audio_quality_low">Low</string>
+    <!-- Translators: Badge shown next to the progress bar while the highest audio quality plays. -->
+    <string name="player_quality_lossless">Lossless</string>
     <!-- Translators: Name of the player’s upcoming-track queue. -->
     <string name="queue">Queue</string>
     <!-- Translators: Small header above the queue title at the top of the classic player. -->

@@ -1954,6 +1954,10 @@ fun PlayerScreen(
                                 videoModeActive = isVideoModeActive,
                                 onOpenQueue = { viewModel.setQueueVisible(true) },
                                 onNavigateToArtist = onNavigateToArtist,
+                                displaySong = displaySong,
+                                crossfadeNextArtworkUrl = crossfadeNextArtworkUrl,
+                                artworkCrossfadeProgress = artworkCrossfadeProgress,
+                                onOpenCast = openCastDialog,
                                 motionBackground =
                                     if (renderStageCover) {
                                         { backgroundModifier ->
