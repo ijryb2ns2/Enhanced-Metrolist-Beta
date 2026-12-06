@@ -2,6 +2,8 @@
 
 package com.metrolist.shared.ui.components
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +27,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
@@ -34,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -72,7 +76,7 @@ fun PlaylistHeaderActions(
                     checked = isFavorite,
                     onCheckedChange = { onFavorite() },
                     modifier = Modifier.height(buttonHeight).width(48.dp).tvFocusHighlight(CircleShape),
-                    shapes = ToggleButtonDefaults.shapesFor(buttonHeight).withStaticCorners(),
+                    shapes = Shapes(cornerSize = buttonHeight / 2),
                     contentPadding = PaddingValues(0.dp),
                 ) {
                     Icon(
@@ -112,72 +116,54 @@ internal fun HeaderPlaybackButtons(
     tonalShuffle: Boolean = false,
     enabled: Boolean = true,
 ) {
-    val labels = if (playFirst) listOf(playLabel, shuffleLabel) else listOf(shuffleLabel, playLabel)
-    val icons =
-        if (playFirst) {
-            listOf(
-                MetrolistIcons.Default.PlayArrow,
-                MetrolistIcons.Rounded.Shuffle,
-            )
-        } else {
-            listOf(MetrolistIcons.Rounded.Shuffle, MetrolistIcons.Default.PlayArrow)
-        }
-    val callbacks = if (playFirst) listOf(onPlayAll, onShuffle) else listOf(onShuffle, onPlayAll)
-    ButtonGroup(
-        overflowIndicator = { ButtonGroupDefaults.OverflowIndicator(it) },
+    Row(
         modifier = modifier,
-        expandedRatio = 1f,
-        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        labels.forEachIndexed { index, label ->
-            customItem(
-                buttonGroupContent = {
-                    val interactionSource = remember { MutableInteractionSource() }
-                    val shapes =
-                        if (index == 0) {
-                            ButtonGroupDefaults.connectedLeadingButtonShapes()
-                        } else {
-                            ButtonGroupDefaults.connectedTrailingButtonShapes()
-                        }.withStaticCorners()
-                    val buttonModifier =
+        val entries =
+            if (playFirst) {
+                listOf(
+                    Triple(onPlayAll, MetrolistIcons.Default.PlayArrow, playLabel),
+                    Triple(onShuffle, MetrolistIcons.Rounded.Shuffle, shuffleLabel),
+                )
+            } else {
+                listOf(
+                    Triple(onShuffle, MetrolistIcons.Rounded.Shuffle, shuffleLabel),
+                    Triple(onPlayAll, MetrolistIcons.Default.PlayArrow, playLabel),
+                )
+            }
+        entries.forEachIndexed { index, (callback, icon, label) ->
+            val isPlay = (index == 0) == playFirst
+            if (isPlay) {
+                // Reference format: a solid white pill carrying the play glyph and its label.
+                Row(
+                    modifier =
                         Modifier
-                            .weight(1f)
-                            .animateWidth(interactionSource, 12.dp)
                             .height(buttonHeight)
-                            .tvFocusHighlight(shapes.shape)
-                    val buttonShapes = ButtonDefaults.shapes(shape = shapes.shape, pressedShape = shapes.pressedShape)
-                    val content: @Composable RowScope.() -> Unit = {
-                        Icon(icons[index], null, Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                    }
-                    if (tonalShuffle && index == if (playFirst) 1 else 0) {
-                        FilledTonalButton(
-                            onClick = callbacks[index],
-                            enabled = enabled,
-                            interactionSource = interactionSource,
-                            modifier = buttonModifier,
-                            shapes = buttonShapes,
-                            contentPadding = PaddingValues(horizontal = 12.dp),
-                            content = content,
-                        )
-                    } else {
-                        Button(
-                            onClick = callbacks[index],
-                            enabled = enabled,
-                            interactionSource = interactionSource,
-                            modifier = buttonModifier,
-                            shapes = buttonShapes,
-                            contentPadding = PaddingValues(horizontal = 12.dp),
-                            content = content,
-                        )
-                    }
-                },
-                menuContent = {
-                    DropdownMenuItem(text = { Text(label) }, onClick = callbacks[index], enabled = enabled)
-                },
-            )
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White)
+                            .clickable(enabled = enabled, onClick = callback)
+                            .padding(horizontal = 22.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(icon, null, tint = Color.Black, modifier = Modifier.size(20.dp))
+                    Text(label, style = MaterialTheme.typography.labelLarge, color = Color.Black, maxLines = 1)
+                }
+            } else {
+                Box(
+                    modifier =
+                        Modifier
+                            .size(buttonHeight)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .clickable(enabled = enabled, onClick = callback),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(icon, label, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
+                }
+            }
         }
     }
 }

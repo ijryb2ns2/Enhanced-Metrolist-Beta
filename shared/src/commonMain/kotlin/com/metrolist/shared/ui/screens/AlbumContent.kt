@@ -259,7 +259,7 @@ fun AlbumContent(
                                 playLabel = text.play,
                                 shuffleLabel = text.shuffle,
                                 buttonHeight = if (isWide) 48.dp else 40.dp,
-                                cardStyle = true,
+                                cardStyle = false,
                                 showPlayback = showPlayback,
                                 isFavorite = isFavorite,
                                 onFavorite = onFavorite,
