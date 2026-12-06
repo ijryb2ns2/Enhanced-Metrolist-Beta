@@ -536,8 +536,8 @@ private fun FullscreenControlsOverlay(
                             onTogglePlay = onTogglePlay,
                             onSkipNext = onSkipNext,
                             buttonHeight = 56.dp,
-                            showLabels = true,
-                            useRoundedRect = Settings.shared.useRoundedRectPlayButton,
+                            showLabels = false,
+                            useRoundedRect = false,
                             playPauseFocusRequester = if (isTv) playPauseFocusRequester else null,
                         )
                     }

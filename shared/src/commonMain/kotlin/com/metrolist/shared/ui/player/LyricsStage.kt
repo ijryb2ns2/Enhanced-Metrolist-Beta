@@ -218,7 +218,7 @@ internal fun LyricsStageScreen(
             val base = stageAccentColor(accentColor)
             lerp(base, lerp(base, Color.Black, 0.45f), lightFactor)
         }
-    val stageTextColor = remember(accent, lightFactor) { lerp(lerp(accent, Color.White, 0.62f), stageInk, lightFactor) }
+    val stageTextColor = remember(accent, lightFactor) { lerp(lerp(accent, Color.White, 0.85f), stageInk, lightFactor) }
     val onAccentColor = if (accent.luminance() > 0.55f) Color.Black else Color.White
     val stageStyle = StageStyle.fromId(Settings.shared.lyricsStageStyle)
     // The scrim stays dark until the animated cover has a frame, then lets it show through.

@@ -1222,7 +1222,13 @@ internal fun AlbumColorWashBackground(
 ) {
     val stops =
         remember(colors) {
-            val base = colors.ifEmpty { listOf(Color(0xFF24222B), Color(0xFF1B1A20), Color(0xFF141318)) }
+            val base =
+                colors
+                    .ifEmpty { listOf(Color(0xFF24222B), Color(0xFF1B1A20), Color(0xFF141318)) }
+                    .map { c ->
+                        val l = c.luminance()
+                        lerp(c, Color(l, l, l), 0.25f)
+                    }
 
             fun Color.tamed(target: Float): Color {
                 val l = luminance()
@@ -1231,9 +1237,9 @@ internal fun AlbumColorWashBackground(
                 return Color(red = red * k, green = green * k, blue = blue * k, alpha = 1f)
             }
             listOf(
-                base.first().tamed(0.20f),
-                base[(base.size - 1) / 2].tamed(0.14f),
-                base.last().tamed(0.09f),
+                base.first().tamed(0.26f),
+                base[(base.size - 1) / 2].tamed(0.19f),
+                base.last().tamed(0.13f),
             )
         }
     Box(
