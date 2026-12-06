@@ -585,7 +585,7 @@ class Settings(
     var showLyricsOnPlayer by preference(ShowLyricsOnPlayerKey, false)
     var activeLyricsAboveArtwork by preference(ActiveLyricsAboveArtworkKey, false)
     var lyricsActiveByRealTiming by preference(LyricsActiveByRealTimingKey, false)
-    var lyricsProgressiveBlur by preference(LyricsProgressiveBlurKey, false)
+    var lyricsProgressiveBlur by preference(LyricsProgressiveBlurKey, true)
     var hideTopPillBar by preference(HideTopPillBarKey, false)
     var lyricsStageEnabled by preference(LyricsStageEnabledKey, true)
     var lyricsStageMotionBackground by preference(LyricsStageMotionBackgroundKey, true)

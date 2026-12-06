@@ -1001,18 +1001,22 @@ private fun StageThreadBubble(
                     val singing = position in word.startMs..word.endMs
                     val color =
                         when {
-                            singing -> onAccentColor
-                            position >= word.endMs -> onAccentColor.copy(alpha = 0.78f)
-                            else -> onAccentColor.copy(alpha = 0.42f)
+                            singing -> Color.White
+                            position >= word.endMs -> Color.White.copy(alpha = 0.85f)
+                            else -> Color.White.copy(alpha = 0.45f)
                         }
-                    withStyle(SpanStyle(color = color, fontWeight = if (singing) FontWeight.ExtraBold else FontWeight.Medium)) {
+                    withStyle(SpanStyle(color = color, fontWeight = if (singing) FontWeight.ExtraBold else FontWeight.Bold)) {
                         append(word.text)
                         append(" ")
                     }
                 }
             }
         Box(
-            modifier = Modifier.background(accentColor, shape).padding(horizontal = 14.dp, vertical = 10.dp).fillMaxWidth(0.86f),
+            modifier =
+                Modifier
+                    .background(Color.White.copy(alpha = 0.22f), shape)
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                    .fillMaxWidth(0.86f),
         ) {
             Text(text = annotated, style = TextStyle(fontSize = 18.sp, shadow = textShadow))
         }

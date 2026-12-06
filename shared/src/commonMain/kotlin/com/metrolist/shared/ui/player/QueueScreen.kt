@@ -395,6 +395,7 @@ fun QueueScreen(
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     session: QueueSession? = null,
     isDesktopPanel: Boolean = false,
+    showBottomToolbar: Boolean = true,
     headerActions: @Composable RowScope.() -> Unit = {},
     onAutoMixClick: (() -> Unit)? = null,
 ) {
@@ -929,7 +930,7 @@ fun QueueScreen(
             )
         }
 
-        if (!isTv && (hasSelection || canControlPlayback)) {
+        if (!isTv && (hasSelection || (showBottomToolbar && canControlPlayback))) {
             QueueBottomToolbar(
                 isShuffleOn = state.isShuffleOn,
                 repeatMode = state.repeatMode,
@@ -1730,6 +1731,7 @@ fun QueueScreen(
     nestedScrollConnection: NestedScrollConnection? = null,
     backHandlerEnabled: Boolean = true,
     handleDismissalBack: Boolean = true,
+    showBottomToolbar: Boolean = true,
     onAutoMixClick: (() -> Unit)? = null,
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -2019,6 +2021,7 @@ fun QueueScreen(
         handleDismissalBack = handleDismissalBack,
         reorderEnabled = !awaitingReorder,
         snackbarHostState = snackbarHostState,
+        showBottomToolbar = showBottomToolbar,
         onAutoMixClick = onAutoMixClick,
     )
 

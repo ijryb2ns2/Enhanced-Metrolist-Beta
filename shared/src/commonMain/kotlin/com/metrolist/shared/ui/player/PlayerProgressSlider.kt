@@ -79,7 +79,7 @@ internal fun PlayerProgressSlider(
     positionMs: Long? = null,
 ) {
     val useAppleMusicStyle = LocalAppDeviceType.current.isAppleMobile
-    // Keep seeking generous while rendering the iPhone and iPad track as a slim Apple Music-style line.
+    // Keep seeking generous while rendering the iPhone and iPad track as a medium-bold Apple Music pill.
     val active = LocalPlayerContentActive.current
     val positionActive = LocalPlayerPositionActive.current
     val canSeekCurrentTrack = canSeek && positionMs == null
@@ -193,7 +193,7 @@ internal fun PlayerProgressSlider(
                     .drawWithContent {
                         drawContent()
                         if (endFraction > startFraction) {
-                            val zoneHeight = 5.dp.toPx()
+                            val zoneHeight = if (useAppleMusicStyle) 6.dp.toPx() else 5.dp.toPx()
                             val left = size.width * startFraction
                             val right = size.width * endFraction
                             val top = (size.height - zoneHeight) / 2f
@@ -259,9 +259,10 @@ internal fun PlayerProgressSlider(
                 isPlaying = isPlaying && !isPlaybackLoading,
                 bufferedFraction = if (isLive) 1f else bufferedProgress,
                 animate = active,
-                trackThicknessDp = if (useAppleMusicStyle) 1.5f else Settings.shared.sliderTrackThicknessDp,
-                minimumTrackThicknessDp = if (useAppleMusicStyle) 1f else 2f,
-                drawLinearThumb = useAppleMusicStyle,
+                trackThicknessDp = if (useAppleMusicStyle) 6f else Settings.shared.sliderTrackThicknessDp,
+                minimumTrackThicknessDp = if (useAppleMusicStyle) 4f else 2f,
+                drawLinearThumb = false,
+                expandLinearOnDrag = useAppleMusicStyle,
                 colors =
                     if (isLive) {
                         val activeColor = progressColor ?: MaterialTheme.colorScheme.primary

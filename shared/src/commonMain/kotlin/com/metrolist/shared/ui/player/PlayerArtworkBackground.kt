@@ -202,12 +202,14 @@ internal fun LyricsPlayerBackground(
         }
 
         PlayerBackgroundStyle.SOLID -> {
+            val lyricsBackdrop =
+                if (backgroundColor.luminance() > 0.45f) Color(0xFF141418) else backgroundColor
             Box(
                 modifier =
                     Modifier
                         .fillMaxSize()
                         .alpha(alpha)
-                        .background(backgroundColor),
+                        .background(lyricsBackdrop),
             )
         }
 

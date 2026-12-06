@@ -38,7 +38,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -221,12 +220,7 @@ internal suspend fun animateLyricsItemAppearance(
 }
 
 @Composable
-internal fun resolveLyricsTextColor(textColor: Color): Color =
-    if (Settings.shared.lyricsNeutralColor) {
-        if (textColor.luminance() > 0.5f) Color.White else Color.Black
-    } else {
-        lyricsPaletteTextColor(MaterialTheme.colorScheme, textColor.luminance() > 0.5f)
-    }
+internal fun resolveLyricsTextColor(textColor: Color): Color = Color.White
 
 @Composable
 fun LyricsView(
@@ -1245,12 +1239,21 @@ fun LyricsView(
                                                 entry.backgroundText?.takeIf(String::isNotBlank)?.let { "($it)" },
                                             ),
                                         )
+                                    val unsyncedSize = Settings.shared.lyricsTextSize * textSizeMultiplier
                                     Text(
                                         text = displayText,
-                                        color = textColor,
+                                        color = Color.White,
+                                        style =
+                                            MaterialTheme.typography.headlineMedium.copy(
+                                                fontSize = unsyncedSize.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                lineHeight = (unsyncedSize * Settings.shared.lyricsLineSpacing).sp,
+                                                letterSpacing = (-0.5).sp,
+                                            ),
                                         modifier =
                                             Modifier
                                                 .fillMaxWidth()
+                                                .padding(horizontal = LYRICS_LINE_HORIZONTAL_PADDING, vertical = 6.dp)
                                                 .then(
                                                     if (onShareSelection != null && displayText.isNotBlank()) {
                                                         Modifier
@@ -1439,6 +1442,12 @@ fun LyricsView(
                                                     } else {
                                                         lyricsPositionState
                                                     }
+                                                val indicatorAlign =
+                                                    when (providerTextAlign) {
+                                                        TextAlign.Center -> Alignment.Center
+                                                        TextAlign.End, TextAlign.Right -> Alignment.CenterEnd
+                                                        else -> Alignment.CenterStart
+                                                    }
                                                 IntervalIndicator(
                                                     gapStartMs = listItem.gapStartMs,
                                                     gapEndMs = listItem.gapEndMs,
@@ -1459,11 +1468,12 @@ fun LyricsView(
                                                             scrollShifter.recordLayoutShift(index, delta)
                                                         }
                                                     },
-                                                    color = textColor,
+                                                    color = Color.White,
+                                                    contentAlignment = indicatorAlign,
                                                     modifier =
                                                         Modifier
                                                             .fillMaxWidth()
-                                                            .wrapContentWidth(Alignment.CenterHorizontally),
+                                                            .padding(horizontal = LYRICS_LINE_HORIZONTAL_PADDING),
                                                 )
                                             }
 

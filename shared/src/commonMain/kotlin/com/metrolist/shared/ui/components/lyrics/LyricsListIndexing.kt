@@ -26,6 +26,7 @@ sealed interface LyricsListItem {
     ) : LyricsListItem
 }
 
+internal const val LYRICS_INTRO_GAP_MIN_MS = 2500L
 internal const val LYRICS_GAP_MIN_MS = 7000L
 internal const val LYRICS_GAP_START_LAG_MS = 310L
 internal const val LYRICS_GAP_END_LEAD_MS = 800L
@@ -361,8 +362,8 @@ internal fun buildLyricsListItems(
     return buildList {
         var lastEndTime: Long? = null
         val firstVisibleTime = timeline.firstOrNull()?.startTimeMs ?: 0L
-        if (firstVisibleTime >= LYRICS_GAP_MIN_MS) {
-            add(LyricsListItem.Indicator(0L, firstVisibleTime - LYRICS_GAP_END_LEAD_MS, -1))
+        if (firstVisibleTime >= LYRICS_INTRO_GAP_MIN_MS) {
+            add(LyricsListItem.Indicator(0L, (firstVisibleTime - LYRICS_GAP_END_LEAD_MS).coerceAtLeast(1L), -1))
         }
         for ((linePosition, line) in lines.withIndex()) {
             val item = timeline[linePosition]

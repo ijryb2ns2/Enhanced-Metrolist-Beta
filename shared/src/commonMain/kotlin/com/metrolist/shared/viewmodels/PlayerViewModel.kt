@@ -1264,12 +1264,15 @@ class PlayerViewModel(
             )
     }
 
-    fun setQueueVisible(visible: Boolean) {
+    fun setQueueVisible(
+        visible: Boolean,
+        keepLyricsVisible: Boolean = false,
+    ) {
         _uiState.value =
             _uiState.value.copy(
                 isQueueVisible = visible,
-                isLyricsVisible = if (visible) false else _uiState.value.isLyricsVisible,
-                isLyricsExpanded = if (visible) false else _uiState.value.isLyricsExpanded,
+                isLyricsVisible = if (visible && !keepLyricsVisible) false else _uiState.value.isLyricsVisible,
+                isLyricsExpanded = if (visible && !keepLyricsVisible) false else _uiState.value.isLyricsExpanded,
             )
     }
 

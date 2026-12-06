@@ -1032,7 +1032,7 @@ fun PlayerScreen(
             // The queue can sit on top of the stage now, so it takes the back press first and the
             // lyrics stay open underneath it.
             uiState.isQueueVisible -> {
-                viewModel.setQueueVisible(false)
+                viewModel.setQueueVisible(false, keepLyricsVisible = lyricsStageRequested)
             }
 
             lyricsStageRequested -> {
@@ -1396,16 +1396,7 @@ fun PlayerScreen(
                 )
 
             fun openQueueSheet() {
-                if (!useLandscapeLayout && uiState.isLyricsExpanded) {
-                    viewModel.setLyricsVisible(false)
-                }
                 queueSheetState.expandSoft()
-            }
-
-            LaunchedEffect(useLandscapeLayout, queueSheetState.isSettledExpanded) {
-                if (!useLandscapeLayout && queueSheetState.isSettledExpanded && uiState.isLyricsExpanded) {
-                    viewModel.setLyricsVisible(false)
-                }
             }
 
             LaunchedEffect(useLandscapeLayout, uiState.isLyricsExpanded) {
@@ -1955,7 +1946,7 @@ fun PlayerScreen(
                                             null
                                         },
                                     videoModeActive = isVideoModeActive,
-                                    onOpenQueue = { viewModel.setQueueVisible(true) },
+                                    onOpenQueue = { viewModel.setQueueVisible(true, keepLyricsVisible = true) },
                                     onNavigateToArtist = onNavigateToArtist,
                                     displaySong = displaySong,
                                     crossfadeNextArtworkUrl = crossfadeNextArtworkUrl,
@@ -1978,54 +1969,33 @@ fun PlayerScreen(
                                     artworkLuminance = stageArtworkLuminance,
                                     washColors = gradientColors,
                                     onShowAutoMixEditor = { showAutoMixEditor = true },
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                                // The queue covers the lyrics in place (Apple style): the stage's
-                                // own queue button toggles it and the list slides over the words, so
-                                // there is no need to leave the expanded lyrics to see what is next.
-                                AnimatedVisibility(
-                                    visible = uiState.isQueueVisible,
-                                    enter =
-                                        fadeIn(tween(durationMillis = 180)) +
-                                            slideInVertically(tween(durationMillis = 240)) { it / 6 },
-                                    exit =
-                                        fadeOut(tween(durationMillis = 160)) +
-                                            slideOutVertically(tween(durationMillis = 220)) { it / 6 },
-                                    modifier = Modifier.fillMaxSize(),
-                                ) {
-                                    // QueueScreen paints no background of its own (its Scaffold is
-                                    // transparent), so the overlay needs an opaque sheet behind it.
-                                    Surface(
-                                        modifier = Modifier.fillMaxSize(),
-                                        color = MaterialTheme.colorScheme.surface,
-                                        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                                    ) {
+                                    queueContent = { queueModifier ->
                                         QueueScreen(
-                                            onClose = { viewModel.setQueueVisible(false) },
+                                            onClose = { viewModel.setQueueVisible(false, keepLyricsVisible = true) },
                                             onShowSleepTimer = { showSleepTimerDialog = true },
-                                            // Leaving for another page also drops the overlay, so the
-                                            // stage is back to the lyrics when the player reopens.
                                             onNavigateToAlbum = { albumId ->
-                                                viewModel.setQueueVisible(false)
+                                                viewModel.setQueueVisible(false, keepLyricsVisible = true)
                                                 onNavigateToAlbum(albumId)
                                             },
                                             onNavigateToArtist = { artistId ->
-                                                viewModel.setQueueVisible(false)
+                                                viewModel.setQueueVisible(false, keepLyricsVisible = true)
                                                 onNavigateToArtist(artistId)
                                             },
                                             onNavigateToListenTogether = {
-                                                viewModel.setQueueVisible(false)
+                                                viewModel.setQueueVisible(false, keepLyricsVisible = true)
                                                 onNavigateToListenTogether()
                                             },
                                             onAutoMixClick = { showAutoMixEditor = true },
-                                            modifier = Modifier.fillMaxSize(),
+                                            modifier = queueModifier,
                                             viewModel = viewModel,
                                             session = queueSession,
                                             backHandlerEnabled = isPlayerBackHandlerEnabled && uiState.isQueueVisible,
                                             handleDismissalBack = false,
+                                            showBottomToolbar = false,
                                         )
-                                    }
-                                }
+                                    },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
                             }
                         } else if (isFullscreen) {
                             FullscreenPlayerContent(

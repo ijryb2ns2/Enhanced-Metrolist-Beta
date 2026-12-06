@@ -7,6 +7,7 @@ package com.metrolist.shared.ui.components.sliders
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -74,6 +75,7 @@ fun PlaybackProgressSlider(
     valueProvider: () -> Float = { value },
     minimumTrackThicknessDp: Float = 2f,
     drawLinearThumb: Boolean = false,
+    expandLinearOnDrag: Boolean = false,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
 
@@ -166,7 +168,8 @@ fun PlaybackProgressSlider(
         return
     }
 
-    val trackThickness = trackThicknessDp.coerceIn(minimumTrackThicknessDp.coerceIn(1f, 10f), 10f).dp
+    val clampedThicknessDp = trackThicknessDp.coerceIn(minimumTrackThicknessDp.coerceIn(1f, 12f), 12f)
+    val trackThickness = clampedThicknessDp.dp
     val dragging by interactionSource.collectIsDraggedAsState()
     val activeColor = if (enabled) colors.activeTrackColor else colors.disabledActiveTrackColor
     val inactiveColor = activeColor.copy(alpha = activeColor.alpha * (77f / 255f))
@@ -256,29 +259,49 @@ fun PlaybackProgressSlider(
                 }
 
                 else -> {
-                    Canvas(Modifier.fillMaxWidth().height(trackThickness)) {
-                        val playedX = size.width * state.value
-                        val bufferedX = size.width * (bufferedFraction.takeIf { it.isFinite() } ?: state.value).coerceIn(state.value, 1f)
-                        val strokeWidth = trackThickness.toPx()
+                    val linearThicknessDp by animateFloatAsState(
+                        targetValue =
+                            if (expandLinearOnDrag && dragging) {
+                                (clampedThicknessDp + 2.5f).coerceAtMost(12f)
+                            } else {
+                                clampedThicknessDp
+                            },
+                        animationSpec = if (animate) tween(durationMillis = 140) else snap(),
+                        label = "linearTrackThickness",
+                    )
+                    val containerHeight = if (expandLinearOnDrag) (clampedThicknessDp + 2.5f).coerceAtMost(12f).dp else trackThickness
+                    Canvas(Modifier.fillMaxWidth().height(containerHeight)) {
+                        val strokeWidth = linearThicknessDp.dp.toPx()
+                        val capRadius = strokeWidth / 2f
+                        val startX = capRadius.coerceAtMost(size.width / 2f)
+                        val endX = (size.width - capRadius).coerceAtLeast(startX)
+                        val span = (endX - startX).coerceAtLeast(0f)
+                        val clampedValue = state.value.coerceIn(0f, 1f)
+                        val bufferedValue =
+                            (bufferedFraction.takeIf { it.isFinite() } ?: clampedValue).coerceIn(clampedValue, 1f)
+                        val playedX = startX + span * clampedValue
+                        val bufferedX = startX + span * bufferedValue
                         scale(scaleX = if (layoutDirection == LayoutDirection.Rtl) -1f else 1f, scaleY = 1f) {
-                            drawLine(inactiveColor, Offset(0f, center.y), Offset(size.width, center.y), strokeWidth, StrokeCap.Round)
+                            drawLine(inactiveColor, Offset(startX, center.y), Offset(endX, center.y), strokeWidth, StrokeCap.Round)
                             if (bufferedX > playedX) {
                                 drawLine(
-                                    activeColor.copy(alpha = activeColor.alpha * 0.38f),
-                                    Offset(0f, center.y),
+                                    activeColor.copy(alpha = activeColor.alpha * 0.32f),
+                                    Offset(startX, center.y),
                                     Offset(bufferedX, center.y),
                                     strokeWidth,
                                     StrokeCap.Round,
                                 )
                             }
-                            drawLine(activeColor, Offset(0f, center.y), Offset(playedX, center.y), strokeWidth, StrokeCap.Round)
+                            if (clampedValue > 0f || !drawLinearThumb) {
+                                drawLine(activeColor, Offset(startX, center.y), Offset(playedX, center.y), strokeWidth, StrokeCap.Round)
+                            }
                         }
                         if (showThumb && drawLinearThumb) {
-                            val fraction = if (layoutDirection == LayoutDirection.Rtl) 1f - state.value else state.value
+                            val fraction = if (layoutDirection == LayoutDirection.Rtl) 1f - clampedValue else clampedValue
                             drawCircle(
                                 color = if (enabled) colors.thumbColor else colors.disabledThumbColor,
-                                radius = 3.dp.toPx(),
-                                center = Offset(size.width * fraction, center.y),
+                                radius = maxOf(3.dp.toPx(), capRadius),
+                                center = Offset(startX + span * fraction, center.y),
                             )
                         }
                     }
