@@ -3148,6 +3148,7 @@ fun PlayerScreen(
                                                         showLoadingIndicator = !hasVisibleVideoTransitionIndicator,
                                                         playText = stringResource(Res.string.play),
                                                         pauseText = stringResource(Res.string.pause),
+                                                        plainGlyphs = true,
                                                         onSkipPrevious = {
                                                             Logger.d("Haptics", "Trigger PlayerScreen previous click")
                                                             hapticManager.perform(HapticEvent.PRESS)

@@ -17,6 +17,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragEvents
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -78,6 +79,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -87,6 +89,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
@@ -463,13 +466,29 @@ fun <T> AdaptiveNavigationScaffold(
                     if (topPillBar) {
                         val autoHidePill = Settings.shared.hideTopPillBar
                         var pillVisible by remember { mutableStateOf(!Settings.shared.hideTopPillBar) }
+                        var pillDragSum by remember { mutableFloatStateOf(0f) }
+                        val pillHideDragPx = with(density) { -24.dp.toPx() }
                         LaunchedEffect(autoHidePill) { pillVisible = !autoHidePill }
                         Box(Modifier.align(Alignment.TopCenter)) {
                             PillBarVisibility(visible = pillVisible) {
                                 Box(
                                     Modifier
                                         .windowInsetsPadding(WindowInsets.statusBars)
-                                        .padding(top = 8.dp),
+                                        .padding(top = 8.dp)
+                                        .pointerInput(Unit) {
+                                            // Flick the bar upward to stow it right away; the bare
+                                            // top edge tap brings it back.
+                                            detectVerticalDragEvents(
+                                                onDragEnd = { pillDragSum = 0f },
+                                                onDragCancel = { pillDragSum = 0f },
+                                            ) { delta ->
+                                                pillDragSum += delta
+                                                if (pillDragSum < pillHideDragPx) {
+                                                    pillVisible = false
+                                                    pillDragSum = 0f
+                                                }
+                                            }
+                                        },
                                 ) {
                                     TopPillNavigation(
                                         items = visibleItems,
@@ -483,7 +502,7 @@ fun <T> AdaptiveNavigationScaffold(
                                 }
                             }
                         }
-                        if (autoHidePill && !pillVisible) {
+                        if (!pillVisible) {
                             // Re-trigger: tapping the bare top edge brings the bar back.
                             Box(
                                 Modifier

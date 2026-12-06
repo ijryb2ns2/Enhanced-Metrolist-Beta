@@ -636,6 +636,7 @@ private fun FullscreenControlsOverlay(
                             isLoading = isPlaybackLoading && contentActive,
                             playText = stringResource(Res.string.play),
                             pauseText = stringResource(Res.string.pause),
+                            plainGlyphs = true,
                             onSkipPrevious = onSkipPrevious,
                             onTogglePlay = onTogglePlay,
                             onSkipNext = onSkipNext,

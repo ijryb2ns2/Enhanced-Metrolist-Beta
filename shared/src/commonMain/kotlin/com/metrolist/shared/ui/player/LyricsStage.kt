@@ -681,6 +681,7 @@ internal fun LyricsStageScreen(
                             isLoading = isPlaybackLoading,
                             playText = stringResource(Res.string.play),
                             pauseText = stringResource(Res.string.pause),
+                            plainGlyphs = true,
                             onSkipPrevious = if (canControlPlayback) viewModel::previous else null,
                             onTogglePlay = { if (canControlPlayback) viewModel.togglePlayPause() },
                             onSkipNext = if (canControlPlayback) viewModel::next else null,
