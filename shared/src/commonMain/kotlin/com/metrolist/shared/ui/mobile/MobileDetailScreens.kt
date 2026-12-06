@@ -7,14 +7,17 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -103,7 +106,9 @@ import com.metrolist.shared.ui.components.PopupVisibility
 import com.metrolist.shared.ui.components.SongSelectionControls
 import com.metrolist.shared.ui.components.SongSwipeActions
 import com.metrolist.shared.ui.icons.MetrolistIcons
+import com.metrolist.shared.ui.navigation.AdaptiveWidthBreakpoint
 import com.metrolist.shared.ui.navigation.navigationPopupSource
+import com.metrolist.shared.ui.navigation.widthBreakpoint
 import com.metrolist.shared.ui.playback.PlaybackController
 import com.metrolist.shared.ui.playback.listState
 import com.metrolist.shared.ui.screens.AboutArtistContent
@@ -515,40 +520,62 @@ internal fun MobileArtistScreen(
             modifier = modifier.fillMaxSize(),
         )
         if (previewPhase != 0) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(Color.Black)
-                    .graphicsLayer { alpha = previewAlpha },
-            ) {
-                MobileMusicVideoSurface(
-                    modifier = Modifier.fillMaxSize(),
-                    cornerRadius = 0.dp,
-                    fillContainer = true,
-                    showControls = false,
-                    onFullscreenClick = null,
-                )
-                IconButton(
-                    onClick = { previewMuted = !previewMuted },
-                    modifier =
-                        Modifier
-                            .align(Alignment.TopStart)
-                            .windowInsetsPadding(WindowInsets.statusBars)
-                            .padding(8.dp)
-                            .size(44.dp),
-                    shapes = IconButtonDefaults.shapes(),
+            BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { alpha = previewAlpha }) {
+                // Phones get an edge-to-edge cinema; tablets/landscape get a centred 16:9 rounded card over a dim scrim.
+                val introCompact = maxWidth.widthBreakpoint < AdaptiveWidthBreakpoint.MEDIUM
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(if (introCompact) Color.Black else Color.Black.copy(alpha = 0.78f)),
                 ) {
-                    Icon(
-                        imageVector =
-                            if (previewMuted) {
-                                MetrolistIcons.AutoMirrored.Filled.VolumeOff
-                            } else {
-                                MetrolistIcons.AutoMirrored.Filled.VolumeUp
-                            },
-                        contentDescription = stringResource(if (previewMuted) Res.string.unmute else Res.string.mute),
-                        tint = Color.White,
-                        modifier = Modifier.size(24.dp),
-                    )
+                    if (introCompact) {
+                        MobileMusicVideoSurface(
+                            modifier = Modifier.fillMaxSize(),
+                            cornerRadius = 0.dp,
+                            fillContainer = true,
+                            showControls = false,
+                            onFullscreenClick = null,
+                        )
+                    } else {
+                        Box(
+                            Modifier
+                                .align(Alignment.Center)
+                                .widthIn(max = 920.dp)
+                                .fillMaxWidth()
+                                .padding(horizontal = 40.dp)
+                                .aspectRatio(16f / 9f),
+                        ) {
+                            MobileMusicVideoSurface(
+                                modifier = Modifier.fillMaxSize(),
+                                cornerRadius = 24.dp,
+                                fillContainer = true,
+                                showControls = false,
+                                onFullscreenClick = null,
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = { previewMuted = !previewMuted },
+                        modifier =
+                            Modifier
+                                .align(Alignment.TopStart)
+                                .windowInsetsPadding(WindowInsets.statusBars)
+                                .padding(8.dp)
+                                .size(44.dp),
+                        shapes = IconButtonDefaults.shapes(),
+                    ) {
+                        Icon(
+                            imageVector =
+                                if (previewMuted) {
+                                    MetrolistIcons.AutoMirrored.Filled.VolumeOff
+                                } else {
+                                    MetrolistIcons.AutoMirrored.Filled.VolumeUp
+                                },
+                            contentDescription = stringResource(if (previewMuted) Res.string.unmute else Res.string.mute),
+                            tint = Color.White,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
                 }
             }
         }
