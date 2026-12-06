@@ -3655,29 +3655,18 @@ private fun SongItem.toTransitionSongUiModel(
 
 private const val LYRICS_STAGE_HOLD_MS = 900L
 
-/** Static-album-art stand-in for the animated cover: centred, slowly breathing poster crop. */
+/** Static-album-art stand-in for the animated cover: the plain album cover, full-bleed. */
 @Composable
 private fun StageStaticCover(
     url: String,
     modifier: Modifier,
 ) {
-    val breathing = rememberInfiniteTransition(label = "StageStaticCover")
-    val scale by breathing.animateFloat(
-        initialValue = 1.0f,
-        targetValue = 1.06f,
-        animationSpec = infiniteRepeatable(tween(durationMillis = 24000, easing = LinearEasing), RepeatMode.Reverse),
-        label = "StageStaticCoverScale",
-    )
     AsyncImage(
         url = url,
         contentDescription = null,
         contentScale = ContentScale.Crop,
         alignment = Alignment.Center,
         smartCrop = false,
-        modifier =
-            modifier.graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            },
+        modifier = modifier,
     )
 }
