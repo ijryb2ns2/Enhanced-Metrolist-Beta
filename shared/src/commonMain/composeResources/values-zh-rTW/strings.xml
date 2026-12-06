@@ -786,6 +786,7 @@
     <string name="switch_to_audio">切換成音訊</string>
     <string name="switch_to_video">切換成影片</string>
     <string name="automix">自動混音（AutoMix）</string>
+    <string name="mixing">混音中</string>
     <string name="automix_desc">自動偵測混音區並套用 DJ 音量曲線、低頻切換 EQ 與濾波過渡效果</string>
     <string name="automix_preset">混音風格</string>
     <string name="automix_bars">混音小節長度</string>

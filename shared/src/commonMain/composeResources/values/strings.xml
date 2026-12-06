@@ -3148,6 +3148,7 @@
     <string name="crossfade_gapless_desc">Don\u0027t crossfade if the album is gapless</string>
     <!-- Translators: Switch label for DJ-style automatic song mixing in Playback > Sound settings. -->
     <string name="automix">AutoMix</string>
+    <string name="mixing">Mixing</string>
     <!-- Translators: Supporting text beneath the AutoMix switch in Playback > Sound settings. -->
     <string name="automix_desc">Beat-aware DJ transitions with automatic mix zone detection, volume curves, bass swap EQ, and filter effects</string>
     <!-- Translators: Label for the default AutoMix preset style option. -->

@@ -208,6 +208,8 @@ fun FullscreenPlayerContent(
         val playerSession = LocalPlayerSession.current
         val sessionVolume = playerSession?.volume?.collectAsState()
         val sessionVolumeValue = sessionVolume?.value
+        val autoMixingState = playerSession?.isAutoMixTransitioning?.collectAsState()
+        val isAutoMixing = autoMixingState?.value == true
         Row(
             modifier = Modifier.fillMaxSize(),
             verticalAlignment = Alignment.CenterVertically,
@@ -275,6 +277,7 @@ fun FullscreenPlayerContent(
                         volume = sessionVolumeValue,
                         onVolumeChange = { playerSession?.setVolume(it) },
                         fabAccent = washColors.firstOrNull(),
+                        isAutoMixing = isAutoMixing,
                         onTogglePlay = viewModel::togglePlayPause,
                         onSkipNext = viewModel::next,
                         onSkipPrevious = viewModel::previous,
@@ -384,6 +387,7 @@ private fun FullscreenControlsOverlay(
     volume: Float? = null,
     onVolumeChange: (Float) -> Unit = {},
     fabAccent: Color? = null,
+    isAutoMixing: Boolean = false,
     onTogglePlay: () -> Unit,
     onSkipNext: () -> Unit,
     onSkipPrevious: () -> Unit,
@@ -579,16 +583,40 @@ private fun FullscreenControlsOverlay(
                         verticalAlignment = Alignment.Bottom,
                     ) {
                         Text(
-                            text = "${formatDuration(currentSecond * 1_000L)} /\u00a0${formatDuration(duration)}",
+                            text = formatDuration(currentSecond * 1_000L),
                             style = MaterialTheme.typography.labelLarge,
                             color = Color.White.copy(alpha = 0.8f),
                             modifier = Modifier.padding(bottom = 4.dp),
                         )
-
+                        if (isAutoMixing) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(bottom = 4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = MetrolistIcons.Outlined.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = Color.White.copy(alpha = 0.9f),
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = stringResource(Res.string.mixing),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Color.White.copy(alpha = 0.9f),
+                                )
+                            }
+                        }
                         Row(
+                            verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.padding(bottom = 4.dp),
                         ) {
+                            Text(
+                                text = "-${formatDuration((duration - currentSecond * 1_000L).coerceAtLeast(0L))}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White.copy(alpha = 0.8f),
+                            )
                             if (platform.supportsPictureInPicture) {
                                 IconButton(
                                     onClick = { platform.enterPictureInPicture(isPlaying = isPlaying, hasVideo = showVideoSurface) },

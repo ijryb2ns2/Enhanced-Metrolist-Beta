@@ -319,7 +319,13 @@ class MusicPlayer internal constructor(
     private var audioTapInstalled = false
     private var audioTapGain = MutableStateFlow(1f)
     private var audioTapAutoMixDsp = MutableStateFlow(AutoMixDeckDspState.BYPASS)
+    private val _autoMixTransitioning = MutableStateFlow(false)
+    internal val autoMixTransitioning: StateFlow<Boolean> = _autoMixTransitioning.asStateFlow()
     private var activeAutoMixPlan: AutoMixPlan? = null
+        set(value) {
+            field = value
+            _autoMixTransitioning.value = value != null
+        }
     private var previewAutoMixConfig: AutoMixTransitionConfig? = null
     private var previewPlan: AutoMixPlan? = null
     private var previewLeadInMs: Long = 0L

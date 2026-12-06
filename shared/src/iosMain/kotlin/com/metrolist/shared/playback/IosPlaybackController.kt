@@ -160,6 +160,7 @@ internal class IosPlaybackController(
     override val supportsVideoPlayback = true
     override val supportsCasting = false
     override val autoMixPreviewProgress: StateFlow<Float?> get() = player.autoMixPreviewProgress
+    override val isAutoMixTransitioning: StateFlow<Boolean> get() = player.autoMixTransitioning
     private val _autoMixPreviewLoading = MutableStateFlow(false)
     override val autoMixPreviewLoading: StateFlow<Boolean> get() = _autoMixPreviewLoading
     private val _videoModeError = MutableStateFlow<String?>(null)
