@@ -40,7 +40,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -190,11 +189,13 @@ fun AlbumContent(
         }
 
     val showPlayback = displayedSongs.isNotEmpty()
-    var titleBottom by remember(album.id) { mutableFloatStateOf(Float.POSITIVE_INFINITY) }
-    var listTop by remember { mutableFloatStateOf(0f) }
     val headerIndex = if (header != null) 1 else 0
     val showCollapsedTitle by remember(album.id, activeListState, headerIndex) {
-        derivedStateOf { activeListState.firstVisibleItemIndex > headerIndex || titleBottom <= listTop }
+        derivedStateOf {
+            val visibleItem = activeListState.firstVisibleItemIndex
+            visibleItem > headerIndex ||
+                (visibleItem == headerIndex && activeListState.firstVisibleItemScrollOffset > 48)
+        }
     }
 
     val unfold = rememberCollectionUnfold(album.id)
@@ -206,6 +207,7 @@ fun AlbumContent(
         CollectionHeaderNavigation(
             if (isSearchOpen) toggleSearch else onBackClick,
             onMoreOptions,
+            chromeAutoHide = !isDesktop,
             title = {
                 Box(Modifier.fillMaxWidth()) {
                     AnimatedVisibility(
@@ -451,7 +453,7 @@ fun AlbumContent(
                     Box(modifier = Modifier.fillMaxSize()) {
                         DragScrollableColumn(
                             state = activeListState,
-                            modifier = Modifier.fillMaxSize().onGloballyPositioned { listTop = it.positionInWindow().y },
+                            modifier = Modifier.fillMaxSize(),
                             contentPadding = contentPadding,
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
@@ -479,10 +481,6 @@ fun AlbumContent(
                                     AlbumHeader(
                                         modifier = Modifier.onSecondaryClick(onMoreOptions),
                                         onArtworkPlaced = unfold.onArtworkPlaced,
-                                        titleModifier =
-                                            Modifier.onGloballyPositioned {
-                                                titleBottom = it.positionInWindow().y + it.size.height
-                                            },
                                         album = album,
                                         songs = songs,
                                         isWide = false,

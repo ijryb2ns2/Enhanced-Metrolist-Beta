@@ -146,6 +146,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.stringResource
 import kotlin.time.TimeSource
 
+private const val DETAIL_LOADING_SPINNER_DELAY_MS = 400L
+
 @Composable
 internal fun MobileAlbumScreen(
     albumId: String,
@@ -183,9 +185,24 @@ internal fun MobileAlbumScreen(
         if (loader.failed && albumPage != null) onSwipeFeedback(errorText)
     }
 
+    // A cached page should open straight into the entrance animation; only a genuinely slow
+    // fetch earns the spinner, and only after a short grace period.
+    var slowLoadSpinner by remember { mutableStateOf(false) }
+    LaunchedEffect(isLoading, albumPage == null) {
+        slowLoadSpinner = false
+        if (isLoading && albumPage == null) {
+            delay(DETAIL_LOADING_SPINNER_DELAY_MS)
+            slowLoadSpinner = isLoading && albumPage == null
+        }
+    }
+
     when {
         isLoading && albumPage == null -> {
-            LoadingScreen(modifier.fillMaxSize())
+            if (slowLoadSpinner) {
+                LoadingScreen(modifier.fillMaxSize())
+            } else {
+                Box(modifier.fillMaxSize())
+            }
         }
 
         albumPage == null -> {
@@ -780,9 +797,24 @@ internal fun MobilePlaylistScreen(
         if (selectionQuery.isNotBlank()) loadRemaining()
     }
 
+    // A cached playlist should open straight into the entrance animation; the spinner only
+    // appears once a fetch proves genuinely slow, and reloads never blank the page.
+    var slowLoadSpinner by remember { mutableStateOf(false) }
+    LaunchedEffect(isLoading, playlistData == null) {
+        slowLoadSpinner = false
+        if (isLoading && playlistData == null) {
+            delay(DETAIL_LOADING_SPINNER_DELAY_MS)
+            slowLoadSpinner = isLoading && playlistData == null
+        }
+    }
+
     when {
-        isLoading -> {
-            LoadingScreen(modifier.fillMaxSize())
+        isLoading && playlistData == null -> {
+            if (slowLoadSpinner) {
+                LoadingScreen(modifier.fillMaxSize())
+            } else {
+                Box(modifier.fillMaxSize())
+            }
         }
 
         loadError != null || playlistData == null -> {

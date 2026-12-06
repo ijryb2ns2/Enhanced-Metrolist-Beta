@@ -44,7 +44,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextOverflow
@@ -282,11 +281,13 @@ fun PlaylistContent(
     val showPlayback = displayedSongs.isNotEmpty()
     val onAddToLibrary = onFavorite.takeUnless { playlist?.isEditable == true || playlist?.isLocal == true }
     val layoutDirection = LocalLayoutDirection.current
-    var titleBottom by remember(playlist?.id) { mutableFloatStateOf(Float.POSITIVE_INFINITY) }
-    var listTop by remember { mutableFloatStateOf(0f) }
     val headerIndex = if (header != null) 1 else 0
     val showCollapsedTitle by remember(playlist?.id, activeListState, headerIndex) {
-        derivedStateOf { activeListState.firstVisibleItemIndex > headerIndex || titleBottom <= listTop }
+        derivedStateOf {
+            val visibleItem = activeListState.firstVisibleItemIndex
+            visibleItem > headerIndex ||
+                (visibleItem == headerIndex && activeListState.firstVisibleItemScrollOffset > 48)
+        }
     }
 
     val unfold = rememberCollectionUnfold(playlist?.id)
@@ -297,6 +298,7 @@ fun PlaylistContent(
         CollectionHeaderNavigation(
             if (isSearchOpen) toggleSearch else onBackClick,
             onMoreOptions,
+            chromeAutoHide = !isDesktop,
             title = {
                 Box(Modifier.fillMaxWidth()) {
                     AnimatedVisibility(
@@ -601,7 +603,6 @@ fun PlaylistContent(
                             modifier =
                                 Modifier
                                     .fillMaxSize()
-                                    .onGloballyPositioned { listTop = it.positionInWindow().y }
                                     .desktopArrowScroll(
                                         activeListState,
                                         enabled = reorderableState?.isAnyItemDragging != true,
@@ -638,11 +639,6 @@ fun PlaylistContent(
                                             onArtworkPlaced = unfold.onArtworkPlaced,
                                             modifier = Modifier.onSecondaryClick(onMoreOptions),
                                             playlist = headerPlaylist,
-                                            titleModifier =
-                                                Modifier.onGloballyPositioned {
-                                                    titleBottom =
-                                                        it.positionInWindow().y + it.size.height
-                                                },
                                             onEdit = onEdit,
                                             cover = cover,
                                             previewThumbnail = previewThumbnail,
