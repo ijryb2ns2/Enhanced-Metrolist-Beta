@@ -16,6 +16,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -34,11 +35,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -364,7 +367,15 @@ fun <T> AdaptiveNavigationScaffold(
             )
     val floatingBar = floatingNavigation && navigationSuiteType.isNavigationBar
     val slimBar = !floatingBar && navigationSuiteType.isShortNavigationBar
-    val customNavigation = desktopRail || floatingBar || slimBar
+    // Touch tablets (iPad/Android tablets) get an Apple-style floating top pill instead of a left rail.
+    val topPillBar =
+        layout.formFactor == AdaptiveFormFactor.TOUCH &&
+            (
+                navigationSuiteType == NavigationSuiteType.WideNavigationRailCollapsed ||
+                    navigationSuiteType == NavigationSuiteType.WideNavigationRailExpanded
+            ) &&
+            !isEditing
+    val customNavigation = desktopRail || floatingBar || slimBar || topPillBar
     val density = LocalDensity.current
 
     // Keep the screen under one lookahead parent when navigation preferences or window size change.
@@ -408,7 +419,12 @@ fun <T> AdaptiveNavigationScaffold(
                             },
                         ),
                 ) {
-                    Box(Modifier.fillMaxSize().then(if (floatingBar || slimBar) Modifier.clipToBounds() else Modifier)) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .then(if (topPillBar) Modifier.padding(top = 56.dp) else Modifier)
+                            .then(if (floatingBar || slimBar) Modifier.clipToBounds() else Modifier),
+                    ) {
                         // Custom navigation layouts use the same content color as a Material surface.
                         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface, content = content)
                     }
@@ -431,6 +447,21 @@ fun <T> AdaptiveNavigationScaffold(
                             )
                         }
                     }
+                    if (topPillBar) {
+                        Box(
+                            Modifier
+                                .align(Alignment.TopCenter)
+                                .windowInsetsPadding(WindowInsets.statusBars)
+                                .padding(top = 8.dp),
+                        ) {
+                            TopPillNavigation(
+                                items = visibleItems,
+                                selectedKey = selectedKey,
+                                onSelect = onSelect,
+                                itemModifier = itemModifier,
+                            )
+                        }
+                    }
                 }
                 if (slimBar) {
                     SlimNavigationBar(
@@ -443,6 +474,49 @@ fun <T> AdaptiveNavigationScaffold(
                         navigationSuiteType = navigationSuiteType,
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+@Composable
+private fun <T> TopPillNavigation(
+    items: List<AdaptiveNavigationItem<T>>,
+    selectedKey: T?,
+    onSelect: (T) -> Unit,
+    itemModifier: @Composable (T) -> Modifier,
+) {
+    Row(
+        modifier =
+            Modifier
+                .clip(RoundedCornerShape(50))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f))
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        items.forEach { item ->
+            val selected = item.key == selectedKey
+            val tint =
+                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+            Row(
+                modifier =
+                    itemModifier(item.key)
+                        .clip(RoundedCornerShape(50))
+                        .background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent)
+                        .clickable { onSelect(item.key) }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = if (selected) item.selectedIcon else item.icon,
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(item.label, style = MaterialTheme.typography.labelLarge, color = tint, maxLines = 1)
             }
         }
     }
