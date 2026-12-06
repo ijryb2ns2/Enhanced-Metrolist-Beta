@@ -1976,6 +1976,7 @@ fun PlayerScreen(
                         } else if (isFullscreen) {
                             FullscreenPlayerContent(
                                 canControlPlayback = !isListenTogetherGuest,
+                                onShowAutoMixEditor = { showAutoMixEditor = true },
                                 backHandlerEnabled = isPlayerBackHandlerEnabled,
                                 viewModel = viewModel,
                                 currentSong = currentSong,
