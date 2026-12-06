@@ -17,7 +17,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragEvents
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -478,10 +478,10 @@ fun <T> AdaptiveNavigationScaffold(
                                         .pointerInput(Unit) {
                                             // Flick the bar upward to stow it right away; the bare
                                             // top edge tap brings it back.
-                                            detectVerticalDragEvents(
+                                            detectVerticalDragGestures(
                                                 onDragEnd = { pillDragSum = 0f },
                                                 onDragCancel = { pillDragSum = 0f },
-                                            ) { delta ->
+                                            ) { _, delta ->
                                                 pillDragSum += delta
                                                 if (pillDragSum < pillHideDragPx) {
                                                     pillVisible = false

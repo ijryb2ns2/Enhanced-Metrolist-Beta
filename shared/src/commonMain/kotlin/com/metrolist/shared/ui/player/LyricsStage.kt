@@ -301,6 +301,10 @@ internal fun LyricsStageScreen(
                 ),
     ) {
         val density = LocalDensity.current
+        // Hoisted: the split room below sits in nested scope lambdas where the
+        // BoxWithConstraints implicit receiver is not callable.
+        val stagePaneWidth = maxWidth
+        val stagePaneHeight = maxHeight
         // iPad in landscape becomes the split lyric room: artwork plus full transport on the
         // left, one huge synced line with the following lines dimmed on the right.
         val stageSplitLayout =
@@ -571,7 +575,7 @@ internal fun LyricsStageScreen(
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         val artworkSize =
-                            (minOf(maxWidth / 2.2f, maxHeight - 330.dp)).coerceIn(150.dp, 400.dp)
+                            (minOf(stagePaneWidth / 2.2f, stagePaneHeight - 330.dp)).coerceIn(150.dp, 400.dp)
                         if (splitSong?.displayThumbnail != null) {
                             CrossfadeArtwork(
                                 animate = LocalPlayerContentActive.current,
