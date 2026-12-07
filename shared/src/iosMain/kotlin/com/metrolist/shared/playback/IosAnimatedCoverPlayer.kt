@@ -81,7 +81,9 @@ internal class IosAnimatedCoverPlayer(
                     )
                 val templateItem =
                     AVPlayerItem(asset = asset).apply {
-                        preferredForwardBufferDuration = if (isLocal) 0.5 else 1.5
+                        // Give remote HLS/MP4 animated covers enough buffer headroom to step up
+                        // quickly to their top resolution variant instead of stalling on a low rung.
+                        preferredForwardBufferDuration = if (isLocal) 0.5 else 2.5
                     }
                 AVPlayerLooper.playerLooperWithPlayer(player, templateItem)
             }

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
@@ -66,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import com.metrolist.shared.api.PlaylistNotFoundException
 import com.metrolist.shared.api.artwork.AnimatedArtworkService
 import com.metrolist.shared.api.artwork.SpotifyCanvasResolver
+import com.metrolist.shared.api.artwork.isTrustedCanvasVideoUrl
 import com.metrolist.shared.api.playlistSongs
 import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.db.cacheRemotePlaylist
@@ -917,7 +920,7 @@ internal fun MobileArtistScreen(
                 // Never apply outer graphicsLayer alpha around a UIKitView: iOS native subviews
                 // ignore parent Compose alpha while child cover layers inherit it, which left the
                 // cover invisible and exposed the opaque black host surface while buffering.
-                Box(
+                BoxWithConstraints(
                     Modifier
                         .fillMaxSize()
                         .clickable(interactionSource = null, indication = null) {
@@ -943,9 +946,38 @@ internal fun MobileArtistScreen(
                             )
                         }
                     } else {
+                        val isVerticalCanvas = isTrustedCanvasVideoUrl(heroCanvasUrlNow)
+                        val canvasFrameWidth =
+                            heroCanvasFrameWidth(
+                                containerWidth = maxWidth,
+                                containerHeight = maxHeight,
+                                isVerticalCanvas = isVerticalCanvas,
+                            )
+                        val isInsetVerticalCanvas = canvasFrameWidth < maxWidth
+                        if (isInsetVerticalCanvas) {
+                            // Vertical 9:16 Spotify Canvas loops are natively low-width mobile MP4s;
+                            // flanking them with a warm blurred album backdrop on landscape tablets
+                            // avoids stretching ~400px video 5-6x across the whole viewport.
+                            BlurredArtworkBackground(
+                                url = backdropUrl ?: coverUrl,
+                                modifier = Modifier.fillMaxSize(),
+                                blurRadiusPx = with(LocalDensity.current) { 72.dp.toPx() },
+                                scrimAlpha = 0.24f,
+                            )
+                        }
                         if (heroCanvasUrlNow != null && !heroCanvasFailed && overlayAlpha >= 0.99f) {
                             // Call the mobile expect/actual directly: this page lives outside the player
                             // sheet subtree, where LocalPlayerPlatform is never provided.
+                            val videoModifier =
+                                if (isInsetVerticalCanvas) {
+                                    Modifier
+                                        .align(Alignment.Center)
+                                        .width(canvasFrameWidth)
+                                        .fillMaxHeight()
+                                        .shadow(24.dp, clip = false)
+                                } else {
+                                    Modifier.fillMaxSize()
+                                }
                             MobileAnimatedCoverVideo(
                                 url = heroCanvasUrlNow,
                                 headers = emptyMap(),
@@ -956,7 +988,7 @@ internal fun MobileArtistScreen(
                                     heroCanvasDismissSignal?.complete(Unit)
                                 },
                                 onReadyChanged = { heroCanvasReady = it },
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = videoModifier,
                             )
                         }
                         if (canvasAudio != null && !heroCanvasFailed) {
@@ -1060,6 +1092,24 @@ internal fun MobileArtistScreen(
         }
     }
 }
+
+/**
+ * Limits the horizontal stretch of vertical 9:16 Spotify Canvas loops on wide/landscape viewports
+ * (such as iPad landscape) so ~400px mobile MP4s stay crisp instead of zooming 5-6x edge-to-edge.
+ * Portrait viewports and square/landscape covers keep full viewport width.
+ */
+internal fun heroCanvasFrameWidth(
+    containerWidth: Dp,
+    containerHeight: Dp,
+    isVerticalCanvas: Boolean,
+): Dp {
+    if (!isVerticalCanvas || containerWidth <= containerHeight || containerHeight <= 0.dp) {
+        return containerWidth
+    }
+    return (containerHeight * HERO_VERTICAL_CANVAS_MAX_ASPECT).coerceAtMost(containerWidth)
+}
+
+private const val HERO_VERTICAL_CANVAS_MAX_ASPECT = 0.68f
 
 @Composable
 private fun HeroPreviewCoverBackdrop(

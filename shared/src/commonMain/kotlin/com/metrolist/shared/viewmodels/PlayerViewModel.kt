@@ -231,11 +231,14 @@ class PlayerViewModel(
 
     private val canvasPlaybackRecovery = CanvasPlaybackRecovery()
     private val canvasPreloader = CanvasPreloader(viewModelScope, ::preloadCanvas)
+    private val _prefetchedLyrics = MutableStateFlow<PrefetchedLyricsState?>(null)
+    internal val prefetchedLyrics: StateFlow<PrefetchedLyricsState?> = _prefetchedLyrics.asStateFlow()
 
     init {
         platform.onMemoryPressure {
             gradientColorsCache.clear()
             canvasPreloader.clear()
+            _prefetchedLyrics.value = null
         }
         combine(playerConnection.currentSong, SongMetadataState.revision) { song, _ ->
             song?.let(SongMetadataState::apply)
@@ -256,6 +259,14 @@ class PlayerViewModel(
             }
 
             val preloaded = canvasPreloader.ready.value[song?.id].takeIf { Settings.shared.isAnimatedArtworkAllowedOnNetwork() }
+            val prefetched =
+                if (isNewSong && song != null) {
+                    _prefetchedLyrics.value?.takeIf {
+                        it.songId == song.id && it.requestConfigKey == lyricsProviderConfigKey()
+                    }
+                } else {
+                    null
+                }
             val isSongLiked = song?.let { SongLikeState.isLiked(it.id) } ?: false
             val previousAlbumId = _uiState.value.currentSong?.albumId
             val newAlbumId = song?.album?.id
@@ -318,18 +329,18 @@ class PlayerViewModel(
                                     },
                             )
                         },
-                    lyrics = if (isNewSong) emptyList() else _uiState.value.lyrics,
-                    lyricsAgents = if (isNewSong) emptyMap() else _uiState.value.lyricsAgents,
-                    lyricsSongwriters = if (isNewSong) emptyList() else _uiState.value.lyricsSongwriters,
-                    lyricsMeta = if (isNewSong) null else _uiState.value.lyricsMeta,
-                    rawLyrics = if (isNewSong) null else _uiState.value.rawLyrics,
-                    rawLyricsProvider = if (isNewSong) null else _uiState.value.rawLyricsProvider,
-                    lyricsUserSelected = !isNewSong && _uiState.value.lyricsUserSelected,
+                    lyrics = if (isNewSong) prefetched?.entries.orEmpty() else _uiState.value.lyrics,
+                    lyricsAgents = if (isNewSong) prefetched?.agents.orEmpty() else _uiState.value.lyricsAgents,
+                    lyricsSongwriters = if (isNewSong) prefetched?.songwriters.orEmpty() else _uiState.value.lyricsSongwriters,
+                    lyricsMeta = if (isNewSong) prefetched?.meta else _uiState.value.lyricsMeta,
+                    rawLyrics = if (isNewSong) prefetched?.rawLyrics else _uiState.value.rawLyrics,
+                    rawLyricsProvider = if (isNewSong) prefetched?.rawProvider else _uiState.value.rawLyricsProvider,
+                    lyricsUserSelected = if (isNewSong) prefetched?.isUserSelected == true else _uiState.value.lyricsUserSelected,
                     isLyricsLoading = if (isNewSong) false else _uiState.value.isLyricsLoading,
-                    lyricsProvider = if (isNewSong) null else _uiState.value.lyricsProvider,
+                    lyricsProvider = if (isNewSong) prefetched?.providerLabel else _uiState.value.lyricsProvider,
                     lyricsQueryTitle = if (isNewSong) null else _uiState.value.lyricsQueryTitle,
                     lyricsQueryArtist = if (isNewSong) null else _uiState.value.lyricsQueryArtist,
-                    lyricsOffsetMs = if (isNewSong) 0 else _uiState.value.lyricsOffsetMs,
+                    lyricsOffsetMs = if (isNewSong) prefetched?.offsetMs ?: 0 else _uiState.value.lyricsOffsetMs,
                     lyricsProviderSearch = if (isNewSong) null else _uiState.value.lyricsProviderSearch,
                     manualAiTranslationEnabled = if (isNewSong) false else _uiState.value.manualAiTranslationEnabled,
                     lyricsTranslationProgress = if (isNewSong) LyricsTranslationProgress() else _uiState.value.lyricsTranslationProgress,
@@ -1397,16 +1408,65 @@ class PlayerViewModel(
 
     fun getQueueSongs(entryKeys: Set<Long>): List<SongItem> = playerConnection.queueSongs(entryKeys)
 
+    private fun lyricsProviderConfigKey(): String =
+        "${Settings.shared.lyricsProviderOrder}\u0000${Settings.shared.lyricsEnabledProviders}\u0000" +
+            "${Settings.shared.lyricsYoutubeCaptionsEnabled}\u0000${Settings.shared.preferWordSyncedLyrics}\u0000" +
+            currentLyricsTranslationConfigKey()
+
     suspend fun prefetchLyrics(song: QueueItemUiModel) {
         try {
+            val configKey = lyricsProviderConfigKey()
+            val existing = _prefetchedLyrics.value
+            if (existing != null &&
+                existing.songId == song.id &&
+                existing.requestConfigKey == configKey &&
+                existing.entries.isNotEmpty()
+            ) {
+                return
+            }
             lyricsFetchJob?.join()
-            lyricsRepository.getLyrics(
-                videoId = song.id,
-                title = song.title,
-                artist = song.artists,
-                duration = song.duration,
-                preferVideoProviders = isLiveLyricsVideo(song.musicVideoType, song.title),
-            )
+            val prepared =
+                withContext(Dispatchers.Default) {
+                    val result =
+                        lyricsRepository.getLyrics(
+                            videoId = song.id,
+                            title = song.title,
+                            artist = song.artists,
+                            duration = song.duration,
+                            preferVideoProviders = isLiveLyricsVideo(song.musicVideoType, song.title),
+                        ) ?: return@withContext null
+                    val raw = result.lyrics
+                    val doc = raw.let(LyricsUtils::parseMlxDocument)
+                    val parsed = doc?.lines ?: LyricsUtils.parseLyrics(raw)
+                    val enriched =
+                        if (parsed.isNotEmpty()) {
+                            lyricsRepository.enrichLyricsEntries(
+                                videoId = song.id,
+                                entries = parsed,
+                                forceAiTranslation = false,
+                                allowRemoteTranslation = false,
+                            )
+                        } else {
+                            emptyList()
+                        }
+                    val offsetMs = lyricsRepository.getLyricsOffset(song.id)
+                    PrefetchedLyricsState(
+                        songId = song.id,
+                        requestConfigKey = configKey,
+                        entries = enriched,
+                        agents = doc?.agents ?: emptyMap(),
+                        songwriters = doc?.song?.songwriters.orEmpty(),
+                        meta = doc?.meta,
+                        rawLyrics = raw,
+                        rawProvider = result.provider,
+                        isUserSelected = result.isUserSelected,
+                        providerLabel = lyricsProviderLabel(result.provider, doc),
+                        offsetMs = offsetMs,
+                    )
+                }
+            if (prepared != null && _uiState.value.currentSong?.id != song.id) {
+                _prefetchedLyrics.value = prepared
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
@@ -1444,11 +1504,8 @@ class PlayerViewModel(
         isCustomQuery: Boolean = false,
         cacheOnly: Boolean = false,
     ) {
-        val requestKey =
-            "$songId\u0000$title\u0000$artist\u0000$isCustomQuery\u0000$forceAiTranslation\u0000" +
-                "${Settings.shared.lyricsProviderOrder}\u0000${Settings.shared.lyricsEnabledProviders}\u0000" +
-                "${Settings.shared.lyricsYoutubeCaptionsEnabled}\u0000${Settings.shared.preferWordSyncedLyrics}\u0000" +
-                currentLyricsTranslationConfigKey()
+        val configKey = lyricsProviderConfigKey()
+        val requestKey = "$songId\u0000$title\u0000$artist\u0000$isCustomQuery\u0000$forceAiTranslation\u0000$configKey"
         if (!skipCache && lyricsRequestKey == requestKey && (cacheOnly || !lyricsRequestCacheOnly)) return
         lyricsRequestKey = requestKey
         lyricsRequestCacheOnly = cacheOnly
@@ -1457,6 +1514,60 @@ class PlayerViewModel(
         val previousRetimeJob = retimeLyricsJob
         previousFetchJob?.cancel()
         previousRetimeJob?.cancel()
+        val prefetchedHit =
+            if (!skipCache && !isCustomQuery && !forceAiTranslation) {
+                _prefetchedLyrics.value?.takeIf {
+                    it.songId == songId && it.requestConfigKey == configKey && it.entries.isNotEmpty()
+                }
+            } else {
+                null
+            }
+        if (prefetchedHit != null) {
+            _prefetchedLyrics.value = null
+            _uiState.value =
+                _uiState.value.copy(
+                    lyrics = prefetchedHit.entries,
+                    lyricsAgents = prefetchedHit.agents,
+                    lyricsSongwriters = prefetchedHit.songwriters,
+                    lyricsMeta = prefetchedHit.meta,
+                    rawLyrics = prefetchedHit.rawLyrics,
+                    rawLyricsProvider = prefetchedHit.rawProvider,
+                    lyricsUserSelected = prefetchedHit.isUserSelected,
+                    lyricsProvider = prefetchedHit.providerLabel,
+                    lyricsOffsetMs = prefetchedHit.offsetMs,
+                    isLyricsLoading = false,
+                    lyricsQueryTitle = title,
+                    lyricsQueryArtist = artist,
+                    manualAiTranslationEnabled = false,
+                    lyricsTranslationProgress = LyricsTranslationProgress(),
+                    mvLyricsRetimed = false,
+                )
+            if (cacheOnly) return
+            lyricsFetchJob =
+                viewModelScope.launch {
+                    previousFetchJob?.join()
+                    previousRetimeJob?.join()
+                    // Defer optional post-handoff enrichment slightly so AutoMix audio settles uncontended.
+                    delay(AUTOMIX_POST_HANDOFF_ENRICH_DELAY_MS)
+                    if (!isCurrentLyricsRequest(songId, requestId)) return@launch
+                    if (prefetchedHit.songwriters.isEmpty()) {
+                        launch {
+                            val ytWriters = lyricsRepository.getSongwriters(songId)
+                            if (isCurrentLyricsRequest(songId, requestId) && ytWriters.isNotEmpty()) {
+                                _uiState.value = _uiState.value.copy(lyricsSongwriters = ytWriters)
+                            }
+                        }
+                    }
+                    val enriched = enrichLyrics(songId, prefetchedHit.entries, requestId, forceAiTranslation = false)
+                    if (isCurrentLyricsRequest(songId, requestId) &&
+                        enriched != prefetchedHit.entries &&
+                        !_uiState.value.mvLyricsRetimed
+                    ) {
+                        _uiState.value = _uiState.value.copy(lyrics = enriched)
+                    }
+                }
+            return
+        }
         _uiState.value =
             _uiState.value.copy(
                 lyricsQueryTitle = title,
@@ -2342,3 +2453,46 @@ internal fun updateQueueFlags(
     }
     return updated ?: items
 }
+
+internal data class PrefetchedLyricsState(
+    val songId: String,
+    val requestConfigKey: String,
+    val entries: List<LyricsEntry>,
+    val agents: Map<String, AgentInfo>,
+    val songwriters: List<String>,
+    val meta: MlxMeta?,
+    val rawLyrics: String?,
+    val rawProvider: String?,
+    val isUserSelected: Boolean,
+    val providerLabel: String?,
+    val offsetMs: Int,
+)
+
+/**
+ * Decides when to pre-warm the upcoming track's lyrics, artwork backdrop, and metadata ahead of
+ * track change / AutoMix so the handoff animates smoothly without triggering heavy IO mid-crossfade.
+ */
+internal fun shouldPrefetchNextTrackLyrics(
+    positionMs: Long,
+    durationMs: Long,
+    autoMixWindowStartMs: Long?,
+    autoMixEnabled: Boolean,
+): Boolean {
+    if (positionMs < 0L) return false
+    if (autoMixWindowStartMs != null && autoMixWindowStartMs > 0L) {
+        val leadTrigger = (autoMixWindowStartMs - AUTOMIX_PREFETCH_LEAD_MS).coerceAtLeast(0L)
+        if (positionMs >= leadTrigger) return true
+    }
+    if (durationMs > 0L) {
+        val tailTrigger = (durationMs - TRACK_END_PREFETCH_LEAD_MS).coerceAtLeast(0L)
+        if (positionMs >= tailTrigger) return true
+    }
+    val threshold = if (autoMixEnabled) AUTOMIX_EARLY_PREFETCH_MS else STANDARD_PREFETCH_MS
+    return positionMs >= threshold
+}
+
+private const val AUTOMIX_PREFETCH_LEAD_MS = 35_000L
+private const val TRACK_END_PREFETCH_LEAD_MS = 40_000L
+private const val AUTOMIX_EARLY_PREFETCH_MS = 12_000L
+private const val STANDARD_PREFETCH_MS = 30_000L
+private const val AUTOMIX_POST_HANDOFF_ENRICH_DELAY_MS = 1_200L

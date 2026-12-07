@@ -8,6 +8,7 @@
 package com.metrolist.shared.ui.player
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
@@ -85,6 +86,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -123,6 +125,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.SingletonImageLoader
+import coil3.compose.LocalPlatformContext
 import com.metrolist.shared.api.lyrics.LyricsUtils
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.action_like
@@ -161,10 +165,13 @@ import com.metrolist.shared.playback.LocalPlayerSession
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.LocalIsTv
 import com.metrolist.shared.ui.components.AlertDialog
+import com.metrolist.shared.ui.components.AutoMixNextArtworkOverlay
 import com.metrolist.shared.ui.components.BlurredArtworkBackground
 import com.metrolist.shared.ui.components.CrossfadeArtwork
 import com.metrolist.shared.ui.components.FloatingVocalControlPill
 import com.metrolist.shared.ui.components.PlayerPrimaryControls
+import com.metrolist.shared.ui.components.artworkBackdropRequest
+import com.metrolist.shared.ui.components.autoMixNextMetadata
 import com.metrolist.shared.ui.components.cyclingGlowEdge
 import com.metrolist.shared.ui.components.lyrics.LYRICS_FORCED_SCROLL_MS
 import com.metrolist.shared.ui.components.lyrics.LyPlusScrollEasing
@@ -272,6 +279,43 @@ internal fun LyricsStageScreen(
     val playerSession = LocalPlayerSession.current
     val isAutoMixing by
         playerSession?.isAutoMixTransitioning?.collectWhilePlayerActive() ?: remember { mutableStateOf(false) }
+    val autoMixHandoff = rememberAutoMixMetadataHandoff(stageUiState)
+    val handoffEase = FastOutSlowInEasing.transform(autoMixHandoff.incomingAlpha.coerceIn(0f, 1f))
+    val prefetchedLyrics by viewModel.prefetchedLyrics.collectWhilePlayerActive()
+    val nextStageSong = stageUiState.autoMixNextMetadata()
+    val stagePlatformContext = LocalPlatformContext.current
+    LaunchedEffect(nextStageSong?.thumbnail, stagePlatformContext) {
+        val nextUrl = nextStageSong?.thumbnail?.takeIf(String::isNotBlank) ?: return@LaunchedEffect
+        runCatching {
+            SingletonImageLoader
+                .get(stagePlatformContext)
+                .execute(artworkBackdropRequest(stagePlatformContext, nextUrl))
+        }
+    }
+    var latchedIncomingSongId by remember { mutableStateOf<String?>(null) }
+    var latchedIncomingLyrics by remember { mutableStateOf<List<LyricsEntry>>(emptyList()) }
+    LaunchedEffect(autoMixHandoff.incomingSongId, prefetchedLyrics, stageUiState.currentSong?.id) {
+        val incomingId = autoMixHandoff.incomingSongId
+        if (incomingId == null || incomingId == stageUiState.currentSong?.id) {
+            if (autoMixHandoff.incomingAlpha <= 0.004f) {
+                latchedIncomingSongId = null
+                latchedIncomingLyrics = emptyList()
+            }
+        } else {
+            if (latchedIncomingSongId != incomingId) {
+                latchedIncomingSongId = incomingId
+                latchedIncomingLyrics = emptyList()
+            }
+            val matched = prefetchedLyrics?.takeIf { it.songId == incomingId }?.entries
+            if (!matched.isNullOrEmpty()) {
+                latchedIncomingLyrics = matched
+            }
+        }
+    }
+    val showIncomingLyricsPreview =
+        autoMixHandoff.incomingSongId != null &&
+            autoMixHandoff.incomingSongId != stageUiState.currentSong?.id &&
+            handoffEase > 0.004f
     val trackKey =
         remember(songId, stageUiState.currentQueueIndex) {
             viewModel.currentTrackKey() ?: songId
@@ -358,19 +402,20 @@ internal fun LyricsStageScreen(
     val stageTextColor = Color.White
     val onAccentColor = if (accent.luminance() > 0.55f) Color.Black else Color.White
     val stageStyle = StageStyle.fromId(Settings.shared.lyricsStageStyle)
-    // Keep enough dark scrim behind lyrics even over bright artwork so pure white text stays crisp.
+    val backdropPalette =
+        remember(washColors, artworkLuminance, motionBackgroundReady) {
+            resolveStageBackdropPalette(
+                washColors = washColors,
+                artworkLuminance = artworkLuminance,
+                motionBackgroundReady = motionBackgroundReady,
+            )
+        }
     val scrimAlpha by animateFloatAsState(
-        targetValue =
-            if (motionBackgroundReady) {
-                lerp(0.44f, 0.56f, lightFactor)
-            } else {
-                lerp(0.68f, 0.60f, lightFactor)
-            },
+        targetValue = backdropPalette.veilAlpha,
         animationSpec = tween(durationMillis = 700),
         label = "StageScrim",
     )
-    val motionFraction = ((0.74f - scrimAlpha) / 0.32f).coerceIn(0f, 1f)
-    // A soft dark shadow keeps white words crisp over any moving or bright artwork wash.
+    // Soft ambient shadow keeps pure-white lyrics effortlessly legible over warm luminous washes.
     val driftTransition = rememberInfiniteTransition(label = "StageParallax")
     val drift by driftTransition.animateFloat(
         initialValue = -1f,
@@ -380,7 +425,7 @@ internal fun LyricsStageScreen(
     )
     val textShadow =
         remember {
-            Shadow(color = Color.Black.copy(alpha = 0.38f), blurRadius = 12f)
+            Shadow(color = Color(0xFF1A1410).copy(alpha = 0.24f), blurRadius = 10f)
         }
 
     BoxWithConstraints(
@@ -454,16 +499,44 @@ internal fun LyricsStageScreen(
             }
         }
         CompositionLocalProvider(LocalStageOnLight provides false) {
+            val stageBlurPx = with(density) { 96.dp.toPx() }
+            val incomingBackdropUrl =
+                autoMixHandoff.incomingThumbnail?.takeIf {
+                    it != backdropUrl && handoffEase > 0.004f
+                }
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(backdropPalette.baseTop, backdropPalette.baseBottom),
+                            ),
+                        ),
+            )
             if (backdropUrl.isNullOrBlank()) {
-                AlbumColorWashBackground(colors = emptyList(), modifier = Modifier.fillMaxSize())
+                AlbumColorWashBackground(colors = washColors, modifier = Modifier.fillMaxSize())
             } else {
                 BlurredArtworkBackground(
                     url = backdropUrl,
                     modifier = Modifier.fillMaxSize(),
-                    blurRadiusPx = with(density) { 64.dp.toPx() },
-                    scrimAlpha = 0.2f,
-                    verticalBias = -0.12f,
+                    blurRadiusPx = stageBlurPx,
+                    scrimAlpha = 0f,
+                    verticalBias = -0.08f,
                     crossfade = true,
+                )
+            }
+            if (incomingBackdropUrl != null) {
+                BlurredArtworkBackground(
+                    url = incomingBackdropUrl,
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = handoffEase },
+                    blurRadiusPx = stageBlurPx,
+                    scrimAlpha = 0f,
+                    verticalBias = -0.08f,
+                    crossfade = false,
                 )
             }
             if (motionBackground != null) {
@@ -509,28 +582,34 @@ internal fun LyricsStageScreen(
                     }
                 }
             }
+            // Warm luminous album-derived wash replacing heavy stacked black scrims so the room
+            // stays cozy and airy (Apple Music style) while preserving crisp white-lyric contrast.
             Box(
                 modifier =
                     Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = scrimAlpha))
                         .background(
-                            Brush.verticalGradient(
-                                0f to Color.Transparent,
-                                0.5f to Color.Transparent,
-                                1f to Color.Black.copy(alpha = 0.4f * motionFraction * vignetteStrength),
+                            Brush.linearGradient(
+                                0f to backdropPalette.warmGlow.copy(alpha = backdropPalette.warmGlowAlpha),
+                                0.55f to backdropPalette.baseTop.copy(alpha = scrimAlpha),
+                                1f to backdropPalette.baseBottom.copy(alpha = (scrimAlpha + 0.12f).coerceAtMost(0.64f)),
                             ),
                         ),
             )
-            val vignetteCenter = Offset(with(density) { maxWidth.toPx() } / 2f, with(density) { maxHeight.toPx() } / 2f)
-            val vignetteRadius = hypot(with(density) { maxWidth.toPx() }, with(density) { maxHeight.toPx() }) / 2f
+            val vignetteCenter = Offset(with(density) { maxWidth.toPx() } * 0.42f, with(density) { maxHeight.toPx() } * 0.46f)
+            val vignetteRadius = hypot(with(density) { maxWidth.toPx() }, with(density) { maxHeight.toPx() }) * 0.62f
             Box(
                 modifier =
                     Modifier
                         .fillMaxSize()
                         .background(
                             Brush.radialGradient(
-                                colorStops = arrayOf(0.55f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.42f * vignetteStrength)),
+                                colorStops =
+                                    arrayOf(
+                                        0f to backdropPalette.warmGlow.copy(alpha = 0.08f),
+                                        0.62f to Color.Transparent,
+                                        1f to backdropPalette.edgeTint.copy(alpha = backdropPalette.edgeAlpha * vignetteStrength),
+                                    ),
                                 center = vignetteCenter,
                                 radius = vignetteRadius,
                             ),
@@ -589,63 +668,93 @@ internal fun LyricsStageScreen(
                 exit = fadeOut(tween(durationMillis = 220)),
                 modifier = Modifier.fillMaxSize(),
             ) {
-                Column(
+                val portraitLyricsDriftPx = with(density) { 14.dp.toPx() }
+                Box(
                     modifier =
                         Modifier
                             .fillMaxSize()
-                            .graphicsLayer {
-                                translationX = -drift * with(density) { 4.dp.toPx() }
-                                translationY = drift * with(density) { 2.5.dp.toPx() }
-                            }.windowInsetsPadding(WindowInsets.safeDrawing)
+                            .windowInsetsPadding(WindowInsets.safeDrawing)
                             .padding(horizontal = horizontalPadding)
                             .padding(top = topReserve, bottom = bottomReserve),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                    contentAlignment = Alignment.Center,
                 ) {
-                    when {
-                        isLoading -> {
-                            LoadingIndicator(color = stageTextColor)
-                        }
+                    Column(
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    translationX = -drift * with(density) { 4.dp.toPx() }
+                                    translationY =
+                                        drift * with(density) { 2.5.dp.toPx() } -
+                                            if (showIncomingLyricsPreview) portraitLyricsDriftPx * handoffEase else 0f
+                                    alpha = if (showIncomingLyricsPreview) 1f - handoffEase else 1f
+                                },
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        when {
+                            isLoading -> {
+                                LoadingIndicator(color = stageTextColor)
+                            }
 
-                        lyrics.isEmpty() -> {
-                            Text(
-                                text = stringResource(Res.string.lyrics_not_found),
-                                style = MaterialTheme.typography.titleLarge,
-                                color = stageTextColor.copy(alpha = 0.7f),
-                            )
-                        }
-
-                        else -> {
-                            val firstSingableTime = remember(lyrics) { lyrics.firstOrNull(::stageIsSingable)?.time ?: 0L }
-                            val inIntro =
-                                firstSingableTime >= STAGE_INTRO_DOTS_MIN_MS &&
-                                    positionState.value < firstSingableTime
-                            if (inIntro) {
-                                LyricsThreeDotsIndicator(
-                                    progress = {
-                                        (positionState.value.toFloat() / firstSingableTime.coerceAtLeast(1L).toFloat())
-                                            .coerceIn(0f, 1f)
-                                    },
-                                    isPlaying = isPlaying,
-                                    color = Color.White,
-                                    dotSize = 13.dp,
-                                    dotSpacing = 11.dp,
-                                    modifier = Modifier.padding(bottom = 18.dp),
+                            lyrics.isEmpty() -> {
+                                Text(
+                                    text = stringResource(Res.string.lyrics_not_found),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = stageTextColor.copy(alpha = 0.7f),
                                 )
                             }
-                            StageStyleContent(
-                                style = stageStyle,
-                                lyrics = lyrics,
-                                positionState = positionState,
-                                textColor = Color.White,
-                                accentColor = Color.White,
-                                onAccentColor = Color.White,
-                                maxWidth = stageWidth,
-                                maxHeight = (stageHeight - if (inIntro) 60.dp else 24.dp).coerceAtLeast(96.dp),
-                                textShadow = textShadow,
-                                showTranslations = showTranslations,
-                            )
+
+                            else -> {
+                                val firstSingableTime = remember(lyrics) { lyrics.firstOrNull(::stageIsSingable)?.time ?: 0L }
+                                val inIntro =
+                                    firstSingableTime >= STAGE_INTRO_DOTS_MIN_MS &&
+                                        positionState.value < firstSingableTime
+                                if (inIntro) {
+                                    LyricsThreeDotsIndicator(
+                                        progress = {
+                                            (positionState.value.toFloat() / firstSingableTime.coerceAtLeast(1L).toFloat())
+                                                .coerceIn(0f, 1f)
+                                        },
+                                        isPlaying = isPlaying,
+                                        color = Color.White,
+                                        dotSize = 13.dp,
+                                        dotSpacing = 11.dp,
+                                        modifier = Modifier.padding(bottom = 18.dp),
+                                    )
+                                }
+                                StageStyleContent(
+                                    style = stageStyle,
+                                    lyrics = lyrics,
+                                    positionState = positionState,
+                                    textColor = Color.White,
+                                    accentColor = Color.White,
+                                    onAccentColor = Color.White,
+                                    maxWidth = stageWidth,
+                                    maxHeight = (stageHeight - if (inIntro) 60.dp else 24.dp).coerceAtLeast(96.dp),
+                                    textShadow = textShadow,
+                                    showTranslations = showTranslations,
+                                )
+                            }
                         }
+                    }
+                    if (showIncomingLyricsPreview) {
+                        StageIncomingLyricsPreview(
+                            entries = latchedIncomingLyrics,
+                            incomingTitle = autoMixHandoff.incomingTitle,
+                            incomingArtists = autoMixHandoff.incomingArtists,
+                            showTranslations = showTranslations,
+                            textShadow = textShadow,
+                            isPlaying = isPlaying,
+                            centered = true,
+                            modifier =
+                                Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        alpha = handoffEase
+                                        translationY = portraitLyricsDriftPx * (1f - handoffEase)
+                                    },
+                        )
                     }
                 }
             }
@@ -748,18 +857,20 @@ internal fun LyricsStageScreen(
                 // The split room always reads as white ink on the artwork (Apple's landscape player),
                 // so the backdrop is dimmed to keep the contrast: harder over a light wash.
                 val splitText = Color.White
-                val splitShadow = Shadow(color = Color.Black.copy(alpha = 0.34f), blurRadius = 12f)
+                val splitShadow = Shadow(color = Color(0xFF1A1410).copy(alpha = 0.22f), blurRadius = 10f)
                 val queueShowing = stageUiState.isQueueVisible && queueContent != null
                 val lyricsPaneAlpha by animateFloatAsState(
                     targetValue = if (queueShowing) 0f else 1f,
                     animationSpec = tween(durationMillis = 180),
                     label = "SplitLyricsPaneAlpha",
                 )
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = if (onLight) 0.56f else 0.30f)),
-                )
+                if (backdropPalette.splitExtraVeilAlpha > 0.004f) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(backdropPalette.baseBottom.copy(alpha = backdropPalette.splitExtraVeilAlpha)),
+                    )
+                }
                 CompositionLocalProvider(
                     LocalStageOnLight provides false,
                     LocalContentColor provides splitText,
@@ -789,56 +900,126 @@ internal fun LyricsStageScreen(
                                     (stagePaneWidth - 56.dp) / 2f - 40.dp,
                                     stagePaneHeight - 396.dp,
                                 ).coerceAtLeast(120.dp)
-                            if (splitSong?.displayThumbnail != null) {
-                                CrossfadeArtwork(
-                                    animate = LocalPlayerContentActive.current,
-                                    currentUrl = splitSong.displayThumbnail,
-                                    nextUrl = crossfadeNextArtworkUrl,
-                                    progress = artworkCrossfadeProgress,
-                                    contentDescription = stringResource(Res.string.album_art),
-                                    modifier =
-                                        Modifier
-                                            .size(artworkSize)
-                                            .clip(RoundedCornerShape(10.dp)),
-                                    contentScale = ContentScale.Crop,
-                                )
-                            } else {
-                                Box(
-                                    modifier =
-                                        Modifier
-                                            .size(artworkSize)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(Color.White.copy(alpha = 0.08f)),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = MetrolistIcons.Outlined.MusicNote,
-                                        contentDescription = null,
-                                        tint = splitText.copy(alpha = 0.6f),
-                                        modifier = Modifier.size(36.dp),
+                            val coverShape = RoundedCornerShape(12.dp)
+                            val showSplitHandoff =
+                                autoMixHandoff.hasIncoming && autoMixHandoff.incomingSongId != splitSong?.id
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .size(artworkSize)
+                                        .shadow(
+                                            elevation = 22.dp,
+                                            shape = coverShape,
+                                            clip = false,
+                                            ambientColor = Color(0xFF1F1914),
+                                            spotColor = Color(0xFF1A1410),
+                                        ).clip(coverShape),
+                            ) {
+                                if (splitSong?.displayThumbnail != null) {
+                                    CrossfadeArtwork(
+                                        animate = LocalPlayerContentActive.current,
+                                        currentUrl = splitSong.displayThumbnail,
+                                        nextUrl = crossfadeNextArtworkUrl,
+                                        progress = artworkCrossfadeProgress,
+                                        contentDescription = stringResource(Res.string.album_art),
+                                        modifier =
+                                            Modifier
+                                                .fillMaxSize()
+                                                .graphicsLayer {
+                                                    val s = 1f - 0.025f * handoffEase
+                                                    scaleX = s
+                                                    scaleY = s
+                                                },
+                                        contentScale = ContentScale.Crop,
                                     )
+                                } else {
+                                    Box(
+                                        modifier =
+                                            Modifier
+                                                .fillMaxSize()
+                                                .background(Color.White.copy(alpha = 0.12f)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = MetrolistIcons.Outlined.MusicNote,
+                                            contentDescription = null,
+                                            tint = splitText.copy(alpha = 0.6f),
+                                            modifier = Modifier.size(36.dp),
+                                        )
+                                    }
                                 }
+                                AutoMixNextArtworkOverlay(
+                                    uiState = stageUiState,
+                                    modifier =
+                                        Modifier
+                                            .fillMaxSize()
+                                            .graphicsLayer {
+                                                val s = 0.96f + 0.04f * handoffEase
+                                                scaleX = s
+                                                scaleY = s
+                                            },
+                                )
                             }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = splitSong?.title.orEmpty(),
-                                        style = MaterialTheme.typography.titleLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = splitText,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    PlayerArtistLine(
-                                        artists = splitSong?.artists,
-                                        onNavigateToArtist = onNavigateToArtist,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = splitText.copy(alpha = 0.7f),
-                                        iterations = 0,
-                                    )
+                                val metaSlidePx = with(density) { 8.dp.toPx() }
+                                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                                    Column(
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .graphicsLayer {
+                                                    alpha = if (showSplitHandoff) autoMixHandoff.outgoingAlpha else 1f
+                                                    translationY = if (showSplitHandoff) -metaSlidePx * handoffEase else 0f
+                                                },
+                                    ) {
+                                        Text(
+                                            text = splitSong?.title.orEmpty(),
+                                            style = MaterialTheme.typography.titleLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = splitText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        PlayerArtistLine(
+                                            artists = splitSong?.artists,
+                                            onNavigateToArtist = onNavigateToArtist,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = splitText.copy(alpha = 0.78f),
+                                            iterations = 0,
+                                        )
+                                    }
+                                    if (showSplitHandoff) {
+                                        Column(
+                                            modifier =
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .graphicsLayer {
+                                                        alpha = autoMixHandoff.incomingAlpha
+                                                        translationY = metaSlidePx * (1f - handoffEase)
+                                                    },
+                                        ) {
+                                            Text(
+                                                text = autoMixHandoff.incomingTitle.orEmpty(),
+                                                style = MaterialTheme.typography.titleLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = splitText,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            if (!autoMixHandoff.incomingArtists.isNullOrBlank()) {
+                                                Text(
+                                                    text = autoMixHandoff.incomingArtists,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = splitText.copy(alpha = 0.78f),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                                 StageCircleButton(
                                     icon =
@@ -1051,37 +1232,72 @@ internal fun LyricsStageScreen(
                                         )
                                     }
                                 }
+                                val splitLyricsDriftPx = with(density) { 14.dp.toPx() }
                                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
-                                    when {
-                                        isLoading -> {
-                                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                                LoadingIndicator(color = Color.White)
+                                    Box(
+                                        modifier =
+                                            Modifier
+                                                .fillMaxSize()
+                                                .graphicsLayer {
+                                                    alpha = if (showIncomingLyricsPreview) 1f - handoffEase else 1f
+                                                    translationY =
+                                                        if (showIncomingLyricsPreview) {
+                                                            -splitLyricsDriftPx * handoffEase
+                                                        } else {
+                                                            0f
+                                                        }
+                                                },
+                                        contentAlignment = Alignment.CenterStart,
+                                    ) {
+                                        when {
+                                            isLoading -> {
+                                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                                    LoadingIndicator(color = Color.White)
+                                                }
                                             }
-                                        }
 
-                                        lyrics.isEmpty() -> {
-                                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                                Text(
-                                                    text = stringResource(Res.string.lyrics_not_found),
-                                                    style = MaterialTheme.typography.titleLarge,
-                                                    color = Color.White.copy(alpha = 0.7f),
+                                            lyrics.isEmpty() -> {
+                                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                                    Text(
+                                                        text = stringResource(Res.string.lyrics_not_found),
+                                                        style = MaterialTheme.typography.titleLarge,
+                                                        color = Color.White.copy(alpha = 0.7f),
+                                                    )
+                                                }
+                                            }
+
+                                            else -> {
+                                                StageSplitLyrics(
+                                                    lyrics = lyrics,
+                                                    positionState = positionState,
+                                                    isPlaying = isPlaying,
+                                                    isPlaybackLoading = isPlaybackLoading,
+                                                    songId = trackKey,
+                                                    textShadow = splitShadow,
+                                                    showTranslations = splitShowTranslations,
+                                                    canSeek = canControlPlayback && !isLive,
+                                                    onSeek = { targetMs -> viewModel.seekToPosition(targetMs) },
                                                 )
                                             }
                                         }
-
-                                        else -> {
-                                            StageSplitLyrics(
-                                                lyrics = lyrics,
-                                                positionState = positionState,
-                                                isPlaying = isPlaying,
-                                                isPlaybackLoading = isPlaybackLoading,
-                                                songId = trackKey,
-                                                textShadow = splitShadow,
-                                                showTranslations = splitShowTranslations,
-                                                canSeek = canControlPlayback && !isLive,
-                                                onSeek = { targetMs -> viewModel.seekToPosition(targetMs) },
-                                            )
-                                        }
+                                    }
+                                    if (showIncomingLyricsPreview) {
+                                        StageIncomingLyricsPreview(
+                                            entries = latchedIncomingLyrics,
+                                            incomingTitle = autoMixHandoff.incomingTitle,
+                                            incomingArtists = autoMixHandoff.incomingArtists,
+                                            showTranslations = splitShowTranslations,
+                                            textShadow = splitShadow,
+                                            isPlaying = isPlaying,
+                                            centered = false,
+                                            modifier =
+                                                Modifier
+                                                    .fillMaxSize()
+                                                    .graphicsLayer {
+                                                        alpha = handoffEase
+                                                        translationY = splitLyricsDriftPx * (1f - handoffEase)
+                                                    },
+                                        )
                                     }
                                 }
                             }
@@ -2365,3 +2581,190 @@ private data class StageGrainDot(
     val jitter: Float,
     val light: Boolean,
 )
+
+internal data class StageBackdropPalette(
+    val baseTop: Color,
+    val baseBottom: Color,
+    val warmGlow: Color,
+    val edgeTint: Color,
+    val veilAlpha: Float,
+    val warmGlowAlpha: Float,
+    val edgeAlpha: Float,
+    val splitExtraVeilAlpha: Float,
+)
+
+private val StageWarmNeutralTop = Color(0xFF6A6157)
+private val StageWarmNeutralBottom = Color(0xFF4F4840)
+private val StageWarmUndertone = Color(0xFF706558)
+private val StageDeepUmber = Color(0xFF231E19)
+
+/**
+ * Normalizes an album colour into a warm, luminous mid-tone backdrop inspired by Apple Music's
+ * expanded lyric room: dark covers lift gently out of dead black, bright covers soften into a
+ * rich artwork-tinted veil so pure white lyrics keep crisp readability without muddy black slabs.
+ */
+internal fun resolveStageBackdropPalette(
+    washColors: List<Color>,
+    artworkLuminance: Float,
+    motionBackgroundReady: Boolean,
+): StageBackdropPalette {
+    val rawPrimary = washColors.firstOrNull() ?: StageWarmNeutralTop
+    val rawSecondary = washColors.getOrNull(1) ?: lerp(rawPrimary, StageWarmNeutralBottom, 0.45f)
+    val baseTop = normalizeStageTone(rawPrimary, targetMinLum = 0.085f, targetMaxLum = 0.19f)
+    val baseBottom = normalizeStageTone(rawSecondary, targetMinLum = 0.055f, targetMaxLum = 0.13f)
+    val warmGlow = lerp(baseTop, Color(0xFF9C8F7F), 0.22f)
+    val edgeTint = lerp(baseBottom, StageDeepUmber, 0.55f)
+    val brightFactor = ((artworkLuminance - 0.38f) / 0.42f).coerceIn(0f, 1f)
+    val veilAlpha =
+        if (motionBackgroundReady) {
+            lerp(0.28f, 0.54f, brightFactor)
+        } else {
+            lerp(0.32f, 0.56f, brightFactor)
+        }
+    return StageBackdropPalette(
+        baseTop = baseTop,
+        baseBottom = baseBottom,
+        warmGlow = warmGlow,
+        edgeTint = edgeTint,
+        veilAlpha = veilAlpha,
+        warmGlowAlpha = lerp(0.22f, 0.36f, brightFactor),
+        edgeAlpha = lerp(0.18f, 0.10f, brightFactor),
+        splitExtraVeilAlpha = lerp(0f, 0.16f, brightFactor),
+    )
+}
+
+private fun normalizeStageTone(
+    color: Color,
+    targetMinLum: Float,
+    targetMaxLum: Float,
+): Color {
+    val maxChannel = maxOf(color.red, color.green, color.blue)
+    val minChannel = minOf(color.red, color.green, color.blue)
+    val saturation = if (maxChannel > 0.001f) (maxChannel - minChannel) / maxChannel else 0f
+    // Infuse a gentle warm undertone into near-neutral or dark greys while leaving vivid album hues authentic.
+    val warmthBlend = lerp(0.26f, 0.12f, (saturation / 0.45f).coerceIn(0f, 1f))
+    var tuned = lerp(color.copy(alpha = 1f), StageWarmUndertone, warmthBlend)
+    val lum = tuned.luminance()
+    if (lum < targetMinLum) {
+        val lift = ((targetMinLum - lum) / (StageWarmNeutralTop.luminance() - lum).coerceAtLeast(0.08f)).coerceIn(0f, 0.85f)
+        tuned = lerp(tuned, StageWarmNeutralTop, lift)
+    } else if (lum > targetMaxLum) {
+        val darken = ((lum - targetMaxLum) / (lum - StageDeepUmber.luminance()).coerceAtLeast(0.12f)).coerceIn(0f, 0.78f)
+        tuned = lerp(tuned, lerp(tuned, StageDeepUmber, 0.85f), darken)
+    }
+    return tuned.copy(alpha = 1f)
+}
+
+/**
+ * Lightweight preview of the pre-prepared next track's opening lyrics rendered during an active
+ * AutoMix transition so outgoing lines glide smoothly into incoming lines without duplicating
+ * scrolling list state or stalling audio handoff.
+ */
+@Composable
+private fun StageIncomingLyricsPreview(
+    entries: List<LyricsEntry>,
+    incomingTitle: String?,
+    incomingArtists: String?,
+    showTranslations: Boolean,
+    textShadow: Shadow,
+    isPlaying: Boolean,
+    centered: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val previewLines =
+        remember(entries) {
+            entries.asSequence().filter(::stageIsSingable).take(4).toList()
+        }
+    val alignment = if (centered) Alignment.CenterHorizontally else Alignment.Start
+    val textAlign = if (centered) TextAlign.Center else TextAlign.Start
+    Column(
+        modifier = modifier.padding(vertical = 24.dp),
+        horizontalAlignment = alignment,
+        verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterVertically),
+    ) {
+        if (previewLines.isNotEmpty()) {
+            val firstTime = previewLines.first().time
+            if (firstTime >= STAGE_INTRO_DOTS_MIN_MS) {
+                LyricsThreeDotsIndicator(
+                    progress = { 0.18f },
+                    isPlaying = isPlaying,
+                    color = Color.White.copy(alpha = 0.85f),
+                    dotSize = 11.dp,
+                    dotSpacing = 9.dp,
+                )
+            }
+            previewLines.forEachIndexed { index, entry ->
+                val lineAlpha =
+                    when (index) {
+                        0 -> 0.92f
+                        1 -> 0.56f
+                        2 -> 0.36f
+                        else -> 0.22f
+                    }
+                Column(horizontalAlignment = alignment, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = entry.text,
+                        style =
+                            MaterialTheme.typography.headlineMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = if (centered) 28.sp else 30.sp,
+                                lineHeight = if (centered) 35.sp else 38.sp,
+                                shadow = textShadow,
+                            ),
+                        color = Color.White.copy(alpha = lineAlpha),
+                        textAlign = textAlign,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val translation = entry.translatedText?.takeIf { showTranslations && it.isNotBlank() }
+                    if (translation != null) {
+                        Text(
+                            text = translation,
+                            style =
+                                MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.Medium,
+                                    shadow = textShadow,
+                                ),
+                            color = Color.White.copy(alpha = lineAlpha * 0.78f),
+                            textAlign = textAlign,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        } else {
+            LyricsThreeDotsIndicator(
+                progress = { 0.35f },
+                isPlaying = isPlaying,
+                color = Color.White.copy(alpha = 0.85f),
+                dotSize = 12.dp,
+                dotSpacing = 10.dp,
+            )
+            if (!incomingTitle.isNullOrBlank()) {
+                Text(
+                    text = incomingTitle,
+                    style =
+                        MaterialTheme.typography.headlineSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            shadow = textShadow,
+                        ),
+                    color = Color.White.copy(alpha = 0.85f),
+                    textAlign = textAlign,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (!incomingArtists.isNullOrBlank()) {
+                Text(
+                    text = incomingArtists,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White.copy(alpha = 0.62f),
+                    textAlign = textAlign,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}

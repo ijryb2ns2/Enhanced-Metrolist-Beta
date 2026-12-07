@@ -23,6 +23,8 @@ internal class AutoMixMetadataHandoff(
     val incomingAlpha: Float,
     val incomingTitle: String?,
     val incomingArtists: String?,
+    val incomingSongId: String? = null,
+    val incomingThumbnail: String? = null,
 ) {
     val hasIncoming: Boolean get() = incomingTitle != null && incomingAlpha > 0.004f
 }
@@ -56,5 +58,7 @@ internal fun rememberAutoMixMetadataHandoff(uiState: PlayerViewModel.PlayerUiSta
         incomingAlpha = fade,
         incomingTitle = item?.title,
         incomingArtists = item?.artists,
+        incomingSongId = item?.id,
+        incomingThumbnail = item?.thumbnail?.takeIf(String::isNotBlank),
     )
 }

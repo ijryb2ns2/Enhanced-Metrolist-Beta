@@ -171,6 +171,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import coil3.SingletonImageLoader
+import coil3.compose.LocalPlatformContext
 import com.metrolist.shared.BUILD_WATERMARK
 import com.metrolist.shared.api.artwork.CanvasArtworkState
 import com.metrolist.shared.api.artwork.CanvasContentSource
@@ -250,6 +252,8 @@ import com.metrolist.shared.ui.components.VintageClassicControls
 import com.metrolist.shared.ui.components.VintageClassicControlsText
 import com.metrolist.shared.ui.components.VintagePlayerControls
 import com.metrolist.shared.ui.components.adjacentArtworkUrls
+import com.metrolist.shared.ui.components.artworkBackdropRequest
+import com.metrolist.shared.ui.components.autoMixNextMetadata
 import com.metrolist.shared.ui.components.focusOutline
 import com.metrolist.shared.ui.components.formatSleepTimerRemaining
 import com.metrolist.shared.ui.components.hasPreviousTrack
@@ -278,6 +282,7 @@ import com.metrolist.shared.ui.utils.isAppleMobile
 import com.metrolist.shared.ui.utils.supportsNativeBlur
 import com.metrolist.shared.utils.Logger
 import com.metrolist.shared.viewmodels.PlayerViewModel
+import com.metrolist.shared.viewmodels.shouldPrefetchNextTrackLyrics
 import com.metrolist.shared.youtube.playback.PlaybackEventKind
 import com.metrolist.shared.youtube.playback.PlaybackEventLog
 import com.metrolist.shared.youtube.playback.PlaybackNetworkStateStore
@@ -1276,19 +1281,54 @@ fun PlayerScreen(
         }
     }
 
-    val nextSong = queueItems.getOrNull(currentQueueIndex + 1)
-    LaunchedEffect(currentSong?.id, nextSong?.id, shouldFetchLyrics) {
-        if (shouldFetchLyrics && nextSong != null) {
-            viewModel.currentPosition
-                .map { it >= 30_000L }
-                .distinctUntilChanged()
-                .collectLatest { shouldPrefetch ->
-                    if (shouldPrefetch) {
-                        delay(1_000L.milliseconds)
-                        viewModel.prefetchLyrics(nextSong)
+    val nextSong = uiState.autoMixNextMetadata()
+    val prefetchSession = LocalPlayerSession.current
+    val autoMixWindow = prefetchSession?.autoMixWindow?.collectWhilePlayerActive()?.value
+    val autoMixEnabled = Settings.shared.autoMixEnabled
+    val backdropPrefetchContext = LocalPlatformContext.current
+    LaunchedEffect(
+        currentSong?.id,
+        nextSong?.id,
+        nextSong?.thumbnail,
+        shouldFetchLyrics,
+        duration,
+        autoMixWindow?.startMs,
+        autoMixEnabled,
+    ) {
+        if (nextSong == null) return@LaunchedEffect
+        val shouldPrewarmLyrics = shouldFetchLyrics || autoMixEnabled
+        val nextBackdropUrl = nextSong.thumbnail?.takeIf(String::isNotBlank)
+        viewModel.currentPosition
+            .map { posMs ->
+                shouldPrefetchNextTrackLyrics(
+                    positionMs = posMs,
+                    durationMs = duration,
+                    autoMixWindowStartMs = autoMixWindow?.startMs,
+                    autoMixEnabled = autoMixEnabled,
+                )
+            }.distinctUntilChanged()
+            .collectLatest { shouldPrefetch ->
+                if (!shouldPrefetch) return@collectLatest
+                val nearAutoMix =
+                    autoMixWindow?.startMs?.let { startMs ->
+                        viewModel.currentPositionMs() >= (startMs - 15_000L).coerceAtLeast(0L)
+                    } == true
+                if (!nearAutoMix) {
+                    delay(400L.milliseconds)
+                }
+                if (nextBackdropUrl != null) {
+                    launch {
+                        runCatching {
+                            SingletonImageLoader
+                                .get(backdropPrefetchContext)
+                                .execute(artworkBackdropRequest(backdropPrefetchContext, nextBackdropUrl))
+                        }
                     }
                 }
-        }
+                if (shouldPrewarmLyrics) {
+                    viewModel.prefetchLyrics(nextSong)
+                }
+            }
     }
 
     val backgroundColor =

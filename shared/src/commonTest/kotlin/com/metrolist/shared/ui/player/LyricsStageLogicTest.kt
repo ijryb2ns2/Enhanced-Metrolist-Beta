@@ -5,7 +5,12 @@
 
 package com.metrolist.shared.ui.player
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.dp
 import com.metrolist.shared.model.LyricsEntry
+import com.metrolist.shared.ui.mobile.heroCanvasFrameWidth
+import com.metrolist.shared.viewmodels.shouldPrefetchNextTrackLyrics
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -85,5 +90,100 @@ class LyricsStageLogicTest {
             )
         assertEquals(splitLyricsStructureKey(original), splitLyricsStructureKey(translated))
         assertNotEquals(splitLyricsStructureKey(original), splitLyricsStructureKey(differentTrackSameCount))
+    }
+
+    @Test
+    fun resolveStageBackdropPaletteKeepsWarmLuminousReadabilityAcrossCovers() {
+        val emptyPalette = resolveStageBackdropPalette(emptyList(), artworkLuminance = 0.05f, motionBackgroundReady = false)
+        assertTrue(emptyPalette.baseTop.luminance() > 0.04f, "Empty fallback should lift above pitch black")
+        assertTrue(emptyPalette.baseTop.red >= emptyPalette.baseTop.blue, "Fallback tone should stay warm")
+
+        val warmBeige =
+            resolveStageBackdropPalette(
+                washColors = listOf(Color(0xFF8C8174), Color(0xFF5A5248)),
+                artworkLuminance = 0.24f,
+                motionBackgroundReady = false,
+            )
+        assertTrue(warmBeige.baseTop.luminance() in 0.08f..0.24f, "Warm beige cover should stay luminous mid-taupe")
+        assertTrue(warmBeige.veilAlpha <= 0.42f, "Warm cover should not be crushed under heavy black scrim")
+        assertEquals(0f, warmBeige.splitExtraVeilAlpha)
+
+        val brightWhite =
+            resolveStageBackdropPalette(
+                washColors = listOf(Color(0xFFF6F5F2), Color(0xFFE4E2DD)),
+                artworkLuminance = 0.88f,
+                motionBackgroundReady = true,
+            )
+        assertTrue(brightWhite.veilAlpha > warmBeige.veilAlpha, "Bright white cover needs stronger contrast veil")
+        assertTrue(brightWhite.splitExtraVeilAlpha > 0f, "Split layout adds soft veil over bright covers")
+        assertTrue(brightWhite.baseTop.luminance() <= 0.24f, "Bright tint stays controlled for white lyric legibility")
+    }
+
+    @Test
+    fun shouldPrefetchNextTrackLyricsTriggersEarlyForAutoMixAndTrackTail() {
+        // Right at start of a 3-minute track: wait before prefetching.
+        assertFalse(
+            shouldPrefetchNextTrackLyrics(
+                positionMs = 2_000L,
+                durationMs = 180_000L,
+                autoMixWindowStartMs = 160_000L,
+                autoMixEnabled = true,
+            ),
+        )
+        // AutoMix active triggers early at 12s.
+        assertTrue(
+            shouldPrefetchNextTrackLyrics(
+                positionMs = 12_000L,
+                durationMs = 180_000L,
+                autoMixWindowStartMs = 160_000L,
+                autoMixEnabled = true,
+            ),
+        )
+        // Standard mode waits until 30s unless approaching AutoMix window or track tail.
+        assertFalse(
+            shouldPrefetchNextTrackLyrics(
+                positionMs = 15_000L,
+                durationMs = 180_000L,
+                autoMixWindowStartMs = null,
+                autoMixEnabled = false,
+            ),
+        )
+        assertTrue(
+            shouldPrefetchNextTrackLyrics(
+                positionMs = 30_000L,
+                durationMs = 180_000L,
+                autoMixWindowStartMs = null,
+                autoMixEnabled = false,
+            ),
+        )
+        // Within 35s before AutoMix window opens triggers immediately even on early seek.
+        assertTrue(
+            shouldPrefetchNextTrackLyrics(
+                positionMs = 10_000L,
+                durationMs = 180_000L,
+                autoMixWindowStartMs = 42_000L,
+                autoMixEnabled = false,
+            ),
+        )
+        // Short track inside final 40s triggers immediately.
+        assertTrue(
+            shouldPrefetchNextTrackLyrics(
+                positionMs = 5_000L,
+                durationMs = 35_000L,
+                autoMixWindowStartMs = null,
+                autoMixEnabled = false,
+            ),
+        )
+    }
+
+    @Test
+    fun heroCanvasFrameWidthCapsVerticalCanvasOnLandscapeViewportsOnly() {
+        // Portrait phone stays edge-to-edge even for vertical Spotify Canvas.
+        assertEquals(390.dp, heroCanvasFrameWidth(390.dp, 844.dp, isVerticalCanvas = true))
+        // Non-vertical covers stay edge-to-edge on landscape iPad.
+        assertEquals(1194.dp, heroCanvasFrameWidth(1194.dp, 834.dp, isVerticalCanvas = false))
+        // Vertical 9:16 Spotify Canvas on landscape iPad is framed to avoid 5-6x over-zoom.
+        val tabletWidth = heroCanvasFrameWidth(1194.dp, 834.dp, isVerticalCanvas = true)
+        assertTrue(tabletWidth < 700.dp && tabletWidth > 500.dp)
     }
 }

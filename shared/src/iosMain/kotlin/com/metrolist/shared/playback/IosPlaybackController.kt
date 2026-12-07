@@ -1978,14 +1978,16 @@ internal class IosPlaybackController(
             directVariants.sortedWith(
                 compareBy<RankedHeroCandidate> { it.tier }
                     .thenByDescending { it.height }
+                    .thenByDescending { it.bitrate }
                     .thenBy { clientPriority[it.clientName] ?: Int.MAX_VALUE },
             )
-        val hasDirectAv = rankedDirect.any { it.hasAudio }
+        val hasDirectHdAv = rankedDirect.any { it.hasAudio && it.height >= HERO_HD_MIN_HEIGHT }
 
         // Run full StreamResolver (cipher decryption + PO token + TVHTML5/WEB_REMIX + explicit IOS_PRODUCER)
-        // immediately on forceRefresh or whenever direct clients returned no audio+video candidate.
+        // immediately on forceRefresh or whenever direct clients only returned sub-720p (e.g. 360p itag 18)
+        // or no audio+video candidate, so low-res progressive fallbacks never suppress HD streams.
         val resolverCandidates =
-            if (forceRefresh || !hasDirectAv) {
+            if (forceRefresh || !hasDirectHdAv) {
                 resolveHeroStreamResolverCandidates(videoSong, forceRefresh = forceRefresh)
             } else {
                 emptyList()
@@ -2002,15 +2004,17 @@ internal class IosPlaybackController(
         }
 
         // On forceRefresh (automatic rescue or Retry after direct playback failed), prioritize fresh
-        // PO-token/cipher StreamResolver candidates first, then tokenless progressive / direct backups.
+        // PO-token/cipher StreamResolver candidates first, then HD direct, then tokenless SD backups.
         if (forceRefresh) {
             resolverCandidates.filterNot { it.label.endsWith("_VIDEO_ONLY") }.forEach(::addStream)
-            rankedDirect.filter { it.hasAudio && it.isProgressive }.forEach { addStream(it.stream) }
-            rankedDirect.filter { it.hasAudio && !it.isProgressive }.forEach { addStream(it.stream) }
+            rankedDirect.filter { it.hasAudio && it.height >= HERO_HD_MIN_HEIGHT }.forEach { addStream(it.stream) }
+            rankedDirect.filter { it.hasAudio && it.height < HERO_HD_MIN_HEIGHT }.forEach { addStream(it.stream) }
             resolverCandidates.forEach(::addStream)
             rankedDirect.filter { !it.hasAudio }.forEach { addStream(it.stream) }
         } else {
-            rankedDirect.filter { it.hasAudio }.forEach { addStream(it.stream) }
+            rankedDirect.filter { it.hasAudio && it.height >= HERO_HD_MIN_HEIGHT }.forEach { addStream(it.stream) }
+            resolverCandidates.filterNot { it.label.endsWith("_VIDEO_ONLY") }.forEach(::addStream)
+            rankedDirect.filter { it.hasAudio && it.height < HERO_HD_MIN_HEIGHT }.forEach { addStream(it.stream) }
             resolverCandidates.forEach(::addStream)
             rankedDirect.filter { !it.hasAudio }.forEach { addStream(it.stream) }
         }
@@ -2026,6 +2030,7 @@ internal class IosPlaybackController(
     private data class RankedHeroCandidate(
         val tier: Int,
         val height: Int,
+        val bitrate: Int = 0,
         val clientName: String,
         val hasAudio: Boolean,
         val isProgressive: Boolean,
@@ -2065,6 +2070,7 @@ internal class IosPlaybackController(
             // 1. Muxed progressive H.264 MP4 (formats array: e.g. itag 22 720p or tokenless itag 18 360p)
             var bestProgUrl: String? = null
             var bestProgHeight = 0
+            var bestProgBitrate = -1
             streamingData["formats"]?.jsonArray?.forEach { entry ->
                 val obj = entry as? JsonObject ?: return@forEach
                 val fmtUrl =
@@ -2077,20 +2083,33 @@ internal class IosPlaybackController(
                 if (!mime.startsWith("video/mp4")) return@forEach
                 if (mime.contains("av01") || mime.contains("vp09") || mime.contains("vp9")) return@forEach
                 val height = obj["height"]?.jsonPrimitive?.intOrNull ?: 360
+                val bitrate =
+                    obj["bitrate"]?.jsonPrimitive?.intOrNull
+                        ?: obj["averageBitrate"]?.jsonPrimitive?.intOrNull
+                        ?: 0
                 val preferThis =
                     bestProgUrl == null ||
                         (bestProgHeight > 1080 && height <= 1080) ||
-                        height in (bestProgHeight + 1)..1080
+                        height in (bestProgHeight + 1)..1080 ||
+                        (height == bestProgHeight && bitrate > bestProgBitrate)
                 if (preferThis) {
                     bestProgUrl = fmtUrl
                     bestProgHeight = height
+                    bestProgBitrate = bitrate
                 }
             }
             bestProgUrl?.let { progUrl ->
+                val progTier =
+                    when {
+                        bestProgHeight >= HERO_FULL_HD_HEIGHT -> 0
+                        bestProgHeight >= HERO_HD_MIN_HEIGHT -> 1
+                        else -> 3
+                    }
                 results +=
                     RankedHeroCandidate(
-                        tier = if (bestProgHeight >= 720) 0 else 3,
+                        tier = progTier,
                         height = bestProgHeight,
+                        bitrate = bestProgBitrate.coerceAtLeast(0),
                         clientName = client.clientName,
                         hasAudio = true,
                         isProgressive = true,
@@ -2101,6 +2120,7 @@ internal class IosPlaybackController(
             // 2. Adaptive H.264 video/mp4 (up to 1080p) + highest-bitrate adaptive AAC audio/mp4
             var bestVideoUrl: String? = null
             var bestVideoHeight = 0
+            var bestVideoBitrate = -1
             var bestAudioUrl: String? = null
             var bestAudioBitrate = -1
             streamingData["adaptiveFormats"]?.jsonArray?.forEach { entry ->
@@ -2115,16 +2135,22 @@ internal class IosPlaybackController(
                 if (mime.startsWith("video/mp4")) {
                     if (mime.contains("av01") || mime.contains("vp09") || mime.contains("vp9")) return@forEach
                     val height = obj["height"]?.jsonPrimitive?.intOrNull ?: 0
+                    val bitrate =
+                        obj["bitrate"]?.jsonPrimitive?.intOrNull
+                            ?: obj["averageBitrate"]?.jsonPrimitive?.intOrNull
+                            ?: 0
                     val preferThis =
                         height > 0 &&
                             (
                                 bestVideoUrl == null ||
                                     (bestVideoHeight > 1080 && height <= 1080) ||
-                                    height in (bestVideoHeight + 1)..1080
+                                    height in (bestVideoHeight + 1)..1080 ||
+                                    (height == bestVideoHeight && bitrate > bestVideoBitrate)
                             )
                     if (preferThis) {
                         bestVideoUrl = fmtUrl
                         bestVideoHeight = height
+                        bestVideoBitrate = bitrate
                     }
                 } else if (mime.startsWith("audio/mp4")) {
                     if (mime.contains("opus") || mime.contains("ec-3") || mime.contains("ac-3")) return@forEach
@@ -2142,10 +2168,17 @@ internal class IosPlaybackController(
             if (adaptiveVideo != null) {
                 val adaptiveAudio = bestAudioUrl
                 if (adaptiveAudio != null) {
+                    val adaptiveTier =
+                        when {
+                            bestVideoHeight >= HERO_FULL_HD_HEIGHT -> 0
+                            bestVideoHeight >= HERO_HD_MIN_HEIGHT -> 1
+                            else -> 3
+                        }
                     results +=
                         RankedHeroCandidate(
-                            tier = 1,
+                            tier = adaptiveTier,
                             height = bestVideoHeight,
+                            bitrate = bestVideoBitrate.coerceAtLeast(0),
                             clientName = client.clientName,
                             hasAudio = true,
                             isProgressive = false,
@@ -2162,6 +2195,7 @@ internal class IosPlaybackController(
                         RankedHeroCandidate(
                             tier = 4,
                             height = bestVideoHeight,
+                            bitrate = bestVideoBitrate.coerceAtLeast(0),
                             clientName = client.clientName,
                             hasAudio = false,
                             isProgressive = false,
@@ -4323,6 +4357,10 @@ internal class IosPlaybackController(
         }
     }
 }
+
+private const val HERO_HD_MIN_HEIGHT = 720
+private const val HERO_FULL_HD_HEIGHT = 1080
+
 
 private fun DcRepeatMode.toIosRepeatMode(): RepeatMode =
     when (this) {

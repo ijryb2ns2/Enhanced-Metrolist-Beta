@@ -247,9 +247,9 @@ internal fun PlayerBlurredArtworkBackground(
         url = thumbnailUrl,
         modifier = Modifier.fillMaxSize(),
         blurRadiusPx = if (isLyricsVisible) lyricsBackgroundBlurRadiusPx else playerBackgroundBlurRadiusPx,
-        scrimAlpha = 0.3f,
+        scrimAlpha = 0.16f,
         lyricsGradient = isLyricsVisible,
-        pendingScrimAlpha = 0.5f,
+        pendingScrimAlpha = 0.32f,
     )
 }
 
