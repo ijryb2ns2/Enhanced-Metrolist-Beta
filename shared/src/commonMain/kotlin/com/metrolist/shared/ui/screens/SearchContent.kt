@@ -908,6 +908,7 @@ private fun SearchRecommendationRow(
                         url = item.displayThumbnailUrl,
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop,
+                        portraitSafe = item is ArtistItem,
                     )
                 }
             }
@@ -1308,6 +1309,7 @@ private fun TopResultCard(
                                         url = mainItem.thumbnail,
                                         modifier = Modifier.fillMaxSize(),
                                         contentScale = ContentScale.Crop,
+                                        portraitSafe = true,
                                     )
                                 }
                             }
@@ -1460,6 +1462,7 @@ private fun TopResultCard(
                                             url = mainItem.thumbnail,
                                             modifier = Modifier.fillMaxSize(),
                                             contentScale = ContentScale.Crop,
+                                            portraitSafe = true,
                                         )
                                     }
                                 }

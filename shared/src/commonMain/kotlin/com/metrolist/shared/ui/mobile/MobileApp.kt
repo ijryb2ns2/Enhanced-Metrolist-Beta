@@ -810,8 +810,11 @@ fun MobileApp(
 
     var miniPlayerBounds by remember { mutableStateOf<Rect?>(null) }
     var floatingNavBarHeight by remember { mutableStateOf(0.dp) }
+    val inSearchInput = routeStack.isEmpty() && selectedTab == MobileRoute.Search && !searchState.isQuerySubmitted
+    val inSearchResults = routeStack.isEmpty() && selectedTab == MobileRoute.Search && searchState.isQuerySubmitted
+    val showNavigation = routeStack.isEmpty() && !inSearchResults
     val useFloatingNavBar = Settings.shared.floatingNavBar && adaptiveLayout.navigationSuiteType.isNavigationBar
-    val floatingContentInset = if (useFloatingNavBar && routeStack.isEmpty()) floatingNavBarHeight else 0.dp
+    val floatingContentInset = if (useFloatingNavBar && showNavigation) floatingNavBarHeight else 0.dp
     val miniPlayerHeight =
         when (Settings.shared.miniPlayerType) {
             MiniPlayerType.MODERN -> modernMiniPlayerHeight(LocalDensity.current)
@@ -867,7 +870,9 @@ fun MobileApp(
                 items = navigationItems,
                 selectedKey = selectedTab,
                 onSelect = ::selectTab,
-                navigationVisible = routeStack.isEmpty(),
+                navigationVisible = showNavigation,
+                topPillForceVisible = inSearchInput,
+                topPillForceHidden = inSearchResults,
                 floatingNavigation = useFloatingNavBar,
                 floatingSeparateKey = MobileRoute.Search.takeIf { it in visibleTabRoutes },
                 onFloatingNavigationHeightChanged = { floatingNavBarHeight = it },

@@ -233,7 +233,12 @@ internal fun ArtistPhotoImage(
     var imageSize by remember(url) { mutableStateOf(IntSize.Zero) }
     val smartAlignment =
         if (metrics.isAnalyzed && imageSize.width > 0 && imageSize.height > 0) {
-            computeArtworkSmartCropAlignment(metrics, imageSize.width.toFloat(), imageSize.height.toFloat())
+            computeArtworkSmartCropAlignment(
+                metrics,
+                imageSize.width.toFloat(),
+                imageSize.height.toFloat(),
+                portraitSafe = true,
+            )
         } else {
             alignment
         }

@@ -83,6 +83,7 @@ internal object YouTubeArtistParser {
 
         val h = artistHeader(response)
 
+        val bannerUncropRegex = Regex("=w\\d+(?:-[^-?#=]+)*-h\\d+[^?#]*")
         val banner =
             h
                 ?.get(
@@ -101,7 +102,7 @@ internal object YouTubeArtistParser {
                 ?.get("url")
                 ?.jsonPrimitive
                 ?.contentOrNull
-                ?.replace(Regex("=w\\d+-h\\d+.*$"), "=s0")
+                ?.replace(bannerUncropRegex, "=s0")
                 ?: h
                     ?.get(
                         "foregroundThumbnail",
@@ -119,7 +120,7 @@ internal object YouTubeArtistParser {
                     ?.get("url")
                     ?.jsonPrimitive
                     ?.contentOrNull
-                    ?.replace(Regex("=w\\d+-h\\d+.*$"), "=s0")
+                    ?.replace(bannerUncropRegex, "=s0")
                 ?: h
                     ?.get(
                         "backgroundImage",
@@ -137,7 +138,7 @@ internal object YouTubeArtistParser {
                     ?.get("url")
                     ?.jsonPrimitive
                     ?.contentOrNull
-                    ?.replace(Regex("=w\\d+-h\\d+.*$"), "=s0")
+                    ?.replace(bannerUncropRegex, "=s0")
 
         val subscribers = parseSubscriberCount(h)
 

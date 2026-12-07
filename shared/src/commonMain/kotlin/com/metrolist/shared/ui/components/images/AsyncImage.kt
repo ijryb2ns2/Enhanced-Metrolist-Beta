@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +47,8 @@ fun AsyncImage(
     previewUrl: String? = null,
     saturation: Float = 1f,
     smartCrop: Boolean = true,
+    portraitSafe: Boolean = false,
+    onImageAspectRatio: ((Float) -> Unit)? = null,
 ) {
     val context = LocalPlatformContext.current
     val sizeResolver = rememberConstraintsSizeResolver()
@@ -66,6 +69,13 @@ fun AsyncImage(
     val painter = rememberAsyncImagePainter(model = request, contentScale = contentScale)
     val state by painter.state.collectAsState()
     val loadedImage = (state as? AsyncImagePainter.State.Success)?.result?.image
+    LaunchedEffect(url, loadedImage, onImageAspectRatio) {
+        val callback = onImageAspectRatio ?: return@LaunchedEffect
+        val image = loadedImage ?: return@LaunchedEffect
+        if (image.width > 0 && image.height > 0) {
+            callback(image.width.toFloat() / image.height.toFloat())
+        }
+    }
     val smartMetrics =
         if (smartCrop && contentScale == ContentScale.Crop && !url.isNullOrBlank()) {
             rememberArtworkSmartMetrics(url, preparedImage = loadedImage, loadIfMissing = false)
@@ -75,7 +85,12 @@ fun AsyncImage(
     var artworkSize by remember(url, smartCrop) { mutableStateOf(IntSize.Zero) }
     val smartAlignment =
         smartMetrics?.takeIf { it.isAnalyzed && artworkSize.width > 0 && artworkSize.height > 0 }?.let {
-            computeArtworkSmartCropAlignment(it, artworkSize.width.toFloat(), artworkSize.height.toFloat())
+            computeArtworkSmartCropAlignment(
+                it,
+                artworkSize.width.toFloat(),
+                artworkSize.height.toFloat(),
+                portraitSafe = portraitSafe,
+            )
         } ?: alignment
     ShareMiniPlayerArtwork(url, (state as? AsyncImagePainter.State.Success)?.result)
     val errorPainter = error.takeIf { state is AsyncImagePainter.State.Error }

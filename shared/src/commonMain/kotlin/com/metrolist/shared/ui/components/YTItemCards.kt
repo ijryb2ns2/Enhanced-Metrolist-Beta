@@ -589,7 +589,8 @@ fun YTGridItem(
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop,
                         alignment = Alignment.TopCenter,
-                        smartCrop = false,
+                        smartCrop = item is ArtistItem,
+                        portraitSafe = item is ArtistItem,
                     )
                 } else {
                     Icon(
@@ -869,7 +870,8 @@ fun YTListItem(
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop,
                         alignment = Alignment.TopCenter,
-                        smartCrop = false,
+                        smartCrop = item is ArtistItem,
+                        portraitSafe = item is ArtistItem,
                     )
                 }
                 if (item is AlbumItem && onAlbumPlay != null) {

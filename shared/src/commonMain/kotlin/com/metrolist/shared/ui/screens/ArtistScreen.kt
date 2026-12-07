@@ -85,7 +85,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
@@ -105,6 +104,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -1044,28 +1044,36 @@ private fun ArtistHeaderImage(
         }
     }
 
-    // Slow Ken Burns breathing zoom keeps the hero alive like Apple's artist pages.
+    var imageAspectRatio by remember(currentUrl) { mutableStateOf<Float?>(null) }
+
+    // Slow Ken Burns breathing zoom anchored near the top keeps the hero alive without zooming heads off-screen.
     val kenBurns = rememberInfiniteTransition(label = "kenBurns")
     val kenBurnsScale by
         kenBurns.animateFloat(
             initialValue = 1f,
-            targetValue = 1.06f,
+            targetValue = 1.035f,
             animationSpec = infiniteRepeatable(tween(14_000), RepeatMode.Reverse),
             label = "kenBurnsScale",
         )
-    // Upper portrait bias (-0.44f, matching ArtistAboutPhoto) preserves full head, forehead, and eyes on cropped covers.
-    val imageAlignment = if (square) Alignment.Center else BiasAlignment(0f, -0.44f)
-    // Phones keep the square profile picture inside the content column; tablets and wide layouts
-    // run the picture full-bleed so it grows into the empty side space instead of being cropped
-    // down to a narrow strip.
-    val foregroundMaxWidth = if (square) ContentMaxWidth else Dp.Unspecified
+    // Start pinned to the top edge on frame 1; portraitSafe smart crop then refines framing while protecting headroom.
+    val imageAlignment = Alignment.TopCenter
+    // Phones keep the square profile picture inside the content column; wide layouts run wide banners
+    // full-bleed, while capping vertical crop magnification (<= 1.52x) on square/portrait artist photos
+    // so they feather into BlurredArtworkBackground instead of cropping away heads and upper bodies.
+    val resolvedAspectRatio = imageAspectRatio
+    val foregroundMaxWidth =
+        when {
+            square -> ContentMaxWidth
+            resolvedAspectRatio != null -> imageHeight * (resolvedAspectRatio.coerceIn(0.45f, 3f) * 1.52f)
+            else -> Dp.Unspecified
+        }
     val surface = MaterialTheme.colorScheme.surface
     Box(modifier) {
         BlurredArtworkBackground(
             url = currentUrl,
             modifier = Modifier.fillMaxSize(),
             blurRadiusPx = with(LocalDensity.current) { 56.dp.toPx() },
-            verticalBias = -0.44f,
+            verticalBias = -0.82f,
         )
         Box(
             modifier =
@@ -1082,9 +1090,12 @@ private fun ArtistHeaderImage(
                     Modifier.fillMaxSize().graphicsLayer {
                         scaleX = kenBurnsScale
                         scaleY = kenBurnsScale
+                        transformOrigin = TransformOrigin(0.5f, 0.08f)
                     },
                 contentScale = ContentScale.Crop,
                 alignment = imageAlignment,
+                portraitSafe = true,
+                onImageAspectRatio = { imageAspectRatio = it },
             )
         }
         headerVideoLayer?.invoke(Modifier.matchParentSize())
@@ -2067,7 +2078,7 @@ private fun ArtistAboutCard(
                             url = photoUrl,
                             gradient = { gradient },
                             modifier = Modifier.artistPhotoNavTransition(photoUrl, RoundedCornerShape(28.dp)).fillMaxWidth().height(420.dp),
-                            alignment = BiasAlignment(0f, -0.44f),
+                            alignment = Alignment.TopCenter,
                         )
                     }
                     Row(

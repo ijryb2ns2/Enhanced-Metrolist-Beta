@@ -6,12 +6,10 @@
 package com.metrolist.shared.ui.utils
 
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.toPath
 import androidx.compose.runtime.Composable
@@ -28,7 +26,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.graphics.shapes.RoundedPolygon
-import com.metrolist.shared.settings.Settings
+import com.metrolist.shared.ui.theme.gridCellShape
 
 fun CornerBasedShape.top(): CornerBasedShape = copy(bottomStart = CornerSize(0.dp), bottomEnd = CornerSize(0.dp))
 
@@ -46,32 +44,10 @@ fun segmentedGroupShape(
     return RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-private val artistArtworkPolygons =
-    listOf(
-        MaterialShapes.Sunny,
-        MaterialShapes.Cookie4Sided,
-        MaterialShapes.Cookie6Sided,
-        MaterialShapes.Cookie7Sided,
-        MaterialShapes.Cookie9Sided,
-        MaterialShapes.Cookie12Sided,
-        MaterialShapes.Clover8Leaf,
-        MaterialShapes.Puffy,
-        MaterialShapes.Bun,
-    )
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+/** Uses a clean rounded square for artist artwork so heads and off-center portraits are never clipped by cutouts. */
+@Suppress("UNUSED_PARAMETER")
 @Composable
-fun artistArtworkShape(seed: String): Shape {
-    if (!Settings.shared.uiEnhancements) return CircleShape
-    val hash = seed.hashCode() and Int.MAX_VALUE
-    val startAngle = ((hash / artistArtworkPolygons.size) % 8) * 45
-    val polygon = artistArtworkPolygons[hash % artistArtworkPolygons.size]
-    val sourcePath = polygon.toPath(startAngle = startAngle)
-    return remember(polygon, startAngle) {
-        FittedPolygonShape(Path().apply { addPath(sourcePath) })
-    }
-}
+fun artistArtworkShape(seed: String): Shape = gridCellShape()
 
 // Material's toShape() returns one reused Path per shape; Skiko frees it under another layer sharing the shape (#1205).
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)

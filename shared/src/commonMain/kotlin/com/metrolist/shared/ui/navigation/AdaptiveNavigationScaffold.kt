@@ -306,6 +306,8 @@ fun <T> AdaptiveNavigationScaffold(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
     navigationVisible: Boolean = true,
+    topPillForceVisible: Boolean = false,
+    topPillForceHidden: Boolean = false,
     floatingNavigation: Boolean = false,
     floatingSeparateKey: T? = null,
     onFloatingNavigationHeightChanged: (Dp) -> Unit = {},
@@ -436,8 +438,16 @@ fun <T> AdaptiveNavigationScaffold(
                         ),
                 ) {
                     val autoHidePill = if (topPillBar) Settings.shared.hideTopPillBar else false
-                    var pillVisible by remember(topPillBar) { mutableStateOf(!autoHidePill) }
-                    LaunchedEffect(autoHidePill) { pillVisible = !autoHidePill }
+                    val defaultPillVisible =
+                        when {
+                            topPillForceVisible -> true
+                            topPillForceHidden -> false
+                            else -> !autoHidePill
+                        }
+                    var pillVisible by remember(topPillBar) { mutableStateOf(defaultPillVisible) }
+                    LaunchedEffect(selectedKey, autoHidePill, topPillForceVisible, topPillForceHidden) {
+                        pillVisible = defaultPillVisible
+                    }
                     val topPillPadding by
                         animateDpAsState(
                             targetValue = if (topPillBar && pillVisible) 56.dp else 0.dp,
@@ -500,7 +510,11 @@ fun <T> AdaptiveNavigationScaffold(
                                         selectedKey = selectedKey,
                                         onSelect = { key ->
                                             onSelect(key)
-                                            if (autoHidePill) pillVisible = false
+                                            // Tab switches update via LaunchedEffect without a 1-frame flicker;
+                                            // re-selecting the active tab still stows the pill when auto-hide applies.
+                                            if (key == selectedKey && !topPillForceVisible && !topPillForceHidden && autoHidePill) {
+                                                pillVisible = false
+                                            }
                                         },
                                         itemModifier = itemModifier,
                                     )

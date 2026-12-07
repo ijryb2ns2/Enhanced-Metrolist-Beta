@@ -153,4 +153,73 @@ class ArtworkSmartBackdropTest {
             ),
         )
     }
+
+    @Test
+    fun portraitSafeCropProtectsTopHeadroomAgainstLowSkinCentroid() {
+        val metrics =
+            ArtworkSmartMetrics(
+                aspectRatio = 1.5f,
+                headX = 0.72f,
+                headY = 0.65f,
+                headConfidence = 0.85f,
+                headTopY = 0.55f,
+                subjectTopY = 0.06f,
+                isAnalyzed = true,
+            )
+        val alignment =
+            computeArtworkSmartCropAlignment(
+                metrics = metrics,
+                viewWidth = 1_200f,
+                viewHeight = 520f,
+                portraitSafe = true,
+            ) as ArtworkSmartAlignment
+
+        assertEquals(-1f, alignment.biasY, absoluteTolerance = 0.001f)
+    }
+
+    @Test
+    fun portraitSafeCropTrimsEmptyCeilingWhileKeepingHeadroom() {
+        val metrics =
+            ArtworkSmartMetrics(
+                aspectRatio = 1.5f,
+                headY = 0.44f,
+                headConfidence = 0.85f,
+                headTopY = 0.38f,
+                subjectTopY = 0.36f,
+                isAnalyzed = true,
+            )
+        val alignment =
+            computeArtworkSmartCropAlignment(
+                metrics = metrics,
+                viewWidth = 1_200f,
+                viewHeight = 520f,
+                portraitSafe = true,
+            ) as ArtworkSmartAlignment
+        val visibleY = metrics.aspectRatio / (1_200f / 520f)
+        val cropStart = (alignment.biasY + 1f) * 0.5f * (1f - visibleY)
+
+        assertTrue(cropStart > 0.15f)
+        assertTrue(cropStart <= metrics.subjectTopY - 0.05f)
+    }
+
+    @Test
+    fun portraitSafeSquareCropFollowsUpperSubjectHorizontally() {
+        val metrics =
+            ArtworkSmartMetrics(
+                aspectRatio = 16f / 9f,
+                focalX = 0.42f,
+                upperFocalX = 0.78f,
+                headConfidence = 0f,
+                isAnalyzed = true,
+            )
+        val alignment =
+            computeArtworkSmartCropAlignment(
+                metrics = metrics,
+                viewWidth = 400f,
+                viewHeight = 400f,
+                portraitSafe = true,
+            ) as ArtworkSmartAlignment
+
+        assertTrue(alignment.biasX > 0.7f)
+    }
 }
