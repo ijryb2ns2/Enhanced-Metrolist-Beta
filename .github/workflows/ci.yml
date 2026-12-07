@@ -21,11 +21,14 @@ on:
       runner:
         description: Primary GitHub-hosted macOS runner pool for iOS IPA builds
         required: false
-        default: macos-26
+        default: macos-26-intel
         type: choice
         options:
-          - macos-26
+          - macos-26-intel
+          - macos-15-intel
+          - xcode-27
           - macos-15
+          - macos-26
           - macos-latest
 
 permissions:
@@ -45,7 +48,7 @@ jobs:
       build-ipa: true
       upload-artifact: true
       artifact-name: Metrolist-iOS-IPA
-      runner: ${{ inputs.runner || 'macos-26' }}
+      runner: ${{ inputs.runner || 'macos-26-intel' }}
     secrets:
       GRADLE_ENCRYPTION_KEY: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
       LYPRIO_BASE_URL: ${{ secrets.LYPRIO_BASE_URL }}
@@ -53,10 +56,28 @@ jobs:
       LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
       LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
 
-  ios-ipa-fallback-15:
-    name: Build iOS IPA (Fallback macos-15)
+  ios-ipa-fallback-15-intel:
+    name: Build iOS IPA (Fallback macos-15-intel)
     needs: ios-ipa
-    if: ${{ always() && github.event_name == 'workflow_dispatch' && ((inputs.mode || 'ipa') == 'ipa' || inputs.mode == 'all') && needs.ios-ipa.result != 'success' && needs.ios-ipa.result != 'cancelled' && needs.ios-ipa.outputs.failure_kind != 'code' && (inputs.runner || 'macos-26') != 'macos-15' }}
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && ((inputs.mode || 'ipa') == 'ipa' || inputs.mode == 'all') && needs.ios-ipa.result != 'success' && needs.ios-ipa.result != 'cancelled' && needs.ios-ipa.outputs.failure_kind != 'code' && (inputs.runner || 'macos-26-intel') != 'macos-15-intel' }}
+    uses: ./.github/workflows/reusable-ios-build.yml
+    with:
+      run-verification: false
+      build-ipa: true
+      upload-artifact: true
+      artifact-name: Metrolist-iOS-IPA
+      runner: macos-15-intel
+    secrets:
+      GRADLE_ENCRYPTION_KEY: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+      LYPRIO_BASE_URL: ${{ secrets.LYPRIO_BASE_URL }}
+      LYPRIO_HMAC_KEY: ${{ secrets.LYPRIO_HMAC_KEY }}
+      LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+      LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
+
+  ios-ipa-fallback-arm64:
+    name: Build iOS IPA (Fallback macos-15 arm64)
+    needs: [ios-ipa, ios-ipa-fallback-15-intel]
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && ((inputs.mode || 'ipa') == 'ipa' || inputs.mode == 'all') && needs.ios-ipa.result != 'success' && needs.ios-ipa.result != 'cancelled' && needs.ios-ipa-fallback-15-intel.result != 'success' && needs.ios-ipa-fallback-15-intel.result != 'cancelled' && needs.ios-ipa.outputs.failure_kind != 'code' && needs.ios-ipa-fallback-15-intel.outputs.failure_kind != 'code' && (inputs.runner || 'macos-26-intel') != 'macos-15' }}
     uses: ./.github/workflows/reusable-ios-build.yml
     with:
       run-verification: false
@@ -64,24 +85,6 @@ jobs:
       upload-artifact: true
       artifact-name: Metrolist-iOS-IPA
       runner: macos-15
-    secrets:
-      GRADLE_ENCRYPTION_KEY: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
-      LYPRIO_BASE_URL: ${{ secrets.LYPRIO_BASE_URL }}
-      LYPRIO_HMAC_KEY: ${{ secrets.LYPRIO_HMAC_KEY }}
-      LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
-      LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
-
-  ios-ipa-fallback-latest:
-    name: Build iOS IPA (Fallback macos-latest)
-    needs: [ios-ipa, ios-ipa-fallback-15]
-    if: ${{ always() && github.event_name == 'workflow_dispatch' && ((inputs.mode || 'ipa') == 'ipa' || inputs.mode == 'all') && needs.ios-ipa.result != 'success' && needs.ios-ipa.result != 'cancelled' && needs.ios-ipa-fallback-15.result != 'success' && needs.ios-ipa-fallback-15.result != 'cancelled' && needs.ios-ipa.outputs.failure_kind != 'code' && needs.ios-ipa-fallback-15.outputs.failure_kind != 'code' && (inputs.runner || 'macos-26') != 'macos-latest' }}
-    uses: ./.github/workflows/reusable-ios-build.yml
-    with:
-      run-verification: false
-      build-ipa: true
-      upload-artifact: true
-      artifact-name: Metrolist-iOS-IPA
-      runner: macos-latest
     secrets:
       GRADLE_ENCRYPTION_KEY: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
       LYPRIO_BASE_URL: ${{ secrets.LYPRIO_BASE_URL }}

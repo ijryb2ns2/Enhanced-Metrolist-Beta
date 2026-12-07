@@ -168,7 +168,7 @@ jobs:
     name: Package iOS IPA
     if: inputs.build-ipa || inputs.upload-artifact || inputs.staging-release-tag != ''
     runs-on: ${{ inputs.runner || 'macos-26' }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     outputs:
       failure_kind: ${{ steps.classify.outputs.failure_kind }}
     env:
