@@ -146,6 +146,7 @@ def main():
             for option, configuration, command in (
                 ("--ipa", "Release", "archive"),
                 ("--release", "Release", "archive"),
+                ("--debug-ipa", "Debug", "archive"),
                 ("--sim", "Debug", "build"),
                 ("--device", "Debug", "build"),
             ):
@@ -156,9 +157,15 @@ def main():
                 assert args[args.index("-configuration") + 1] == configuration, (option, args)
                 assert "MARKETING_VERSION=14.0.0" in args, (option, args)
                 assert "CURRENT_PROJECT_VERSION=14.0.0" in args, (option, args)
-                if option in ("--ipa", "--release"):
+                if option in ("--ipa", "--release", "--debug-ipa"):
                     assert "ARCHS=arm64" in args, (option, args)
                     assert "COMPILER_INDEX_STORE_ENABLE=NO" in args, (option, args)
+        spm_env = dict(env, IOS_SPM_CACHE_DIR="/tmp/spm-cache")
+        spm_result = subprocess.run(["bash", str(script), "--debug-ipa"], env=spm_env, capture_output=True, text=True)
+        assert spm_result.returncode == 77, (spm_result.stdout, spm_result.stderr)
+        spm_args = args_file.read_text().splitlines()
+        assert "-clonedSourcePackagesDirPath" in spm_args
+        assert spm_args[spm_args.index("-clonedSourcePackagesDirPath") + 1] == "/tmp/spm-cache"
         (root / "gradle.properties").write_text("appVersion=invalid\n")
         assert subprocess.run(["bash", str(root / "scripts/ios_version.sh")], capture_output=True).returncode != 0
         xcode.unlink()

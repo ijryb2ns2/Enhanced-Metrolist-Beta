@@ -22,6 +22,11 @@ while [[ $# -gt 0 ]]; do
       configuration="Release"
       shift
       ;;
+    --debug-ipa)
+      mode="ipa"
+      configuration="Debug"
+      shift
+      ;;
     --device)
       mode="device"
       configuration="Debug"
@@ -44,7 +49,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     *)
       echo "Unknown option: $1"
-      echo "Usage: $0 [--sim|--ipa|--device] [--run] [--clean]"
+      echo "Usage: $0 [--sim|--ipa|--debug-ipa|--device] [--run] [--clean]"
       exit 1
       ;;
   esac
@@ -59,6 +64,10 @@ fi
 
 marketing_version="$(bash "$root_dir/scripts/ios_version.sh")"
 build_version="$marketing_version"
+spm_args=()
+if [[ -n "${IOS_SPM_CACHE_DIR:-}" ]]; then
+  spm_args=(-clonedSourcePackagesDirPath "$IOS_SPM_CACHE_DIR")
+fi
 
 echo "=================================================="
 echo " Building Metrolist iOS ($configuration - Mode: $mode)"
@@ -75,6 +84,7 @@ if [[ "$mode" == "ipa" ]]; then
     -configuration "$configuration" \
     -destination 'generic/platform=iOS' \
     -archivePath "$archive_path" \
+    ${spm_args[@]+"${spm_args[@]}"} \
     CODE_SIGNING_ALLOWED=NO \
     CODE_SIGNING_REQUIRED=NO \
     CODE_SIGN_IDENTITY="" \
@@ -107,6 +117,11 @@ if [[ "$mode" == "ipa" ]]; then
   rm -rf "$payload_dir" "$dist_dir/Metrolist.ipa"
   mkdir -p "$payload_dir"
   cp -R "$app_bundle" "$payload_dir/"
+  if [[ -n "${METROLIST_BUILD_WATERMARK:-}" ]]; then
+    payload_info="$payload_dir/$(basename "$app_bundle")/Info.plist"
+    /usr/libexec/PlistBuddy -c "Set :MetrolistBuildWatermark $METROLIST_BUILD_WATERMARK" "$payload_info" 2>/dev/null || \
+      /usr/libexec/PlistBuddy -c "Add :MetrolistBuildWatermark string $METROLIST_BUILD_WATERMARK" "$payload_info"
+  fi
   
   (cd "$build_dir" && zip -qr "$dist_dir/Metrolist.ipa" Payload)
   unzip -tq "$dist_dir/Metrolist.ipa"

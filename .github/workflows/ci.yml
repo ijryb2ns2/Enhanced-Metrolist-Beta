@@ -30,6 +30,14 @@ on:
           - macos-15
           - macos-26
           - macos-latest
+      configuration:
+        description: iOS IPA build configuration (Release = optimized daily driver, Debug = much faster iteration IPA)
+        required: false
+        default: Release
+        type: choice
+        options:
+          - Release
+          - Debug
 
 permissions:
   contents: read
@@ -47,7 +55,8 @@ jobs:
       run-verification: false
       build-ipa: true
       upload-artifact: true
-      artifact-name: Metrolist-iOS-IPA
+      artifact-name: ${{ (inputs.configuration || 'Release') == 'Debug' && 'Metrolist-iOS-IPA-Debug' || 'Metrolist-iOS-IPA' }}
+      configuration: ${{ inputs.configuration || 'Release' }}
       runner: ${{ inputs.runner || 'macos-26-intel' }}
     secrets:
       GRADLE_ENCRYPTION_KEY: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
@@ -65,7 +74,8 @@ jobs:
       run-verification: false
       build-ipa: true
       upload-artifact: true
-      artifact-name: Metrolist-iOS-IPA
+      artifact-name: ${{ (inputs.configuration || 'Release') == 'Debug' && 'Metrolist-iOS-IPA-Debug' || 'Metrolist-iOS-IPA' }}
+      configuration: ${{ inputs.configuration || 'Release' }}
       runner: macos-15-intel
     secrets:
       GRADLE_ENCRYPTION_KEY: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
@@ -83,7 +93,8 @@ jobs:
       run-verification: false
       build-ipa: true
       upload-artifact: true
-      artifact-name: Metrolist-iOS-IPA
+      artifact-name: ${{ (inputs.configuration || 'Release') == 'Debug' && 'Metrolist-iOS-IPA-Debug' || 'Metrolist-iOS-IPA' }}
+      configuration: ${{ inputs.configuration || 'Release' }}
       runner: macos-15
     secrets:
       GRADLE_ENCRYPTION_KEY: ${{ secrets.GRADLE_ENCRYPTION_KEY }}

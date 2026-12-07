@@ -43,6 +43,11 @@ on:
         required: false
         default: macos-26
         type: string
+      configuration:
+        description: Xcode/Kotlin framework build configuration for IPA packaging (Release or Debug)
+        required: false
+        default: Release
+        type: string
     outputs:
       failure_kind:
         description: Classifies package-ios failures as code or infra so callers only fallback on infra issues
@@ -227,12 +232,17 @@ jobs:
           TOTAL_MEM_GB="$(( $(sysctl -n hw.memsize) / 1024 / 1024 / 1024 ))"
           if [ "$TOTAL_MEM_GB" -le 9 ]; then
             echo "Compact ${TOTAL_MEM_GB}GB runner detected; configuring 5500m G1GC heap for Kotlin/Native linking."
-            echo 'GRADLE_OPTS=-Dorg.gradle.jvmargs="-Xmx5500m -XX:MaxMetaspaceSize=768m -XX:+UseG1GC -XX:+G1PeriodicGCInvokesConcurrent -Dkotlin.daemon.jvm.options=-Xmx5500m"' >> "$GITHUB_ENV"
+            echo 'GRADLE_OPTS=-Dorg.gradle.configuration-cache=false -Dorg.gradle.jvmargs="-Xmx5500m -XX:MaxMetaspaceSize=768m -XX:+UseG1GC -XX:+G1PeriodicGCInvokesConcurrent -Dkotlin.daemon.jvm.options=-Xmx5500m"' >> "$GITHUB_ENV"
           elif [ "$TOTAL_MEM_GB" -ge 12 ]; then
             HEAP_GB="$(( TOTAL_MEM_GB * 65 / 100 ))"
             if [ "$HEAP_GB" -gt 12 ]; then HEAP_GB=12; fi
             echo "${TOTAL_MEM_GB}GB runner detected; configuring ${HEAP_GB}g ParallelGC heap."
-            echo "GRADLE_OPTS=-Dorg.gradle.jvmargs=\"-Xmx${HEAP_GB}g -XX:MaxMetaspaceSize=1536m -XX:+UseParallelGC -Dkotlin.daemon.jvm.options=-Xmx${HEAP_GB}g\"" >> "$GITHUB_ENV"
+            echo "GRADLE_OPTS=-Dorg.gradle.configuration-cache=false -Dorg.gradle.jvmargs=\"-Xmx${HEAP_GB}g -XX:MaxMetaspaceSize=1536m -XX:+UseParallelGC -Dkotlin.daemon.jvm.options=-Xmx${HEAP_GB}g\"" >> "$GITHUB_ENV"
+          else
+            echo 'GRADLE_OPTS=-Dorg.gradle.configuration-cache=false -Dorg.gradle.jvmargs="-XX:MaxRAMPercentage=60.0 -XX:+UseParallelGC -Dkotlin.daemon.jvm.options=-XX:MaxRAMPercentage=60.0"' >> "$GITHUB_ENV"
+          fi
+          if [ "${{ inputs.configuration }}" != "Debug" ]; then
+            echo 'ORG_GRADLE_PROJECT_kotlin.internal.native.enableReleaseBinaryCache=true' >> "$GITHUB_ENV"
           fi
 
       - name: Fingerprint Kotlin Native toolchain
@@ -273,28 +283,44 @@ jobs:
           test -n "$LYPRIO_BASE_URL" || { echo "LYPRIO_BASE_URL is required for tester releases" >&2; exit 1; }
           test -n "$LYPRIO_HMAC_KEY" || { echo "LYPRIO_HMAC_KEY is required for tester releases" >&2; exit 1; }
 
-      - name: Stamp build watermark
+      - name: Cache SwiftPM packages
+        if: ${{ !inputs.cache-read-only }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: iosApp/.spm-cache
+          key: ios-spm-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.native-toolchain.outputs.xcode }}-${{ hashFiles('iosApp/iosApp.xcodeproj/project.pbxproj') }}
+          restore-keys: |
+            ios-spm-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.native-toolchain.outputs.xcode }}-
+
+      - name: Restore SwiftPM packages (read-only)
+        if: inputs.cache-read-only
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: iosApp/.spm-cache
+          key: ios-spm-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.native-toolchain.outputs.xcode }}-${{ hashFiles('iosApp/iosApp.xcodeproj/project.pbxproj') }}
+          restore-keys: |
+            ios-spm-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.native-toolchain.outputs.xcode }}-
+
+      - name: Resolve build watermark
+        id: build_watermark
         if: inputs.upload-artifact && inputs.staging-release-tag == ''
         shell: bash
-        run: python3 scripts/write_build_watermark.py
-
-      - name: Compile iOS release framework
-        id: compile_framework
-        env:
-          CONFIGURATION: Release
-          ORG_GRADLE_PROJECT_metrolist.verifyPackaging: ${{ inputs.run-verification }}
-          LYPRIO_BASE_URL: ${{ secrets.LYPRIO_BASE_URL }}
-          LYPRIO_HMAC_KEY: ${{ secrets.LYPRIO_HMAC_KEY }}
-        run: ./gradlew :shared:linkReleaseFrameworkIosArm64 --no-configuration-cache
+        run: echo "sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Build iOS IPA
         id: build_ipa
         env:
+          IOS_SPM_CACHE_DIR: iosApp/.spm-cache
+          METROLIST_BUILD_WATERMARK: ${{ steps.build_watermark.outputs.sha }}
           ORG_GRADLE_PROJECT_metrolist.verifyPackaging: ${{ inputs.run-verification }}
           LYPRIO_BASE_URL: ${{ secrets.LYPRIO_BASE_URL }}
           LYPRIO_HMAC_KEY: ${{ secrets.LYPRIO_HMAC_KEY }}
         run: |
-          ./scripts/build_ios.sh --ipa
+          if [ "${{ inputs.configuration }}" = "Debug" ]; then
+            ./scripts/build_ios.sh --debug-ipa
+          else
+            ./scripts/build_ios.sh --ipa
+          fi
           ls -lh dist/Metrolist.ipa
 
       - name: Classify failure type
@@ -302,14 +328,14 @@ jobs:
         if: failure()
         shell: bash
         run: |
-          if [ "${{ steps.compile_framework.outcome }}" = "failure" ] || [ "${{ steps.build_ipa.outcome }}" = "failure" ]; then
+          if [ "${{ steps.build_ipa.outcome }}" = "failure" ]; then
             echo "failure_kind=code" >> "$GITHUB_OUTPUT"
           else
             echo "failure_kind=infra" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Upload iOS debug symbols to Sentry
-        if: inputs.upload-sentry
+        if: inputs.upload-sentry && inputs.configuration != 'Debug'
         env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
         run: |

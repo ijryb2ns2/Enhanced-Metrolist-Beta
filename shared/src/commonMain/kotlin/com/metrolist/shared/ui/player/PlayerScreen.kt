@@ -173,10 +173,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import coil3.SingletonImageLoader
 import coil3.compose.LocalPlatformContext
-import com.metrolist.shared.BUILD_WATERMARK
 import com.metrolist.shared.api.artwork.CanvasArtworkState
 import com.metrolist.shared.api.artwork.CanvasContentSource
 import com.metrolist.shared.api.lyrics.LyricsUtils
+import com.metrolist.shared.buildWatermark
 import com.metrolist.shared.cast.CastState
 import com.metrolist.shared.constants.QueuePeekHeight
 import com.metrolist.shared.generated.resources.Res
@@ -1479,7 +1479,7 @@ fun PlayerScreen(
                         add(
                             PlayerMenuAction(
                                 icon = MetrolistIcons.Rounded.MusicNote,
-                                title = "build $BUILD_WATERMARK",
+                                title = "build ${buildWatermark()}",
                                 onClick = { showPlayerMenu = false },
                             ),
                         )
