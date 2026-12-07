@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,10 +24,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -39,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -52,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.go_back
 import com.metrolist.shared.generated.resources.more_options
+import com.metrolist.shared.generated.resources.search
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.navigation.navigationPopupSource
 import com.metrolist.shared.ui.theme.uiEnhanced
@@ -82,10 +88,77 @@ internal fun CollectionHeader(
     modifier: Modifier = Modifier,
     mediumArtworkSize: Dp = 176.dp,
     fullBleedTop: Boolean = false,
+    editorial: Boolean = false,
     artwork: @Composable (Modifier, Dp) -> Unit,
     actions: @Composable (() -> Unit)? = null,
+    descriptionSlot: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    if (editorial) {
+        val horizontalPadding =
+            when {
+                isWide -> 28.dp
+                isMedium -> 20.dp
+                else -> CollectionHeaderHorizontalPadding
+            }
+        Column(
+            modifier =
+                modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = horizontalPadding)
+                    .padding(top = if (isWide || isMedium) 12.dp else 8.dp, bottom = 18.dp),
+        ) {
+            if (isWide || isMedium) {
+                val coverSize = if (isWide) 232.dp else maxOf(mediumArtworkSize, 184.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(if (isWide) 28.dp else 22.dp),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    artwork(Modifier.size(coverSize), 16.dp)
+                    Column(
+                        modifier = Modifier.weight(1f).padding(bottom = 2.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        content()
+                        actions?.let {
+                            Spacer(Modifier.height(14.dp))
+                            it()
+                        }
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    artwork(
+                        Modifier
+                            .fillMaxWidth(0.68f)
+                            .widthIn(max = 264.dp)
+                            .aspectRatio(1f),
+                        16.dp,
+                    )
+                    Spacer(Modifier.height(18.dp))
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        content = content,
+                    )
+                    actions?.let {
+                        Spacer(Modifier.height(18.dp))
+                        it()
+                    }
+                }
+            }
+            descriptionSlot?.let { slot ->
+                Spacer(Modifier.height(if (isWide || isMedium) 18.dp else 16.dp))
+                slot()
+            }
+        }
+        return
+    }
     val headerModifier =
         when {
             isWide -> Modifier.fillMaxWidth()
@@ -190,6 +263,8 @@ fun CollectionHeaderNavigation(
     chromeScrimVisible: Boolean = false,
     moreOverArtwork: Boolean = true,
     topInset: Dp = 0.dp,
+    onSearchClick: (() -> Unit)? = null,
+    floatingEditorialChrome: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     var chromeVisible by remember { mutableStateOf(true) }
@@ -244,63 +319,166 @@ fun CollectionHeaderNavigation(
                     exit = fadeOut() + slideOutVertically { -it / 2 },
                 ) {
                     val surfaceColor = MaterialTheme.colorScheme.surface
-                    val backTint =
-                        if (overlayChrome) {
-                            lerp(Color.White, MaterialTheme.colorScheme.onSurface, scrimAlpha)
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        }
-                    val backModifier =
-                        if (overlayChrome) {
-                            Modifier.drawBehind { drawCircle(Color.Black, alpha = 0.4f * (1f - scrimAlpha)) }
-                        } else {
+                    val pillFill = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f)
+                    val pillBorder = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)
+                    if (floatingEditorialChrome) {
+                        Box(
                             Modifier
-                        }
-                    val styleMoreOverArtwork = overlayChrome && moreOverArtwork
-                    val moreTint =
-                        if (styleMoreOverArtwork) {
-                            lerp(Color.White, MaterialTheme.colorScheme.onSurface, scrimAlpha)
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        }
-                    val moreModifier =
-                        if (styleMoreOverArtwork) {
-                            Modifier.drawBehind { drawCircle(Color.Black, alpha = 0.4f * (1f - scrimAlpha)) }
-                        } else {
-                            Modifier
-                        }
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .then(
-                                if (overlayChrome) {
-                                    Modifier.drawBehind { drawRect(surfaceColor, alpha = scrimAlpha) }.padding(top = topInset)
-                                } else {
-                                    Modifier
-                                },
-                            ).height(64.dp),
-                    ) {
-                        if (title != null) {
-                            Box(Modifier.fillMaxWidth().height(64.dp), contentAlignment = Alignment.CenterStart) { title() }
-                        }
-                        DetailBackButton(onBackClick, modifier = backModifier, tint = backTint)
-                        if (onMoreOptions != null) {
-                            IconButton(
-                                onClick = onMoreOptions,
+                                .fillMaxWidth()
+                                .drawBehind { drawRect(surfaceColor, alpha = scrimAlpha) }
+                                .padding(top = if (overlayChrome) topInset else 0.dp)
+                                .height(60.dp),
+                        ) {
+                            if (title != null) {
+                                Box(Modifier.fillMaxWidth().height(60.dp), contentAlignment = Alignment.CenterStart) { title() }
+                            }
+                            Box(
                                 modifier =
                                     Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(end = 8.dp, top = 8.dp)
-                                        .then(moreModifier)
+                                        .align(Alignment.CenterStart)
+                                        .padding(start = 16.dp)
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(pillFill)
+                                        .border(0.5.dp, pillBorder, CircleShape)
                                         .tvFocusHighlight(CircleShape)
-                                        .navigationPopupSource(),
-                                shapes = IconButtonDefaults.shapes(),
+                                        .clickable(onClick = onBackClick),
+                                contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
-                                    MetrolistIcons.Default.MoreVert,
-                                    stringResource(Res.string.more_options),
-                                    tint = moreTint,
+                                    imageVector = MetrolistIcons.Filled.ChevronLeft,
+                                    contentDescription = stringResource(Res.string.go_back),
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(24.dp),
                                 )
+                            }
+                            if (onSearchClick != null || onMoreOptions != null) {
+                                Row(
+                                    modifier =
+                                        Modifier
+                                            .align(Alignment.CenterEnd)
+                                            .padding(end = 16.dp)
+                                            .height(40.dp)
+                                            .clip(CircleShape)
+                                            .background(pillFill)
+                                            .border(0.5.dp, pillBorder, CircleShape),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (onSearchClick != null) {
+                                        Box(
+                                            modifier =
+                                                Modifier
+                                                    .size(width = if (onMoreOptions != null) 42.dp else 40.dp, height = 40.dp)
+                                                    .clip(CircleShape)
+                                                    .tvFocusHighlight(CircleShape)
+                                                    .clickable(onClick = onSearchClick),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = MetrolistIcons.Default.Search,
+                                                contentDescription = stringResource(Res.string.search),
+                                                tint = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.size(19.dp),
+                                            )
+                                        }
+                                    }
+                                    if (onSearchClick != null && onMoreOptions != null) {
+                                        Box(
+                                            modifier =
+                                                Modifier
+                                                    .width(0.5.dp)
+                                                    .height(18.dp)
+                                                    .background(pillBorder),
+                                        )
+                                    }
+                                    if (onMoreOptions != null) {
+                                        Box(
+                                            modifier =
+                                                Modifier
+                                                    .size(width = if (onSearchClick != null) 42.dp else 40.dp, height = 40.dp)
+                                                    .clip(CircleShape)
+                                                    .tvFocusHighlight(CircleShape)
+                                                    .navigationPopupSource()
+                                                    .clickable(onClick = onMoreOptions),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = MetrolistIcons.Filled.MoreHoriz,
+                                                contentDescription = stringResource(Res.string.more_options),
+                                                tint = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (scrimAlpha > 0.02f) {
+                                HorizontalDivider(
+                                    modifier = Modifier.align(Alignment.BottomCenter),
+                                    thickness = 0.5.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f * scrimAlpha),
+                                )
+                            }
+                        }
+                    } else {
+                        val backTint =
+                            if (overlayChrome) {
+                                lerp(Color.White, MaterialTheme.colorScheme.onSurface, scrimAlpha)
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                        val backModifier =
+                            if (overlayChrome) {
+                                Modifier.drawBehind { drawCircle(Color.Black, alpha = 0.4f * (1f - scrimAlpha)) }
+                            } else {
+                                Modifier
+                            }
+                        val styleMoreOverArtwork = overlayChrome && moreOverArtwork
+                        val moreTint =
+                            if (styleMoreOverArtwork) {
+                                lerp(Color.White, MaterialTheme.colorScheme.onSurface, scrimAlpha)
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                        val moreModifier =
+                            if (styleMoreOverArtwork) {
+                                Modifier.drawBehind { drawCircle(Color.Black, alpha = 0.4f * (1f - scrimAlpha)) }
+                            } else {
+                                Modifier
+                            }
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .then(
+                                    if (overlayChrome) {
+                                        Modifier.drawBehind { drawRect(surfaceColor, alpha = scrimAlpha) }.padding(top = topInset)
+                                    } else {
+                                        Modifier
+                                    },
+                                ).height(64.dp),
+                        ) {
+                            if (title != null) {
+                                Box(Modifier.fillMaxWidth().height(64.dp), contentAlignment = Alignment.CenterStart) { title() }
+                            }
+                            DetailBackButton(onBackClick, modifier = backModifier, tint = backTint)
+                            if (onMoreOptions != null) {
+                                IconButton(
+                                    onClick = onMoreOptions,
+                                    modifier =
+                                        Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(end = 8.dp, top = 8.dp)
+                                            .then(moreModifier)
+                                            .tvFocusHighlight(CircleShape)
+                                            .navigationPopupSource(),
+                                    shapes = IconButtonDefaults.shapes(),
+                                ) {
+                                    Icon(
+                                        MetrolistIcons.Default.MoreVert,
+                                        stringResource(Res.string.more_options),
+                                        tint = moreTint,
+                                    )
+                                }
                             }
                         }
                     }

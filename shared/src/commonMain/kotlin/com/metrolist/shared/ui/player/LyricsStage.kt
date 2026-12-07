@@ -61,6 +61,7 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -128,6 +129,7 @@ import com.metrolist.shared.generated.resources.album_art
 import com.metrolist.shared.generated.resources.ambient_glow
 import com.metrolist.shared.generated.resources.auto_load_more
 import com.metrolist.shared.generated.resources.automix
+import com.metrolist.shared.generated.resources.automix_enable_in_settings_message
 import com.metrolist.shared.generated.resources.cast
 import com.metrolist.shared.generated.resources.close
 import com.metrolist.shared.generated.resources.lyrics
@@ -136,6 +138,7 @@ import com.metrolist.shared.generated.resources.lyrics_show_translations
 import com.metrolist.shared.generated.resources.lyrics_stage_style
 import com.metrolist.shared.generated.resources.more
 import com.metrolist.shared.generated.resources.next
+import com.metrolist.shared.generated.resources.ok
 import com.metrolist.shared.generated.resources.pause
 import com.metrolist.shared.generated.resources.play
 import com.metrolist.shared.generated.resources.player_quality_lossless
@@ -155,6 +158,7 @@ import com.metrolist.shared.model.LyricsEntry
 import com.metrolist.shared.playback.LocalPlayerSession
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.LocalIsTv
+import com.metrolist.shared.ui.components.AlertDialog
 import com.metrolist.shared.ui.components.BlurredArtworkBackground
 import com.metrolist.shared.ui.components.CrossfadeArtwork
 import com.metrolist.shared.ui.components.FloatingVocalControlPill
@@ -1696,6 +1700,7 @@ private fun StageQueueOverlayPane(
 ) {
     var autoLoadMore by Settings.shared::autoLoadMore
     var autoMixEnabled by Settings.shared::autoMixEnabled
+    var showAutoMixDisabledDialog by remember { mutableStateOf(false) }
     val shuffleDesc = stringResource(Res.string.shuffle)
     val repeatDesc =
         stringResource(
@@ -1803,7 +1808,13 @@ private fun StageQueueOverlayPane(
             StageQueueTogglePill(
                 active = autoMixEnabled,
                 contentDescription = autoMixDesc,
-                onClick = { autoMixEnabled = !autoMixEnabled },
+                onClick = {
+                    if (autoMixEnabled) {
+                        autoMixEnabled = false
+                    } else {
+                        showAutoMixDisabledDialog = true
+                    }
+                },
                 accentBorder = if (autoMixEnabled) accentColor else null,
                 modifier = Modifier.weight(1f),
             ) { tint ->
@@ -1815,6 +1826,18 @@ private fun StageQueueOverlayPane(
                 queueContent(Modifier.fillMaxWidth().weight(1f))
             }
         }
+    }
+    if (showAutoMixDisabledDialog) {
+        AlertDialog(
+            onDismissRequest = { showAutoMixDisabledDialog = false },
+            title = { Text(text = autoMixDesc) },
+            text = { Text(text = stringResource(Res.string.automix_enable_in_settings_message)) },
+            confirmButton = {
+                TextButton(onClick = { showAutoMixDisabledDialog = false }) {
+                    Text(text = stringResource(Res.string.ok))
+                }
+            },
+        )
     }
 }
 

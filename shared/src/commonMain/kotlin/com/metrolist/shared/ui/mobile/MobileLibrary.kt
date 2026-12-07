@@ -914,12 +914,17 @@ internal fun MobileSongCollectionScreen(
                                 onClick = { openSongMenu(song) },
                                 shapes = IconButtonDefaults.shapes(),
                             ) {
-                                Icon(MetrolistIcons.Default.MoreVert, stringResource(Res.string.more_options))
+                                Icon(
+                                    MetrolistIcons.Filled.MoreHoriz,
+                                    stringResource(Res.string.more_options),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                         }
                     }
                 },
                 onTrackMenuClick = { song, _ -> openSongMenu(song) },
+                onDownload = if (displayedSongs.isNotEmpty()) ({ onDownload(displayedSongs) }) else null,
                 reorderMode = playlistReorderMode,
                 onReorder = { fromIndex, toIndex ->
                     val from = displayedSongs.getOrNull(fromIndex)

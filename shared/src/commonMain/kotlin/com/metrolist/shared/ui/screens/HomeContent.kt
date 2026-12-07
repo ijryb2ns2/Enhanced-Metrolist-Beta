@@ -2,18 +2,17 @@
 
 package com.metrolist.shared.ui.screens
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -34,11 +33,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.PageSize
-import androidx.compose.foundation.pager.PagerDefaults
-import androidx.compose.foundation.pager.PagerSnapDistance
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -48,10 +42,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.carousel.CarouselDefaults
-import androidx.compose.material3.carousel.CarouselItemDrawInfo
-import androidx.compose.material3.carousel.HorizontalMultiBrowseCarousel
-import androidx.compose.material3.carousel.rememberCarouselState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -67,7 +57,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -123,10 +112,8 @@ import com.metrolist.shared.ui.components.DesktopHorizontalScrollControls
 import com.metrolist.shared.ui.components.GenreCard
 import com.metrolist.shared.ui.components.SectionTitle
 import com.metrolist.shared.ui.components.SpeedDialGrid
-import com.metrolist.shared.ui.components.VideoShelf
 import com.metrolist.shared.ui.components.YTGridItem
 import com.metrolist.shared.ui.components.YTListItem
-import com.metrolist.shared.ui.components.carouselArtworkShape
 import com.metrolist.shared.ui.components.images.AsyncImage
 import com.metrolist.shared.ui.components.rememberItemPlayback
 import com.metrolist.shared.ui.icons.MetrolistIcons
@@ -325,6 +312,17 @@ private fun rememberHomePagination(
     val currentState by rememberUpdatedState(uiState)
     val loadMore by rememberUpdatedState(onLoadMore)
     var scrollRevision by remember(listState) { mutableLongStateOf(0L) }
+    val isNearEnd by
+        remember(listState) {
+            derivedStateOf {
+                val layout = listState.layoutInfo
+                layout.visibleItemsInfo
+                    .lastOrNull()
+                    ?.index
+                    ?.let { it >= layout.totalItemsCount - 3 } == true
+            }
+        }
+    val nearEndState = rememberUpdatedState(isNearEnd)
     val connection =
         remember(listState) {
             object : NestedScrollConnection {
@@ -332,7 +330,8 @@ private fun rememberHomePagination(
                     available: Offset,
                     source: NestedScrollSource,
                 ): Offset {
-                    if (available.y < 0f) scrollRevision++
+                    // Only mutate snapshot state near the end of the feed to avoid 120Hz invalidations during scroll.
+                    if (available.y < 0f && nearEndState.value) scrollRevision++
                     return Offset.Zero
                 }
             }
@@ -343,7 +342,9 @@ private fun rememberHomePagination(
         if (!isDesktop) return@LaunchedEffect
         var previous = listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
         snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }.collect { position ->
-            if (position.first > previous.first || (position.first == previous.first && position.second > previous.second)) {
+            if (nearEndState.value &&
+                (position.first > previous.first || (position.first == previous.first && position.second > previous.second))
+            ) {
                 scrollRevision++
             }
             previous = position
@@ -354,13 +355,7 @@ private fun rememberHomePagination(
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             val trigger = HomePaginationTrigger()
             snapshotFlow {
-                val layout = listState.layoutInfo
-                val nearEnd =
-                    layout.visibleItemsInfo
-                        .lastOrNull()
-                        ?.index
-                        ?.let { it >= layout.totalItemsCount - 3 } == true
-                Triple(currentState, nearEnd, scrollRevision)
+                Triple(currentState, isNearEnd, scrollRevision)
             }.collect { (state, nearEnd, revision) ->
                 if (trigger.shouldLoad(state, nearEnd, revision)) loadMore?.invoke()
             }
@@ -392,29 +387,6 @@ private fun HomeRevalidationIndicator(
                         liveRegion = LiveRegionMode.Polite
                     },
         )
-    }
-}
-
-@Composable
-private fun HomeShelfTransition(
-    shelf: HomeShelf,
-    content: @Composable (HomeShelf) -> Unit,
-) {
-    val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
-    val sizeSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntSize>()
-    val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
-    val fastEffects = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
-    AnimatedContent(
-        targetState = shelf,
-        contentKey = { current -> current.items.map(YTItem::id) },
-        transitionSpec = {
-            (fadeIn(effects) + scaleIn(spatial, initialScale = 0.96f))
-                .togetherWith(fadeOut(fastEffects))
-                .using(SizeTransform(clip = false) { _, _ -> sizeSpec })
-        },
-        label = "homeShelf",
-    ) { current ->
-        content(current)
     }
 }
 
@@ -475,11 +447,7 @@ fun LazyListScope.renderHomeShelves(
         if (shelf.style == HomeShelfStyle.SONG_LIST && !shelf.items.isVideoShelf()) {
             item(key = shelf.key, contentType = "home_list_header") {
                 Box(
-                    Modifier.fillMaxWidth().animateItem(
-                        fadeInSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
-                        placementSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
-                        fadeOutSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-                    ),
+                    Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.TopCenter,
                 ) {
                     Box(Modifier.widthIn(max = ContentMaxWidth).fillMaxWidth()) {
@@ -505,11 +473,7 @@ fun LazyListScope.renderHomeShelves(
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .animateItem(
-                            fadeInSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
-                            placementSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
-                            fadeOutSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-                        ).padding(bottom = if (index == shelf.items.lastIndex) 16.dp else 0.dp),
+                        .padding(bottom = if (index == shelf.items.lastIndex) 16.dp else 0.dp),
                     contentAlignment = Alignment.TopCenter,
                 ) {
                     Box(Modifier.widthIn(max = ContentMaxWidth).fillMaxWidth().padding(horizontal = if (isWide) 24.dp else 16.dp)) {
@@ -534,42 +498,36 @@ fun LazyListScope.renderHomeShelves(
             Box(
                 modifier =
                     Modifier
-                        .animateItem(
-                            fadeInSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
-                            placementSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
-                            fadeOutSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-                        ).fillMaxWidth()
+                        .fillMaxWidth()
                         .padding(bottom = if (isWide) 24.dp else 16.dp),
                 contentAlignment = Alignment.TopCenter,
             ) {
                 Box(modifier = if (isWide) Modifier.widthIn(max = ContentMaxWidth).fillMaxWidth() else Modifier.fillMaxWidth()) {
-                    HomeShelfTransition(shelf) { current ->
-                        DefaultHomeShelf(
-                            shelf = current,
-                            shuffleLabel = shuffleLabel,
-                            onItemClick = onItemClick,
-                            onVideoItemClick = onVideoItemClick,
-                            onSpeedDialItemClick = onSpeedDialItemClick,
-                            onItemLongClick = onItemLongClick,
-                            onShuffleSongs = onShuffleSongs,
-                            onPlaySongs = onPlaySongs,
-                            onLibraryClick = onLibraryClick,
-                            onLocalShelfClick = onLocalShelfClick,
-                            onSpeedDialItemLongClick = onSpeedDialItemLongClick,
-                            onSpeedDialItemSecondaryClick = onSpeedDialItemSecondaryClick,
-                            onArtistClick = onArtistClick,
-                            onAlbumClick = onAlbumClick,
-                            onPlayAlbum = onPlayAlbum,
-                            currentSongId = currentSongId,
-                            isPlaying = isPlaying,
-                            isItemEnabled = isItemEnabled,
-                            onShowSurpriseMenu = onShowSurpriseMenu,
-                            onShowSurpriseSecondaryMenu = onShowSurpriseSecondaryMenu,
-                            isLandscape = isLandscape,
-                            speedDialSurpriseAtEndOfFirstPage = speedDialSurpriseAtEndOfFirstPage,
-                            isWide = isWide,
-                        )
-                    }
+                    DefaultHomeShelf(
+                        shelf = shelf,
+                        shuffleLabel = shuffleLabel,
+                        onItemClick = onItemClick,
+                        onVideoItemClick = onVideoItemClick,
+                        onSpeedDialItemClick = onSpeedDialItemClick,
+                        onItemLongClick = onItemLongClick,
+                        onShuffleSongs = onShuffleSongs,
+                        onPlaySongs = onPlaySongs,
+                        onLibraryClick = onLibraryClick,
+                        onLocalShelfClick = onLocalShelfClick,
+                        onSpeedDialItemLongClick = onSpeedDialItemLongClick,
+                        onSpeedDialItemSecondaryClick = onSpeedDialItemSecondaryClick,
+                        onArtistClick = onArtistClick,
+                        onAlbumClick = onAlbumClick,
+                        onPlayAlbum = onPlayAlbum,
+                        currentSongId = currentSongId,
+                        isPlaying = isPlaying,
+                        isItemEnabled = isItemEnabled,
+                        onShowSurpriseMenu = onShowSurpriseMenu,
+                        onShowSurpriseSecondaryMenu = onShowSurpriseSecondaryMenu,
+                        isLandscape = isLandscape,
+                        speedDialSurpriseAtEndOfFirstPage = speedDialSurpriseAtEndOfFirstPage,
+                        isWide = isWide,
+                    )
                 }
             }
         }
@@ -617,22 +575,17 @@ internal fun DefaultHomeShelf(
         )
 
         if (isVideoShelf) {
-            val state = rememberCarouselState { shelf.items.size }
-            DesktopHorizontalScrollControls(state) {
-                VideoShelf(
-                    items = shelf.items,
-                    showDurationBadge = true,
-                    onItemClick = onVideoItemClick,
-                    onItemLongClick = onItemLongClick,
-                    isWide = isWide,
-                    currentSongId = currentSongId,
-                    isPlaying = isPlaying,
-                    isItemEnabled = isItemEnabled,
-                    onArtistClick = onArtistClick,
-                    onAlbumClick = onAlbumClick,
-                    state = state,
-                )
-            }
+            HomeVideoShelf(
+                shelf = shelf,
+                onItemClick = onVideoItemClick,
+                onItemLongClick = onItemLongClick,
+                isWide = isWide,
+                currentSongId = currentSongId,
+                isPlaying = isPlaying,
+                isItemEnabled = isItemEnabled,
+                onArtistClick = onArtistClick,
+                onAlbumClick = onAlbumClick,
+            )
             return@Column
         }
         when (shelf.style) {
@@ -717,7 +670,7 @@ private fun HomeShelfHeader(
     isWide: Boolean,
     onPlaySongs: ((List<SongItem>) -> Unit)?,
 ) {
-    val songs = shelf.items.filterIsInstance<SongItem>().filter(isItemEnabled)
+    val songs = remember(shelf.items, isItemEnabled) { shelf.items.filterIsInstance<SongItem>().filter(isItemEnabled) }
     val isLibraryAlbums = shelf.headerAction == HomeShelfHeaderAction.LIBRARY && shelf.browseId?.startsWith("FEmusic_library") == true
     SectionTitle(
         title = shelf.headerTitle ?: shelf.title,
@@ -766,6 +719,69 @@ private fun HomeShelfHeader(
 }
 
 @Composable
+private fun HomeVideoShelf(
+    shelf: HomeShelf,
+    onItemClick: (YTItem) -> Unit,
+    onItemLongClick: ((YTItem) -> Unit)?,
+    isWide: Boolean,
+    currentSongId: State<String?>,
+    isPlaying: State<Boolean>,
+    isItemEnabled: (YTItem) -> Boolean,
+    onArtistClick: ((String) -> Unit)?,
+    onAlbumClick: ((String) -> Unit)?,
+) {
+    val cardWidth = if (isWide) 304.dp else 264.dp
+    val state = rememberLazyListState()
+    val horizontalPadding = if (isWide) 24.dp else 16.dp
+    DesktopHorizontalScrollControls(state) {
+        val rowModifier =
+            if (isDesktop) {
+                val fling = rememberGalleryFlingBehavior()
+                Modifier.fillMaxWidth().carouselScroll(state, fling)
+            } else {
+                Modifier.fillMaxWidth()
+            }
+        LazyRow(
+            state = state,
+            flingBehavior = ScrollableDefaults.flingBehavior(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(horizontal = horizontalPadding),
+            modifier = rowModifier,
+        ) {
+            itemsIndexed(
+                items = shelf.items,
+                key = { index, item -> item.homeKey(shelf.key, index) },
+                contentType = { _, _ -> "home_video" },
+            ) { _, item ->
+                val enabled = !item.isUnavailable && isItemEnabled(item)
+                val playback by rememberItemPlayback(item.id, currentSongId, isPlaying)
+                Box(Modifier.width(cardWidth).clipToBounds()) {
+                    YTGridItem(
+                        item = item,
+                        showDurationBadge = true,
+                        onClick = { onItemClick(item) },
+                        onLongClick = onItemLongClick?.let { callback -> { callback(item) } },
+                        onShowMenu = onItemLongClick,
+                        onArtistClick = onArtistClick.takeIf { enabled },
+                        onAlbumClick = onAlbumClick.takeIf { enabled },
+                        isCurrent = playback.isCurrent,
+                        isPlaying = playback.isPlaying,
+                        enabled = enabled,
+                        imageSize = cardWidth,
+                        fillWidth = true,
+                        artworkAspectRatio = 16f / 9f,
+                        contentPadding = 0.dp,
+                        titleMaxLines = 1,
+                        largeText = isWide,
+                        clickableMetadata = isWide && !LocalIsTv.current,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun HomeCarouselShelf(
     shelf: HomeShelf,
     onItemClick: (YTItem) -> Unit,
@@ -778,43 +794,58 @@ private fun HomeCarouselShelf(
     isItemEnabled: (YTItem) -> Boolean,
     isWide: Boolean = false,
 ) {
-    val imageSize = CarouselItemSize
-    val state = rememberCarouselState { shelf.items.size }
+    val imageSize = if (isWide) CarouselItemSize else 156.dp
+    val horizontalPadding = if (isWide) 24.dp else 16.dp
+    val spacing = if (isWide) CarouselItemSpacing else 12.dp
+    val state = rememberLazyListState()
     DesktopHorizontalScrollControls(state) {
-        // Material 3 1.13 defaults to one item per fling; keep capped momentum with snapping.
-        val carouselFling = rememberGalleryFlingBehavior(CarouselDefaults.multiBrowseFlingBehavior(state))
-        HorizontalMultiBrowseCarousel(
+        val rowModifier =
+            if (isDesktop) {
+                val fling = rememberGalleryFlingBehavior()
+                Modifier.fillMaxWidth().carouselScroll(state, fling)
+            } else {
+                Modifier.fillMaxWidth()
+            }
+        LazyRow(
             state = state,
-            flingBehavior = carouselFling,
-            preferredItemWidth = imageSize,
-            itemSpacing = CarouselItemSpacing,
-            contentPadding = PaddingValues(0.dp),
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = if (isWide) 24.dp else 16.dp)
-                    .carouselScroll(state, carouselFling),
-        ) { index ->
-            val item = shelf.items[index]
-            CarouselItem(
-                item,
-                imageSize,
-                imageSize,
-                isWide,
-                isItemEnabled,
-                onItemClick,
-                onItemLongClick,
-                onArtistClick,
-                onAlbumClick,
-                onPlayAlbum,
-                currentSongId,
-                isPlaying,
-                carouselItemDrawInfo,
-                Modifier.maskClip(carouselArtworkShape(item)),
-            )
+            flingBehavior = ScrollableDefaults.flingBehavior(),
+            horizontalArrangement = Arrangement.spacedBy(spacing),
+            contentPadding = PaddingValues(horizontal = horizontalPadding),
+            modifier = rowModifier,
+        ) {
+            itemsIndexed(
+                items = shelf.items,
+                key = { index, item -> item.homeKey(shelf.key, index) },
+                contentType = { _, item -> homeCarouselContentType(item) },
+            ) { _, item ->
+                CarouselItem(
+                    item = item,
+                    itemWidth = imageSize,
+                    imageSize = imageSize,
+                    isWide = isWide,
+                    isItemEnabled = isItemEnabled,
+                    onItemClick = onItemClick,
+                    onItemLongClick = onItemLongClick,
+                    onArtistClick = onArtistClick,
+                    onAlbumClick = onAlbumClick,
+                    onPlayAlbum = onPlayAlbum,
+                    currentSongId = currentSongId,
+                    isPlaying = isPlaying,
+                    squareArtwork = true,
+                )
+            }
         }
     }
 }
+
+private fun homeCarouselContentType(item: YTItem): Int =
+    when (item) {
+        is ArtistItem -> 1
+        is AlbumItem -> 2
+        is PlaylistItem -> 3
+        is SongItem -> 4
+        else -> 0
+    }
 
 @Composable
 private fun CarouselItem(
@@ -830,11 +861,10 @@ private fun CarouselItem(
     onPlayAlbum: ((AlbumItem) -> Unit)?,
     currentSongId: State<String?>,
     isPlaying: State<Boolean>,
-    carouselItemDrawInfo: CarouselItemDrawInfo? = null,
-    artworkModifier: Modifier = Modifier,
+    squareArtwork: Boolean = false,
 ) {
     val playback by rememberItemPlayback(item.id, currentSongId, isPlaying)
-    Box((if (carouselItemDrawInfo == null) Modifier.width(itemWidth) else Modifier.fillMaxWidth()).clipToBounds()) {
+    Box(Modifier.width(itemWidth).clipToBounds()) {
         val enabled = !item.isUnavailable && isItemEnabled(item)
         YTGridItem(
             item = item,
@@ -850,10 +880,8 @@ private fun CarouselItem(
             isPlaying = playback.isPlaying,
             enabled = enabled,
             imageSize = imageSize,
-            fillWidth = carouselItemDrawInfo != null,
-            squareArtwork = carouselItemDrawInfo != null,
-            artworkModifier = artworkModifier,
-            carouselItemDrawInfo = carouselItemDrawInfo,
+            fillWidth = false,
+            squareArtwork = squareArtwork,
             contentPadding = 0.dp,
             titleMaxLines = 1,
             largeText = isWide,
@@ -1076,7 +1104,10 @@ private fun HomeGallery(
             .then(if (carded) Modifier.padding(horizontal = if (isWide) 24.dp else GridScreenPadding) else Modifier)
             .then(
                 if (carded) {
-                    Modifier.shadow(2.dp, cardShape).background(MaterialTheme.colorScheme.surfaceContainerLow, cardShape).clip(cardShape)
+                    Modifier
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow, cardShape)
+                        .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), cardShape)
+                        .clip(cardShape)
                 } else {
                     Modifier
                 },
@@ -1093,49 +1124,39 @@ private fun HomeGallery(
                     GridScreenPadding
                 },
         )
-    val pageContent: @Composable (Int) -> Unit = { page ->
-        Column(Modifier.width(itemWidth), verticalArrangement = Arrangement.spacedBy(rowSpacing)) {
-            repeat(rows) { row ->
-                val index = page * rows + row
-                shelf.items.getOrNull(index)?.let { item ->
-                    Box(Modifier.fillMaxWidth().height(effectiveRowHeight).clipToBounds()) {
-                        content(index, item)
+    val state = rememberLazyListState()
+    DesktopHorizontalScrollControls(state) {
+        val rowModifier =
+            if (isDesktop) {
+                val flingBehavior = rememberGalleryFlingBehavior()
+                galleryModifier.carouselScroll(state, flingBehavior)
+            } else {
+                galleryModifier
+            }
+        LazyRow(
+            state = state,
+            flingBehavior = ScrollableDefaults.flingBehavior(),
+            horizontalArrangement = Arrangement.spacedBy(pageSpacing),
+            contentPadding = contentPadding,
+            modifier = rowModifier,
+        ) {
+            items(
+                count = pageCount,
+                key = { page -> shelf.items[page * rows].homeKey(shelf.key, page * rows) },
+                contentType = { "gallery_page" },
+            ) { page ->
+                Column(Modifier.width(itemWidth), verticalArrangement = Arrangement.spacedBy(rowSpacing)) {
+                    repeat(rows) { row ->
+                        val index = page * rows + row
+                        shelf.items.getOrNull(index)?.let { item ->
+                            Box(Modifier.fillMaxWidth().height(effectiveRowHeight).clipToBounds()) {
+                                content(index, item)
+                            }
+                        }
                     }
                 }
             }
         }
-    }
-    if (isDesktop) {
-        val state = rememberLazyListState()
-        val flingBehavior = rememberGalleryFlingBehavior()
-        DesktopHorizontalScrollControls(state) {
-            LazyRow(
-                state = state,
-                horizontalArrangement = Arrangement.spacedBy(pageSpacing),
-                contentPadding = contentPadding,
-                modifier = galleryModifier.carouselScroll(state, flingBehavior),
-            ) {
-                items(pageCount, key = { page -> shelf.items[page * rows].homeKey(shelf.key, page * rows) }) { page ->
-                    pageContent(page)
-                }
-            }
-        }
-        return
-    }
-    val state = rememberPagerState { pageCount }
-    val flingBehavior =
-        rememberGalleryFlingBehavior(PagerDefaults.flingBehavior(state, pagerSnapDistance = PagerSnapDistance.atMost(pageCount)))
-    HorizontalPager(
-        state = state,
-        pageSize = PageSize.Fixed(itemWidth),
-        pageSpacing = pageSpacing,
-        flingBehavior = flingBehavior,
-        key = { page -> shelf.items[page * rows].homeKey(shelf.key, page * rows) },
-        verticalAlignment = Alignment.Top,
-        contentPadding = contentPadding,
-        modifier = galleryModifier.carouselScroll(state, flingBehavior),
-    ) { page ->
-        pageContent(page)
     }
 }
 
@@ -1300,18 +1321,16 @@ private fun HomeNowPlayingHero() {
     val song by session.currentSong.collectAsState()
     val current = song ?: return
     val isPlaying by session.isPlaying.collectAsState()
-    val progress by session.progress.collectAsState()
-    val trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f)
-    val fillColor = MaterialTheme.colorScheme.primary
+    val artistNames = remember(current.id, current.artists) { current.artists.joinToString(", ") { it.name } }
     val cardShape = RoundedCornerShape(20.dp)
     Surface(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .shadow(3.dp, cardShape)
                 .clickable { session.togglePlayPause() },
         shape = cardShape,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
     ) {
         Row(
             modifier = Modifier.padding(12.dp),
@@ -1319,6 +1338,7 @@ private fun HomeNowPlayingHero() {
         ) {
             AsyncImage(
                 url = current.thumbnail,
+                smartCrop = false,
                 modifier = Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)),
             )
             Spacer(Modifier.width(12.dp))
@@ -1331,7 +1351,7 @@ private fun HomeNowPlayingHero() {
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = current.artists.joinToString(", ") { it.name },
+                    text = artistNames,
                     style =
                         MaterialTheme.typography.bodySmall.copy(
                             fontWeight = FontWeight.Light,
@@ -1342,11 +1362,7 @@ private fun HomeNowPlayingHero() {
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(8.dp))
-                Canvas(modifier = Modifier.fillMaxWidth().height(2.dp)) {
-                    val y = size.height / 2f
-                    drawLine(trackColor, Offset(0f, y), Offset(size.width, y), strokeWidth = size.height)
-                    drawLine(fillColor, Offset(0f, y), Offset(size.width * progress.coerceIn(0f, 1f), y), strokeWidth = size.height)
-                }
+                HomeNowPlayingProgressBar()
             }
             Spacer(Modifier.width(8.dp))
             Icon(
@@ -1356,5 +1372,18 @@ private fun HomeNowPlayingHero() {
                 tint = MaterialTheme.colorScheme.primary,
             )
         }
+    }
+}
+
+@Composable
+private fun HomeNowPlayingProgressBar() {
+    val session = LocalPlayerSession.current ?: return
+    val progress by session.progress.collectAsState()
+    val trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f)
+    val fillColor = MaterialTheme.colorScheme.primary
+    Canvas(modifier = Modifier.fillMaxWidth().height(2.dp)) {
+        val y = size.height / 2f
+        drawLine(trackColor, Offset(0f, y), Offset(size.width, y), strokeWidth = size.height)
+        drawLine(fillColor, Offset(0f, y), Offset(size.width * progress.coerceIn(0f, 1f), y), strokeWidth = size.height)
     }
 }

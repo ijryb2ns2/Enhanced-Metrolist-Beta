@@ -12,16 +12,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.metrolist.shared.ui.utils.toLinkSegments
 import com.metrolist.shared.utils.openUrl
 
@@ -35,6 +38,7 @@ fun ExpandableText(
     showLessText: String,
     linkColor: Color = MaterialTheme.colorScheme.primary,
     bodyColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    editorialMoreLabel: Boolean = false,
     onExpandedChange: ((Boolean) -> Unit)? = null,
     onExpansionFinished: (() -> Unit)? = null,
 ) {
@@ -94,14 +98,30 @@ fun ExpandableText(
         )
 
         if (hasOverflow) {
-            Text(
-                text = if (isExpanded) showLessText else showMoreText,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-                modifier =
-                    Modifier
-                        .padding(top = 4.dp),
-            )
+            if (editorialMoreLabel) {
+                Text(
+                    text = (if (isExpanded) showLessText else showMoreText).uppercase(),
+                    style =
+                        MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.6.sp,
+                        ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier =
+                        Modifier
+                            .align(Alignment.End)
+                            .padding(top = 4.dp),
+                )
+            } else {
+                Text(
+                    text = if (isExpanded) showLessText else showMoreText,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier =
+                        Modifier
+                            .padding(top = 4.dp),
+                )
+            }
         }
     }
 }

@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -46,11 +47,16 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.edit_playlist
+import com.metrolist.shared.generated.resources.show_less
+import com.metrolist.shared.generated.resources.show_more
 import com.metrolist.shared.model.PlaylistItem
 import com.metrolist.shared.ui.components.images.AsyncImage
 import com.metrolist.shared.ui.icons.MetrolistIcons
@@ -74,18 +80,35 @@ fun PlaylistHeader(
     isMedium: Boolean = false,
     mediumArtworkSize: Dp = 176.dp,
     fullBleedTop: Boolean = false,
+    editorial: Boolean = false,
     titleModifier: Modifier = Modifier,
     actions: @Composable (() -> Unit)? = null,
     artworkShadow: Boolean = false,
     onArtworkPlaced: ((LayoutCoordinates) -> Unit)? = null,
 ) {
+    val centered = editorial && !isWide && !isMedium
+    val description = playlist?.description?.takeIf(String::isNotBlank)
+    val showMoreLabel = if (editorial && description != null) stringResource(Res.string.show_more) else ""
+    val showLessLabel = if (editorial && description != null) stringResource(Res.string.show_less) else ""
+    val titleStyle =
+        if (editorial) {
+            when {
+                isWide -> MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold)
+                isMedium -> MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold)
+                else -> MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
+            }
+        } else {
+            MaterialTheme.typography.headlineMediumEmphasized
+        }
     CollectionHeader(
         isWide = isWide,
         isMedium = isMedium,
         modifier = modifier,
         mediumArtworkSize = mediumArtworkSize,
         fullBleedTop = fullBleedTop,
+        editorial = editorial,
         artwork = { artworkModifier, cornerRadius ->
+            val shape = RoundedCornerShape(cornerRadius)
             PlaylistHeaderArtwork(
                 playlist = playlist,
                 cover = cover ?: playlist?.let(::libraryCover),
@@ -93,20 +116,45 @@ fun PlaylistHeader(
                 fallbackIcon = fallbackIcon,
                 modifier =
                     artworkModifier
-                        .then(if (artworkShadow) Modifier.shadow(6.dp, RoundedCornerShape(cornerRadius)) else Modifier)
+                        .then(if (artworkShadow && cornerRadius > 0.dp) Modifier.shadow(8.dp, shape) else Modifier)
                         .then(onArtworkPlaced?.let { cb -> Modifier.onGloballyPositioned(cb) } ?: Modifier)
-                        .clip(RoundedCornerShape(cornerRadius)),
+                        .clip(shape)
+                        .then(
+                            if (editorial && cornerRadius > 0.dp) {
+                                Modifier.border(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), shape)
+                            } else {
+                                Modifier
+                            },
+                        ),
             )
         },
         actions = actions,
+        descriptionSlot =
+            if (editorial && description != null) {
+                {
+                    ExpandableText(
+                        text = description,
+                        collapsedMaxLines = 2,
+                        showMoreText = showMoreLabel,
+                        showLessText = showLessLabel,
+                        editorialMoreLabel = true,
+                    )
+                }
+            } else {
+                null
+            },
     ) {
         PlaylistTitleAndDescription(
-            playlist,
-            MaterialTheme.typography.headlineMediumEmphasized,
-            onEdit,
-            songCountLabel,
-            onAuthorClick,
-            titleModifier,
+            playlist = playlist,
+            style = titleStyle,
+            onEdit = onEdit,
+            metadataLabel = songCountLabel,
+            onAuthorClick = onAuthorClick,
+            titleModifier = titleModifier,
+            editorial = editorial,
+            centered = centered,
+            isWide = isWide,
+            isMedium = isMedium,
         )
     }
 }
@@ -158,21 +206,36 @@ private fun PlaylistTitleAndDescription(
     metadataLabel: String,
     onAuthorClick: ((String) -> Unit)?,
     titleModifier: Modifier = Modifier,
+    editorial: Boolean = false,
+    centered: Boolean = false,
+    isWide: Boolean = false,
+    isMedium: Boolean = false,
 ) {
+    val textAlign = if (centered) TextAlign.Center else TextAlign.Start
     val metadataVisible = remember(playlist?.id) { MutableTransitionState(false) }
     metadataVisible.targetState = metadataLabel.isNotBlank()
     val description = playlist?.description
     val descriptionVisible = remember(playlist?.id) { MutableTransitionState(false) }
-    descriptionVisible.targetState = !description.isNullOrBlank()
+    descriptionVisible.targetState = !editorial && !description.isNullOrBlank()
     Column(
-        modifier = Modifier.animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec()),
+        modifier = Modifier.fillMaxWidth().animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec()),
+        horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start,
+        verticalArrangement = if (editorial) Arrangement.spacedBy(4.dp) else Arrangement.Top,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = if (centered) Modifier.fillMaxWidth() else Modifier,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = if (centered) Arrangement.Center else Arrangement.Start,
+        ) {
             ExpandablePlaylistTitle(
                 title = playlist?.title.orEmpty(),
                 style = style,
                 playlistId = playlist?.id,
-                modifier = Modifier.weight(1f).then(titleModifier),
+                textAlign = textAlign,
+                collapsedMaxLines = if (editorial) 3 else 2,
+                modifier =
+                    (if (centered && onEdit == null) Modifier.fillMaxWidth() else Modifier.weight(1f, fill = !centered))
+                        .then(titleModifier),
             )
             if (onEdit != null) {
                 IconButton(onClick = onEdit, shapes = IconButtonDefaults.shapes()) {
@@ -191,15 +254,23 @@ private fun PlaylistTitleAndDescription(
             Row(
                 modifier = clickable,
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, if (centered) Alignment.CenterHorizontally else Alignment.Start),
             ) {
                 playlist.authorThumbnail?.let { thumbnail ->
-                    AsyncImage(url = thumbnail, modifier = Modifier.size(24.dp).clip(CircleShape))
+                    AsyncImage(url = thumbnail, smartCrop = false, modifier = Modifier.size(22.dp).clip(CircleShape))
                 }
                 Text(
                     text = author,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.primary,
+                    style =
+                        if (editorial) {
+                            (if (isWide) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium).copy(
+                                fontWeight = FontWeight.Medium,
+                            )
+                        } else {
+                            MaterialTheme.typography.titleLarge
+                        },
+                    color = if (editorial) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.86f) else MaterialTheme.colorScheme.primary,
+                    textAlign = textAlign,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -213,9 +284,20 @@ private fun PlaylistTitleAndDescription(
                 shrinkVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
         ) {
             Text(
-                text = metadataLabel,
-                style = MaterialTheme.typography.bodyMedium,
+                text = if (editorial) metadataLabel.uppercase() else metadataLabel,
+                style =
+                    if (editorial) {
+                        (if (isWide || isMedium) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelSmall).copy(
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = 0.8.sp,
+                        )
+                    } else {
+                        MaterialTheme.typography.bodyMedium
+                    },
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = textAlign,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
         AnimatedVisibility(
@@ -248,6 +330,7 @@ private fun ExpandablePlaylistTitle(
     modifier: Modifier = Modifier,
     playlistId: String? = null,
     collapsedMaxLines: Int = 2,
+    textAlign: TextAlign = TextAlign.Start,
 ) {
     var isExpanded by remember(playlistId, title) { mutableStateOf(false) }
     var canExpand by remember(playlistId, title) { mutableStateOf(false) }
@@ -256,6 +339,7 @@ private fun ExpandablePlaylistTitle(
     Text(
         text = title,
         style = style,
+        textAlign = textAlign,
         maxLines = if (isExpanded) Int.MAX_VALUE else collapsedMaxLines,
         overflow = TextOverflow.Ellipsis,
         onTextLayout = { layoutResult ->

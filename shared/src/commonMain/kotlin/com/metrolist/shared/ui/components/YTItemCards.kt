@@ -262,25 +262,38 @@ fun SongListItem(
     showAlbum: Boolean = false,
     longClickEnabled: Boolean = true,
     enabled: Boolean = !song.isUnavailable,
+    flatStyle: Boolean = false,
 ) {
     val effectiveSong = SongMetadataState.displayed(song)
-    val hasArtwork = song.thumbnail != null && (isCurrent || showThumbnail || leadingContent != null || index == null)
+    val hasArtwork = song.thumbnail != null && ((isCurrent && !flatStyle) || showThumbnail || leadingContent != null || index == null)
     val colors = animateCurrentSongColors(isCurrent)
-    val contentColor = colors.content
-    val subtitleColor = colors.subtitle
-    val linkColor = colors.link
-    val artworkShape = animatedCurrentSongArtworkShape(isCurrent, gridCellShape())
-    val artworkRotation by rememberCurrentSongArtworkRotation(isCurrent, isPlaying)
+    val rowShape = if (flatStyle) RoundedCornerShape(10.dp) else if (isCurrent) CircleShape else gridCellShape()
+    val rowBackground =
+        when {
+            flatStyle && isCurrent -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
+            flatStyle -> Color.Transparent
+            else -> colors.container
+        }
+    val contentColor = if (flatStyle) MaterialTheme.colorScheme.onSurface else colors.content
+    val subtitleColor = if (flatStyle) MaterialTheme.colorScheme.onSurfaceVariant else colors.subtitle
+    val linkColor = if (flatStyle) MaterialTheme.colorScheme.onSurface else colors.link
+    val artworkShape =
+        if (flatStyle) {
+            RoundedCornerShape(8.dp)
+        } else {
+            animatedCurrentSongArtworkShape(isCurrent, gridCellShape())
+        }
+    val artworkRotation by rememberCurrentSongArtworkRotation(isCurrent && !flatStyle, isPlaying)
     val numberedArtwork = index != null && !showThumbnail && leadingContent == null
     Row(
         modifier =
             modifier
                 .fillMaxWidth()
-                .heightIn(min = 56.dp)
+                .heightIn(min = if (flatStyle) 54.dp else 56.dp)
                 .alpha(if (enabled) 1f else 0.38f)
-                .clip(if (isCurrent) CircleShape else gridCellShape())
-                .background(colors.container)
-                .focusOutline(if (isCurrent) CircleShape else gridCellShape())
+                .clip(rowShape)
+                .background(rowBackground)
+                .focusOutline(rowShape)
                 .currentSongSemantics(isCurrent, isPlaying)
                 .combinedClickable(
                     onClick = {
@@ -292,7 +305,7 @@ fun SongListItem(
                     },
                     onLongClick = if (longClickEnabled) onLongClick ?: onShowMenu else null,
                 ).onSecondaryClick(onShowMenu)
-                .padding(horizontal = 8.dp, vertical = 8.dp),
+                .padding(horizontal = if (flatStyle) 4.dp else 8.dp, vertical = if (flatStyle) 9.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         leadingContent?.let {
@@ -351,6 +364,7 @@ fun SongListItem(
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop,
                         alignment = Alignment.TopCenter,
+                        smartCrop = false,
                     )
                 }
             }
@@ -415,9 +429,14 @@ fun SongListItem(
         } else {
             IconButton(modifier = Modifier.navigationPopupSource(), onClick = onShowMenu, shapes = IconButtonDefaults.shapes()) {
                 Icon(
-                    MetrolistIcons.Default.MoreVert,
+                    if (flatStyle) MetrolistIcons.Filled.MoreHoriz else MetrolistIcons.Default.MoreVert,
                     contentDescription = stringResource(Res.string.more_options),
-                    tint = if (isCurrent) contentColor else LocalContentColor.current,
+                    tint =
+                        when {
+                            flatStyle -> MaterialTheme.colorScheme.onSurfaceVariant
+                            isCurrent -> contentColor
+                            else -> LocalContentColor.current
+                        },
                 )
             }
         }
@@ -570,6 +589,7 @@ fun YTGridItem(
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop,
                         alignment = Alignment.TopCenter,
+                        smartCrop = false,
                     )
                 } else {
                     Icon(
@@ -849,6 +869,7 @@ fun YTListItem(
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop,
                         alignment = Alignment.TopCenter,
+                        smartCrop = false,
                     )
                 }
                 if (item is AlbumItem && onAlbumPlay != null) {
@@ -1239,6 +1260,7 @@ fun Artwork(
                         Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop,
                         alignment = Alignment.TopCenter,
+                        smartCrop = false,
                     )
                 } else if (icon != null) {
                     Icon(

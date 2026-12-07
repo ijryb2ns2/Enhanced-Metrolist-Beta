@@ -7,9 +7,11 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -59,63 +61,115 @@ fun AlbumHeader(
     isMedium: Boolean = false,
     mediumArtworkSize: Dp = 176.dp,
     fullBleedTop: Boolean = false,
+    editorial: Boolean = false,
     actions: @Composable (() -> Unit)? = null,
     titleModifier: Modifier = Modifier,
     onArtworkPlaced: ((LayoutCoordinates) -> Unit)? = null,
 ) {
+    val centered = editorial && !isWide && !isMedium
+    val textAlign = if (centered) TextAlign.Center else TextAlign.Start
     CollectionHeader(
         isWide = isWide,
         isMedium = isMedium,
         modifier = modifier,
         mediumArtworkSize = mediumArtworkSize,
         fullBleedTop = fullBleedTop,
+        editorial = editorial,
         artwork = { artworkModifier, cornerRadius ->
             AlbumHeaderArtwork(album, artworkModifier, cornerRadius, onArtworkPlaced)
         },
         actions = actions,
+        descriptionSlot =
+            if (editorial && !description.isNullOrBlank()) {
+                {
+                    ExpandableText(
+                        text = description,
+                        collapsedMaxLines = 2,
+                        showMoreText = showMoreLabel,
+                        showLessText = showLessLabel,
+                        editorialMoreLabel = true,
+                    )
+                }
+            } else {
+                null
+            },
     ) {
         Text(
             text = album.title,
-            modifier = titleModifier,
-            style = MaterialTheme.typography.headlineMediumEmphasized,
-            maxLines = 2,
+            modifier = if (centered) Modifier.fillMaxWidth().then(titleModifier) else titleModifier,
+            style =
+                if (editorial) {
+                    when {
+                        isWide -> MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold)
+                        isMedium -> MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold)
+                        else -> MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
+                    }
+                } else {
+                    MaterialTheme.typography.headlineMediumEmphasized
+                },
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = textAlign,
+            maxLines = if (editorial) 3 else 2,
             overflow = TextOverflow.Ellipsis,
         )
         Text(
             text = artistLinksText(album.artists, onArtistClick) ?: AnnotatedString(""),
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.primary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = albumMetadataText(album, songs),
+            modifier = if (centered) Modifier.fillMaxWidth() else Modifier,
             style =
-                MaterialTheme.typography.bodyMedium.copy(
-                    fontWeight = FontWeight.Light,
-                    letterSpacing = 1.2.sp,
-                ),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                if (editorial) {
+                    (if (isWide) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium).copy(
+                        fontWeight = FontWeight.Medium,
+                    )
+                } else {
+                    MaterialTheme.typography.titleLarge
+                },
+            color = if (editorial) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.86f) else MaterialTheme.colorScheme.primary,
+            textAlign = textAlign,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        AnimatedVisibility(
-            visible = !description.isNullOrBlank(),
-            enter =
-                expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) +
-                    fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
-            exit =
-                shrinkVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) +
-                    fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
-        ) {
-            Column {
-                Spacer(Modifier.height(8.dp))
-                ExpandableText(
-                    text = description.orEmpty(),
-                    collapsedMaxLines = 2,
-                    showMoreText = showMoreLabel,
-                    showLessText = showLessLabel,
-                )
+        val meta = albumMetadataText(album, songs)
+        if (meta.isNotBlank()) {
+            Text(
+                text = if (editorial) meta.uppercase() else meta,
+                modifier = if (centered) Modifier.fillMaxWidth() else Modifier,
+                style =
+                    if (editorial) {
+                        (if (isWide || isMedium) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelSmall).copy(
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = 0.8.sp,
+                        )
+                    } else {
+                        MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = FontWeight.Light,
+                            letterSpacing = 1.2.sp,
+                        )
+                    },
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = textAlign,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (!editorial) {
+            AnimatedVisibility(
+                visible = !description.isNullOrBlank(),
+                enter =
+                    expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) +
+                        fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
+                exit =
+                    shrinkVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) +
+                        fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+            ) {
+                Column {
+                    Spacer(Modifier.height(8.dp))
+                    ExpandableText(
+                        text = description.orEmpty(),
+                        collapsedMaxLines = 2,
+                        showMoreText = showMoreLabel,
+                        showLessText = showLessLabel,
+                    )
+                }
             }
         }
     }
@@ -128,17 +182,25 @@ private fun AlbumHeaderArtwork(
     cornerRadius: Dp,
     onArtworkPlaced: ((LayoutCoordinates) -> Unit)? = null,
 ) {
+    val shape = RoundedCornerShape(cornerRadius)
     AsyncImage(
         url = album.thumbnail ?: "",
         previewUrl = CollectionPreviews.album(album.id)?.thumbnail ?: album.thumbnail,
         modifier =
             Modifier
-                .shadow(6.dp, RoundedCornerShape(cornerRadius))
+                .then(if (cornerRadius > 0.dp) Modifier.shadow(8.dp, shape) else Modifier)
                 .albumArtworkTransition(album.id, AlbumArtworkRole.Header, cornerRadius)
-                .then(onArtworkPlaced?.let { callback -> Modifier.onGloballyPositioned(callback) } ?: Modifier)
+                .then(
+                    if (cornerRadius > 0.dp) {
+                        Modifier.border(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), shape)
+                    } else {
+                        Modifier
+                    },
+                ).then(onArtworkPlaced?.let { callback -> Modifier.onGloballyPositioned(callback) } ?: Modifier)
                 .then(modifier),
         contentScale = ContentScale.Crop,
         alignment = Alignment.TopCenter,
+        smartCrop = false,
     )
 }
 
@@ -169,23 +231,28 @@ fun OtherVersionItem(
     val thumbnailSize = currentGridThumbnailHeight()
     val token = "album:$sourceAlbumId:${album.id}"
     val artworkSource = AlbumArtworkSource(album, token) { onClick(token) }
+    val coverShape = RoundedCornerShape(12.dp)
     Column(
         modifier =
             modifier
                 .width(thumbnailSize)
                 .navigationPageSource()
-                .shadow(2.dp, RoundedCornerShape(8.dp))
-                .clip(RoundedCornerShape(8.dp))
+                .clip(coverShape)
                 .clickable {
                     artworkSource.select()
                 },
-        horizontalAlignment = Alignment.CenterHorizontally,
+        horizontalAlignment = Alignment.Start,
     ) {
         AsyncImage(
             url = album.thumbnail ?: "",
-            modifier = artworkSource.modifier(8.dp).size(thumbnailSize),
+            modifier =
+                artworkSource
+                    .modifier(12.dp)
+                    .size(thumbnailSize)
+                    .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), coverShape),
             contentScale = ContentScale.Crop,
             alignment = Alignment.TopCenter,
+            smartCrop = false,
         )
 
         Spacer(Modifier.height(8.dp))
@@ -193,11 +260,10 @@ fun OtherVersionItem(
         Text(
             text = album.title,
             style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
         )
 
         Text(
@@ -207,7 +273,6 @@ fun OtherVersionItem(
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
         )
     }
 }

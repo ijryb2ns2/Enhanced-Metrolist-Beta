@@ -344,13 +344,18 @@ internal fun MobileAlbumScreen(
                                 onClick = { onSongMenu(song) },
                                 shapes = IconButtonDefaults.shapes(),
                             ) {
-                                Icon(MetrolistIcons.Default.MoreVert, stringResource(Res.string.more_options))
+                                Icon(
+                                    MetrolistIcons.Filled.MoreHoriz,
+                                    stringResource(Res.string.more_options),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                         }
                     }
                 },
                 onTrackMenuClick = onSongMenu,
                 onBackClick = onBack,
+                onDownload = if (page.songs.isNotEmpty()) ({ onDownload(page.songs) }) else null,
                 currentSongId = playbackState.currentSongId,
                 isPlaying = playbackState.isPlaying,
                 description = page.description,
@@ -1608,13 +1613,18 @@ internal fun MobilePlaylistScreen(
                                 enabled = !reorderMode,
                                 shapes = IconButtonDefaults.shapes(),
                             ) {
-                                Icon(MetrolistIcons.Default.MoreVert, stringResource(Res.string.more_options))
+                                Icon(
+                                    MetrolistIcons.Filled.MoreHoriz,
+                                    stringResource(Res.string.more_options),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                         }
                     }
                 },
                 onTrackMenuClick = { song, _ -> onSongMenu(song) },
                 onBackClick = onBack,
+                onDownload = if (songs.isNotEmpty()) ({ onDownload(songs) }) else null,
                 onArtistClick = onArtistClick,
                 currentSongId = playbackState.currentSongId,
                 currentQueueItemId = playbackState.originalQueueItemId,
