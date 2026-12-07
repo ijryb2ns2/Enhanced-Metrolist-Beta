@@ -22,3 +22,62 @@ internal fun nextIosPlaybackBoundaryMs(
         }
     return transitionPoints.filter { it > positionMs }.minOrNull()
 }
+
+internal const val AUTOMIX_DEFAULT_PRE_CUE_LEAD_MS = 20_000L
+internal const val AUTOMIX_DEFAULT_MIN_START_BUFFER_MS = 3_500L
+internal const val AUTOMIX_DEFAULT_STALL_GRACE_MS = 1_800L
+internal const val AUTOMIX_DEFAULT_FORCED_START_REMAINING_MS = 2_500L
+private const val AUTOMIX_RANGE_START_TOLERANCE_MS = 250L
+
+internal fun shouldPreCueIncomingAutoMix(
+    positionMs: Long,
+    triggerPositionMs: Long,
+    incomingStartMs: Long,
+    preCueLeadMs: Long = AUTOMIX_DEFAULT_PRE_CUE_LEAD_MS,
+): Boolean {
+    if (incomingStartMs <= 0L || positionMs <= 0L || triggerPositionMs <= 0L) return false
+    val leadStartMs = (triggerPositionMs - preCueLeadMs.coerceAtLeast(0L)).coerceAtLeast(0L)
+    return positionMs in leadStartMs until triggerPositionMs
+}
+
+internal fun incomingBufferedAheadMs(
+    cuePositionMs: Long,
+    loadedRangesMs: List<Pair<Long, Long>>,
+): Long {
+    val safeCue = cuePositionMs.coerceAtLeast(0L)
+    var bestAhead = 0L
+    for ((startMs, endMs) in loadedRangesMs) {
+        if (startMs <= safeCue + AUTOMIX_RANGE_START_TOLERANCE_MS && endMs >= safeCue) {
+            val ahead = endMs - safeCue
+            if (ahead > bestAhead) bestAhead = ahead
+        }
+    }
+    return bestAhead
+}
+
+internal fun shouldStartIncomingCrossfade(
+    positionMs: Long,
+    triggerPositionMs: Long,
+    durationMs: Long,
+    fadeDurationMs: Long,
+    bufferedAheadMs: Long,
+    minBufferedAheadMs: Long = AUTOMIX_DEFAULT_MIN_START_BUFFER_MS,
+    isLocalOrPreview: Boolean = false,
+    forcedFallbackRemainingMs: Long = AUTOMIX_DEFAULT_FORCED_START_REMAINING_MS,
+): Boolean {
+    if (fadeDurationMs <= 0L || positionMs <= 0L || positionMs < triggerPositionMs || positionMs >= durationMs) {
+        return false
+    }
+    if (isLocalOrPreview || bufferedAheadMs >= minBufferedAheadMs) {
+        return true
+    }
+    val remainingMs = durationMs - positionMs
+    return remainingMs <= minOf(fadeDurationMs, forcedFallbackRemainingMs)
+}
+
+internal fun shouldAbortStalledCrossfade(
+    stallElapsedMs: Long,
+    remainingOutgoingMs: Long,
+    maxStallGraceMs: Long = AUTOMIX_DEFAULT_STALL_GRACE_MS,
+    minRemainingToAbortMs: Long = AUTOMIX_DEFAULT_FORCED_START_REMAINING_MS,
+): Boolean = stallElapsedMs >= maxStallGraceMs && remainingOutgoingMs > minRemainingToAbortMs

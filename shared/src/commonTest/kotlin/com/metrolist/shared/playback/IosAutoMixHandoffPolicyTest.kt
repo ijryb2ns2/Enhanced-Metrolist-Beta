@@ -1,0 +1,86 @@
+package com.metrolist.shared.playback
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class IosAutoMixHandoffPolicyTest {
+    @Test
+    fun shouldPreCueOnlyInsideLeadWindowWhenCueIsPositive() {
+        assertFalse(shouldPreCueIncomingAutoMix(positionMs = 150_000L, triggerPositionMs = 170_000L, incomingStartMs = 0L))
+        assertFalse(shouldPreCueIncomingAutoMix(positionMs = 149_999L, triggerPositionMs = 170_000L, incomingStartMs = 8_000L))
+        assertTrue(shouldPreCueIncomingAutoMix(positionMs = 150_000L, triggerPositionMs = 170_000L, incomingStartMs = 8_000L))
+        assertTrue(shouldPreCueIncomingAutoMix(positionMs = 169_500L, triggerPositionMs = 170_000L, incomingStartMs = 8_000L))
+        assertFalse(shouldPreCueIncomingAutoMix(positionMs = 170_000L, triggerPositionMs = 170_000L, incomingStartMs = 8_000L))
+    }
+
+    @Test
+    fun incomingBufferedAheadHandlesPacketStartToleranceAndDisjointRanges() {
+        val ranges = listOf(0L to 12_000L, 18_120L to 25_000L)
+        assertEquals(12_000L, incomingBufferedAheadMs(cuePositionMs = 0L, loadedRangesMs = ranges))
+        assertEquals(4_000L, incomingBufferedAheadMs(cuePositionMs = 8_000L, loadedRangesMs = ranges))
+        assertEquals(0L, incomingBufferedAheadMs(cuePositionMs = 15_000L, loadedRangesMs = ranges))
+        // Frame-aligned range starting 120ms past cue still counts via 250ms tolerance.
+        assertEquals(7_000L, incomingBufferedAheadMs(cuePositionMs = 18_000L, loadedRangesMs = ranges))
+    }
+
+    @Test
+    fun shouldStartIncomingCrossfadeDefersThinRemoteBufferUntilReadyOrFallback() {
+        // Thin 1.2s remote buffer right at 8s AutoMix trigger defers launch so opening phrase won't starve.
+        assertFalse(
+            shouldStartIncomingCrossfade(
+                positionMs = 172_000L,
+                triggerPositionMs = 172_000L,
+                durationMs = 180_000L,
+                fadeDurationMs = 8_000L,
+                bufferedAheadMs = 1_200L,
+                isLocalOrPreview = false,
+            ),
+        )
+        // Once >= 3.5s is buffered ahead, launch immediately.
+        assertTrue(
+            shouldStartIncomingCrossfade(
+                positionMs = 173_000L,
+                triggerPositionMs = 172_000L,
+                durationMs = 180_000L,
+                fadeDurationMs = 8_000L,
+                bufferedAheadMs = 3_500L,
+                isLocalOrPreview = false,
+            ),
+        )
+        // Local cached tracks and preview auditions launch immediately regardless of range reporting.
+        assertTrue(
+            shouldStartIncomingCrossfade(
+                positionMs = 172_000L,
+                triggerPositionMs = 172_000L,
+                durationMs = 180_000L,
+                fadeDurationMs = 8_000L,
+                bufferedAheadMs = 0L,
+                isLocalOrPreview = true,
+            ),
+        )
+        // Near end-of-track forced fallback (<= 2.5s remaining) still hands off even on sparse range reports.
+        assertTrue(
+            shouldStartIncomingCrossfade(
+                positionMs = 177_600L,
+                triggerPositionMs = 172_000L,
+                durationMs = 180_000L,
+                fadeDurationMs = 8_000L,
+                bufferedAheadMs = 500L,
+                isLocalOrPreview = false,
+            ),
+        )
+    }
+
+    @Test
+    fun shouldAbortStalledCrossfadeProtectsMicroStallsAndNearEofHandoffs() {
+        // Momentary 400ms buffer dip mid-crossfade must NOT mute incoming deck or reset fade window.
+        assertFalse(shouldAbortStalledCrossfade(stallElapsedMs = 400L, remainingOutgoingMs = 6_000L))
+        assertFalse(shouldAbortStalledCrossfade(stallElapsedMs = 1_799L, remainingOutgoingMs = 6_000L))
+        // Sustained stall with plenty of outgoing track left cleanly falls back.
+        assertTrue(shouldAbortStalledCrossfade(stallElapsedMs = 1_800L, remainingOutgoingMs = 6_000L))
+        // Near EOF (<= 2.5s left), keep already-audible incoming deck alive instead of restarting from 0:00.
+        assertFalse(shouldAbortStalledCrossfade(stallElapsedMs = 3_000L, remainingOutgoingMs = 2_000L))
+    }
+}

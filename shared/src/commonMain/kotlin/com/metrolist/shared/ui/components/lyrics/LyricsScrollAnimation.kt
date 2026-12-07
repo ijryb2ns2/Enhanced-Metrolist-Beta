@@ -36,11 +36,12 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.time.TimeSource
 
-internal val LyPlusScrollEasing = CubicBezierEasing(0.41f, 0f, 0.12f, 0.99f)
+internal val LyPlusScrollEasing = CubicBezierEasing(0.22f, 0.04f, 0.14f, 1.0f)
 
 internal const val LYRICS_FORCED_SCROLL_MS = 500
 
 private const val MAX_STAGGER_STEPS = 12
+private const val MAX_FLIP_LAYERS = 4
 private const val SUPPRESS_TAIL_MS = 250L
 private const val DEFAULT_FLIP_DURATION_MS = 400L
 private const val MIN_FLIP_DISTANCE_PX = 0.5f
@@ -197,10 +198,24 @@ internal class LyricsItemFlip {
         elapsedMs: Float = 0f,
     ) {
         if (abs(offset) < MIN_FLIP_DISTANCE_PX) return
+        val existing = layers
+        val combinedOffset =
+            if (existing.size >= MAX_FLIP_LAYERS) {
+                var residual = 0f
+                for (i in existing.indices) {
+                    residual += existing[i].translation()
+                    existing[i].job?.cancel()
+                }
+                layers = emptyList()
+                residual + offset
+            } else {
+                offset
+            }
+        if (abs(combinedOffset) < MIN_FLIP_DISTANCE_PX) return
         val wait = (delayMs - elapsedMs).coerceAtLeast(0f)
         val duration = spring.totalMs.roundToInt().coerceAtLeast(1)
         val easing = Easing { f -> spring.value(f * spring.totalMs) }
-        val layer = FlipLayer(offset, Animatable(0f))
+        val layer = FlipLayer(combinedOffset, Animatable(0f))
         layers = layers + layer
         layer.job =
             scope.launch {
@@ -238,6 +253,7 @@ internal class LyricsScrollShifter {
     private var lastZeta = SPRING_ZETA_DEFAULT
     private var resetSeq by mutableLongStateOf(0L)
     private val stagedFlips = LinkedHashSet<LyricsItemFlip>()
+    private val stagedEnteringFlips = LinkedHashSet<LyricsItemFlip>()
     private val measuredBgHeights = HashMap<Int, Int>()
     private val reportedBgHeights = HashMap<Int, Int>()
 
@@ -247,6 +263,7 @@ internal class LyricsScrollShifter {
     var isReflowing: Boolean = false
 
     val hasStagedOffsets: Boolean get() = stagedFlips.isNotEmpty()
+    val hasAnyStaged: Boolean get() = stagedFlips.isNotEmpty() || stagedEnteringFlips.isNotEmpty()
     val scrollDurationMs: Long get() = lastDurationMs
     val scrollZeta: Float get() = lastZeta
     val isSuppressed: Boolean get() = nowMs() < suppressedUntilMs
@@ -316,15 +333,20 @@ internal class LyricsScrollShifter {
             }
             stagedFlips.clear()
         }
+        stagedEnteringFlips.clear()
     }
 
     fun cancelStaging() {
         commitStaged()
     }
 
-    fun commitStaged() {
+    fun commitStaged(enteringFallbackDeltaPx: Float = 0f) {
         isStaging = false
-        if (stagedFlips.isEmpty()) return
+        val hasFallback = abs(enteringFallbackDeltaPx) >= MIN_FLIP_DISTANCE_PX && stagedEnteringFlips.isNotEmpty()
+        if (stagedFlips.isEmpty() && !hasFallback) {
+            stagedEnteringFlips.clear()
+            return
+        }
         val sc = scope
         val now = nowMs()
         if (sc == null || now < suppressedUntilMs) {
@@ -338,6 +360,8 @@ internal class LyricsScrollShifter {
         val spring = lyPlusSpringFor(duration, zeta)
         val toCommit = stagedFlips.toList()
         stagedFlips.clear()
+        val enteringToCommit = if (hasFallback) stagedEnteringFlips.toList() else emptyList()
+        stagedEnteringFlips.clear()
         for (flip in toCommit) {
             val offset = flip.stagedOffset
             flip.stagedOffset = 0f
@@ -356,6 +380,21 @@ internal class LyricsScrollShifter {
                     elapsedMs = elapsedMs,
                 )
             }
+        }
+        for (flip in enteringToCommit) {
+            val delayMs =
+                if (!isReflowing && running != null) {
+                    running.steps(flip.lastIndex) * running.delayIncrementMs
+                } else {
+                    0f
+                }
+            flip.add(
+                scope = sc,
+                offset = enteringFallbackDeltaPx,
+                delayMs = delayMs,
+                spring = spring,
+                elapsedMs = elapsedMs,
+            )
         }
     }
 
@@ -398,6 +437,22 @@ internal class LyricsScrollShifter {
         return sum
     }
 
+    fun trackPositionWithoutFlip(
+        flip: LyricsItemFlip,
+        index: Int,
+        top: Float,
+    ) {
+        flip.lastTop = top
+        flip.lastIndex = index
+        flip.seenResetSeq = resetSeq
+        flip.seenShiftSeq = shiftSeq
+        if (flip.stagedOffset != 0f) {
+            flip.stagedOffset = 0f
+            stagedFlips.remove(flip)
+        }
+        stagedEnteringFlips.remove(flip)
+    }
+
     fun onPlacedWhileScrolling(
         flip: LyricsItemFlip,
         index: Int,
@@ -411,6 +466,7 @@ internal class LyricsScrollShifter {
             flip.stagedOffset = 0f
             stagedFlips.remove(flip)
         }
+        stagedEnteringFlips.remove(flip)
         if (wasUnplaced || nowMs() < suppressedUntilMs) {
             flip.seenShiftSeq = shiftSeq
             return
@@ -444,6 +500,7 @@ internal class LyricsScrollShifter {
         flip.lastIndex = index
         if (!enabled || now < suppressedUntilMs) {
             stagedFlips.remove(flip)
+            stagedEnteringFlips.remove(flip)
             flip.reset(top)
             return
         }
@@ -452,8 +509,12 @@ internal class LyricsScrollShifter {
         val sc = scope ?: return
 
         if (last.isNaN()) {
+            if (isStaging) {
+                stagedEnteringFlips.add(flip)
+            }
             return
         }
+        stagedEnteringFlips.remove(flip)
         val delta = last - top
         if (isStaging) {
             if (abs(delta) >= MIN_FLIP_DISTANCE_PX) {

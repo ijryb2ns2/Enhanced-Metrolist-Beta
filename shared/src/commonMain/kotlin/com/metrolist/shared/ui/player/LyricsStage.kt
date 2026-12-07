@@ -83,8 +83,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
@@ -93,13 +91,16 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -204,6 +205,7 @@ import org.jetbrains.compose.resources.stringResource
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.random.Random
 
 private const val STAGE_PAUSED_POSITION_POLL_MS = 250L
@@ -216,9 +218,44 @@ private const val STAGE_INTERLUDE_DOTS_MIN_MS = 4_000L
 private const val STAGE_MANUAL_SCROLL_RESUME_MS = 3_500L
 private const val STAGE_SCROLL_LOOK_AHEAD_MS = 260L
 private const val STAGE_HIGHLIGHT_LOOK_AHEAD_MS = 100L
-private const val STAGE_STAGGER_DELAY_RATIO = 0.11f
+private const val STAGE_STAGGER_DELAY_RATIO = 0.075f
 private const val STAGE_GAP_SPRING_WINDOW_MS = 2_500L
 private const val STAGE_UNLIT_WORD_ALPHA = 0.36f
+private const val STAGE_BLUR_QUANTIZE_STEP_PX = 0.75f
+private const val STAGE_BLUR_MIN_VISIBLE_PX = 0.35f
+
+internal fun quantizeLyricsBlurPx(
+    rawPx: Float,
+    stepPx: Float = STAGE_BLUR_QUANTIZE_STEP_PX,
+    minVisiblePx: Float = STAGE_BLUR_MIN_VISIBLE_PX,
+): Float {
+    if (!rawPx.isFinite() || rawPx < minVisiblePx) return 0f
+    val safeStep = stepPx.coerceAtLeast(0.1f)
+    return (rawPx / safeStep).roundToInt() * safeStep
+}
+
+private class LyricsBlurEffectCache {
+    private var lastRadiusPx = 0f
+    private var cached: RenderEffect? = null
+
+    fun resolve(rawPx: Float): RenderEffect? {
+        val quantized = quantizeLyricsBlurPx(rawPx)
+        if (quantized <= 0f) {
+            lastRadiusPx = 0f
+            cached = null
+            return null
+        }
+        if (quantized != lastRadiusPx || cached == null) {
+            lastRadiusPx = quantized
+            cached = BlurEffect(quantized, quantized, TileMode.Decal)
+        }
+        return cached
+    }
+}
+
+private class StageScrollCaptureFlag {
+    var active: Boolean = false
+}
 
 internal fun shouldPublishStagePosition(
     publishedMs: Long,
@@ -1564,6 +1601,7 @@ private fun StageSplitLyrics(
     val linesBefore = remember(rows.size) { IntArray(rows.size + 1) { it } }
     val listState = rememberLazyListState()
     val scrollShifter = remember(songId) { LyricsScrollShifter() }
+    val scrollCaptureFlag = remember(songId) { StageScrollCaptureFlag() }
     LaunchedEffect(scrollShifter) { scrollShifter.runClock() }
     val textMeasurer = rememberTextMeasurer()
     val bodyStyle = MaterialTheme.typography.bodyLarge
@@ -1664,17 +1702,17 @@ private fun StageSplitLyrics(
                             if (isFarJump) {
                                 400L
                             } else if (gapT != null) {
-                                (420L + (gapT * 120f).toLong()).coerceIn(420L, 540L)
+                                (460L + (gapT * 120f).toLong()).coerceIn(460L, 580L)
                             } else {
-                                460L
+                                500L
                             }
                         val zeta =
                             if (isFarJump || abs(deltaPx) > viewportHeightPx * 0.5f) {
                                 SPRING_ZETA_TIGHT_GAP
                             } else if (gapT != null) {
-                                resolveDynamicSpringZeta(gapT)
+                                resolveDynamicSpringZeta(gapT).coerceAtLeast(0.82f)
                             } else {
-                                SPRING_ZETA_DEFAULT
+                                SPRING_ZETA_DEFAULT.coerceAtLeast(0.82f)
                             }
                         val firstVis = visibleItems.firstOrNull { it.offset + it.size > 0 }?.index ?: clamped
                         val lastVis = visibleItems.lastOrNull { it.offset < viewportHeightPx }?.index ?: clamped
@@ -1690,15 +1728,25 @@ private fun StageSplitLyrics(
                                 referenceIndex = refIndex,
                                 staggerAfterIndex = refIndex,
                                 durationMs = durationMs,
-                                delayIncrementMs = if (isFarJump) 34f else durationMs * STAGE_STAGGER_DELAY_RATIO,
+                                delayIncrementMs = if (isFarJump) 30f else durationMs * STAGE_STAGGER_DELAY_RATIO,
                                 linesBefore = linesBefore,
                                 zeta = zeta,
                                 maxSteps = if (isFarJump) 6 else 10,
                             )
                         scrollShifter.clearSuppression()
-                        scrollShifter.arm(stagger)
-                        listState.scrollBy(deltaPx)
-                        scrollShifter.commitStaged()
+                        scrollShifter.beginStaging()
+                        scrollCaptureFlag.active = true
+                        var scrolledPx = 0f
+                        try {
+                            scrolledPx = listState.scrollBy(deltaPx)
+                            if (!scrollShifter.hasAnyStaged && abs(scrolledPx) > 1f) {
+                                withFrameNanos { }
+                            }
+                        } finally {
+                            scrollCaptureFlag.active = false
+                            scrollShifter.arm(stagger)
+                            scrollShifter.commitStaged(enteringFallbackDeltaPx = scrolledPx)
+                        }
                     }
                 } else {
                     val movingDown = previousRow < 0 || clamped >= previousRow
@@ -1736,19 +1784,31 @@ private fun StageSplitLyrics(
                             .fillMaxWidth()
                             .onPlaced { coordinates ->
                                 val itemTop = coordinates.positionInParent().y
-                                if (manualScrolling || isDragged || !hasTiming) {
-                                    scrollShifter.onPlacedWhileScrolling(
-                                        flip = flip,
-                                        index = rowIndex,
-                                        top = itemTop,
-                                    )
-                                } else {
-                                    scrollShifter.onPlaced(
-                                        flip = flip,
-                                        index = rowIndex,
-                                        top = itemTop,
-                                        enabled = true,
-                                    )
+                                when {
+                                    manualScrolling || isDragged || !hasTiming -> {
+                                        scrollShifter.onPlacedWhileScrolling(
+                                            flip = flip,
+                                            index = rowIndex,
+                                            top = itemTop,
+                                        )
+                                    }
+
+                                    scrollCaptureFlag.active -> {
+                                        scrollShifter.onPlaced(
+                                            flip = flip,
+                                            index = rowIndex,
+                                            top = itemTop,
+                                            enabled = true,
+                                        )
+                                    }
+
+                                    else -> {
+                                        scrollShifter.trackPositionWithoutFlip(
+                                            flip = flip,
+                                            index = rowIndex,
+                                            top = itemTop,
+                                        )
+                                    }
                                 }
                             }.graphicsLayer {
                                 translationY = scrollShifter.translationFor(flip)
@@ -1763,21 +1823,23 @@ private fun StageSplitLyrics(
                                 }
                             }
                             val showDots = inGap || (row.isIntro && activeLineIndex <= 0)
-                            val dotsAlpha by animateFloatAsState(
-                                targetValue =
-                                    when {
-                                        inGap -> 1f
-                                        row.isIntro && activeLineIndex <= 0 -> 0.34f
-                                        else -> 0f
-                                    },
-                                animationSpec = tween(durationMillis = 440, easing = LyPlusScrollEasing),
-                                label = "SplitDotsAlpha",
-                            )
-                            val dotsScale by animateFloatAsState(
-                                targetValue = if (inGap) 1f else 0.86f,
-                                animationSpec = spring(dampingRatio = 0.76f, stiffness = 230f),
-                                label = "SplitDotsScale",
-                            )
+                            val dotsAlphaState =
+                                animateFloatAsState(
+                                    targetValue =
+                                        when {
+                                            inGap -> 1f
+                                            row.isIntro && activeLineIndex <= 0 -> 0.34f
+                                            else -> 0f
+                                        },
+                                    animationSpec = tween(durationMillis = 440, easing = LyPlusScrollEasing),
+                                    label = "SplitDotsAlpha",
+                                )
+                            val dotsScaleState =
+                                animateFloatAsState(
+                                    targetValue = if (inGap) 1f else 0.86f,
+                                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 210f),
+                                    label = "SplitDotsScale",
+                                )
                             androidx.compose.animation.AnimatedVisibility(
                                 visible = showDots,
                                 enter =
@@ -1797,9 +1859,10 @@ private fun StageSplitLyrics(
                                             .fillMaxWidth()
                                             .padding(top = 4.dp, bottom = 2.dp)
                                             .graphicsLayer {
-                                                alpha = dotsAlpha
-                                                scaleX = dotsScale
-                                                scaleY = dotsScale
+                                                alpha = dotsAlphaState.value
+                                                val scale = dotsScaleState.value
+                                                scaleX = scale
+                                                scaleY = scale
                                                 transformOrigin = TransformOrigin(0f, 0.5f)
                                             },
                                     contentAlignment = Alignment.CenterStart,
@@ -1865,21 +1928,25 @@ private fun StageSplitLyrics(
                                     animationSpec = tween(durationMillis = 480, easing = LyPlusScrollEasing),
                                     label = "SplitLineAlpha",
                                 )
-                            val lineScale by animateFloatAsState(
-                                targetValue = targetScale,
-                                animationSpec = spring(dampingRatio = 0.74f, stiffness = 195f),
-                                label = "SplitLineScale",
-                            )
-                            val activeLift by animateDpAsState(
-                                targetValue = if (isActive) (-1.5).dp else 0.dp,
-                                animationSpec = spring(dampingRatio = 0.74f, stiffness = 195f),
-                                label = "SplitLineLift",
-                            )
-                            val lineBlur by animateDpAsState(
-                                targetValue = targetBlur,
-                                animationSpec = tween(durationMillis = 540, easing = LyPlusScrollEasing),
-                                label = "SplitLineBlur",
-                            )
+                            val lineScaleState =
+                                animateFloatAsState(
+                                    targetValue = targetScale,
+                                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 185f),
+                                    label = "SplitLineScale",
+                                )
+                            val activeLiftState =
+                                animateDpAsState(
+                                    targetValue = if (isActive) (-1.5).dp else 0.dp,
+                                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 185f),
+                                    label = "SplitLineLift",
+                                )
+                            val lineBlurState =
+                                animateDpAsState(
+                                    targetValue = targetBlur,
+                                    animationSpec = tween(durationMillis = 540, easing = LyPlusScrollEasing),
+                                    label = "SplitLineBlur",
+                                )
+                            val lineBlurCache = remember { LyricsBlurEffectCache() }
                             val isRtl = remember(row.entry.text) { isRtlText(row.entry.text) }
                             val hasJoining = remember(row.entry.text) { isJoiningScript(row.entry.text) }
                             val visualAlignment = if (isRtl) TextAlign.Right else TextAlign.Left
@@ -1915,12 +1982,6 @@ private fun StageSplitLyrics(
                                     }
                                 }
                             val useWordWipe = hasTiming && timedWords.isNotEmpty()
-                            val blurModifier =
-                                if (lineBlur > 0.1.dp) {
-                                    Modifier.blur(lineBlur, BlurredEdgeTreatment.Unbounded)
-                                } else {
-                                    Modifier
-                                }
                             Column(
                                 modifier =
                                     Modifier
@@ -1938,11 +1999,13 @@ private fun StageSplitLyrics(
                                                 Modifier
                                             },
                                         ).graphicsLayer {
-                                            scaleX = lineScale
-                                            scaleY = lineScale
+                                            val scale = lineScaleState.value
+                                            scaleX = scale
+                                            scaleY = scale
                                             transformOrigin = TransformOrigin(pivotX, 0.5f)
-                                            translationY = activeLift.toPx()
-                                        }.then(blurModifier),
+                                            translationY = activeLiftState.value.toPx()
+                                            renderEffect = lineBlurCache.resolve(lineBlurState.value.toPx())
+                                        },
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                                 horizontalAlignment = if (isRtl) Alignment.End else Alignment.Start,
                             ) {
@@ -2000,22 +2063,19 @@ private fun StageSplitLyrics(
                                     }
                                 }
                                 if (row.backgroundLine != null) {
-                                    val bgBlurDp by animateDpAsState(
-                                        targetValue = if (nativeBlurAvailable && isActive && !manualScrolling) 1.1.dp else 0.dp,
-                                        animationSpec = tween(durationMillis = 480, easing = LyPlusScrollEasing),
-                                        label = "SplitBgBlur",
-                                    )
-                                    val bgAlpha by animateFloatAsState(
-                                        targetValue = if (isActive) 0.46f else (targetAlpha * 0.88f),
-                                        animationSpec = tween(durationMillis = 480, easing = LyPlusScrollEasing),
-                                        label = "SplitBgAlpha",
-                                    )
-                                    val bgBlur =
-                                        if (bgBlurDp > 0.1.dp) {
-                                            Modifier.blur(bgBlurDp, BlurredEdgeTreatment.Unbounded)
-                                        } else {
-                                            Modifier
-                                        }
+                                    val bgBlurState =
+                                        animateDpAsState(
+                                            targetValue = if (nativeBlurAvailable && isActive && !manualScrolling) 1.1.dp else 0.dp,
+                                            animationSpec = tween(durationMillis = 480, easing = LyPlusScrollEasing),
+                                            label = "SplitBgBlur",
+                                        )
+                                    val bgBlurCache = remember { LyricsBlurEffectCache() }
+                                    val bgAlphaState =
+                                        animateFloatAsState(
+                                            targetValue = if (isActive) 0.46f else (targetAlpha * 0.88f),
+                                            animationSpec = tween(durationMillis = 480, easing = LyPlusScrollEasing),
+                                            label = "SplitBgAlpha",
+                                        )
                                     Text(
                                         text = row.backgroundLine,
                                         style =
@@ -2027,7 +2087,11 @@ private fun StageSplitLyrics(
                                                 textMotion = TextMotion.Animated,
                                             ),
                                         color = Color.White,
-                                        modifier = bgBlur.graphicsLayer { alpha = bgAlpha },
+                                        modifier =
+                                            Modifier.graphicsLayer {
+                                                alpha = bgAlphaState.value
+                                                renderEffect = bgBlurCache.resolve(bgBlurState.value.toPx())
+                                            },
                                     )
                                 }
                                 val translation =
@@ -2037,11 +2101,12 @@ private fun StageSplitLyrics(
                                         null
                                     }
                                 if (translation != null) {
-                                    val translationAlpha by animateFloatAsState(
-                                        targetValue = if (isActive) 0.76f else (targetAlpha * 0.82f),
-                                        animationSpec = tween(durationMillis = 480, easing = LyPlusScrollEasing),
-                                        label = "SplitTranslationAlpha",
-                                    )
+                                    val translationAlphaState =
+                                        animateFloatAsState(
+                                            targetValue = if (isActive) 0.76f else (targetAlpha * 0.82f),
+                                            animationSpec = tween(durationMillis = 480, easing = LyPlusScrollEasing),
+                                            label = "SplitTranslationAlpha",
+                                        )
                                     Text(
                                         text = translation,
                                         style =
@@ -2052,7 +2117,7 @@ private fun StageSplitLyrics(
                                                 textMotion = TextMotion.Animated,
                                             ),
                                         color = Color.White,
-                                        modifier = Modifier.graphicsLayer { alpha = translationAlpha },
+                                        modifier = Modifier.graphicsLayer { alpha = translationAlphaState.value },
                                     )
                                 }
                             }

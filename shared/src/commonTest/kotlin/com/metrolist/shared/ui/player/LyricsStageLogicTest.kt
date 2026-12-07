@@ -186,4 +186,15 @@ class LyricsStageLogicTest {
         val tabletWidth = heroCanvasFrameWidth(1194.dp, 834.dp, isVerticalCanvas = true)
         assertTrue(tabletWidth < 700.dp && tabletWidth > 500.dp)
     }
+
+    @Test
+    fun quantizeLyricsBlurPxDropsSubpixelNoiseAndSnapsToCacheBuckets() {
+        assertEquals(0f, quantizeLyricsBlurPx(0f))
+        assertEquals(0f, quantizeLyricsBlurPx(0.30f))
+        assertEquals(0f, quantizeLyricsBlurPx(Float.NaN))
+        assertEquals(0.75f, quantizeLyricsBlurPx(0.50f))
+        assertEquals(1.50f, quantizeLyricsBlurPx(1.42f))
+        assertEquals(1.50f, quantizeLyricsBlurPx(1.60f))
+        assertEquals(3.00f, quantizeLyricsBlurPx(2.85f))
+    }
 }
