@@ -310,16 +310,29 @@ jobs:
       - name: Build iOS IPA
         id: build_ipa
         env:
-          IOS_SPM_CACHE_DIR: iosApp/.spm-cache
+          IOS_SPM_CACHE_DIR: ${{ github.workspace }}/iosApp/.spm-cache
           METROLIST_BUILD_WATERMARK: ${{ steps.build_watermark.outputs.sha }}
           ORG_GRADLE_PROJECT_metrolist.verifyPackaging: ${{ inputs.run-verification }}
           LYPRIO_BASE_URL: ${{ secrets.LYPRIO_BASE_URL }}
           LYPRIO_HMAC_KEY: ${{ secrets.LYPRIO_HMAC_KEY }}
         run: |
+          set -o pipefail
+          log_file="$RUNNER_TEMP/ios-build.log"
+          build_flag="--ipa"
           if [ "${{ inputs.configuration }}" = "Debug" ]; then
-            ./scripts/build_ios.sh --debug-ipa
-          else
-            ./scripts/build_ios.sh --ipa
+            build_flag="--debug-ipa"
+          fi
+          mkdir -p "$IOS_SPM_CACHE_DIR"
+          if ! ./scripts/build_ios.sh "$build_flag" 2>&1 | tee "$log_file"; then
+            status="${PIPESTATUS[0]}"
+            summary="$(grep -E '(^e: file:|xcodebuild: error:|error: |\*\* ARCHIVE FAILED \*\*|FAILURE:|What went wrong:|Could not resolve|Unable to find a destination)' "$log_file" | tail -n 8 || true)"
+            if [ -z "$summary" ]; then
+              summary="$(tail -n 8 "$log_file" || true)"
+            fi
+            while IFS= read -r line; do
+              [ -n "$line" ] && printf '::error::%s\n' "$line"
+            done <<< "$summary"
+            exit "$status"
           fi
           ls -lh dist/Metrolist.ipa
 

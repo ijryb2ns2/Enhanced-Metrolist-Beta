@@ -66,7 +66,11 @@ marketing_version="$(bash "$root_dir/scripts/ios_version.sh")"
 build_version="$marketing_version"
 spm_args=()
 if [[ -n "${IOS_SPM_CACHE_DIR:-}" ]]; then
-  spm_args=(-clonedSourcePackagesDirPath "$IOS_SPM_CACHE_DIR")
+  spm_dir="$IOS_SPM_CACHE_DIR"
+  if [[ "$spm_dir" != /* ]]; then
+    spm_dir="$root_dir/$spm_dir"
+  fi
+  spm_args=(-clonedSourcePackagesDirPath "$spm_dir")
 fi
 
 echo "=================================================="
