@@ -7,6 +7,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -18,6 +19,7 @@ import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.playback.IosMusicVideoSurfacePlayer
 import com.metrolist.shared.playback.IosPlaybackController
 import com.metrolist.shared.ui.playback.PlaybackController
+import com.metrolist.shared.utils.Logger
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -58,6 +60,12 @@ import platform.UIKit.UIApplicationState
 import platform.UIKit.UIApplicationWillResignActiveNotification
 import platform.UIKit.UIColor
 import platform.UIKit.UIView
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
+
+private const val HERO_PREVIEW_TAG = "HeroPreviewVideo"
+private const val HERO_PREVIEW_PREPARE_TIMEOUT_MS = 8_500L
+private const val HERO_TRIM_FIRST_FRAME_TIMEOUT_MS = 10_000L
 
 private data class PrewarmedHeroPreview(
     val stream: HeroPreviewStream,
@@ -70,7 +78,8 @@ private var prewarmedHeroPreview: PrewarmedHeroPreview? = null
 internal actual suspend fun resolveHeroPreviewStream(
     controller: PlaybackController,
     song: SongItem,
-): HeroPreviewStream? = (controller as? IosPlaybackController)?.resolveHeroPreviewStream(song)
+    forceRefresh: Boolean,
+): HeroPreviewStream? = (controller as? IosPlaybackController)?.resolveHeroPreviewStream(song, forceRefresh = forceRefresh)
 
 internal actual suspend fun resolveHeroPreviewAudioStream(
     controller: PlaybackController,
@@ -81,25 +90,26 @@ internal actual fun prewarmHeroPreview(
     stream: HeroPreviewStream,
     startMs: Long,
 ) {
+    val primary = stream.primaryCandidate()
     val targetMs = startMs.coerceAtLeast(0L)
     val existing = prewarmedHeroPreview
-    if (existing != null && existing.stream == stream) {
+    if (existing != null && existing.stream == primary) {
         existing.player.prepareStandaloneAt(targetMs)
         return
     }
     releasePrewarmedHeroPreview()
     val player =
         IosMusicVideoSurfacePlayer(
-            url = stream.url,
-            headers = stream.headers,
+            url = primary.url,
+            headers = primary.headers,
             withAudio = true,
-            audioUrl = stream.audioUrl,
+            audioUrl = primary.audioUrl,
             startMuted = true,
         )
     player.setForeground(UIApplication.sharedApplication.applicationState == UIApplicationState.UIApplicationStateActive)
     player.setFillContainer(true)
     player.prepareStandaloneAt(targetMs)
-    prewarmedHeroPreview = PrewarmedHeroPreview(stream = stream, startMs = targetMs, player = player)
+    prewarmedHeroPreview = PrewarmedHeroPreview(stream = primary, startMs = targetMs, player = player)
 }
 
 internal actual fun releasePrewarmedHeroPreview() {
@@ -112,18 +122,19 @@ private fun acquireHeroPreviewPlayer(
     stream: HeroPreviewStream,
     audioEnabled: Boolean,
 ): IosMusicVideoSurfacePlayer {
+    val primary = stream.primaryCandidate()
     val existing = prewarmedHeroPreview
-    if (existing != null && existing.stream == stream) {
+    if (existing != null && existing.stream == primary) {
         prewarmedHeroPreview = null
         existing.player.setStandaloneAudioEnabled(audioEnabled)
         return existing.player
     }
     releasePrewarmedHeroPreview()
     return IosMusicVideoSurfacePlayer(
-        url = stream.url,
-        headers = stream.headers,
+        url = primary.url,
+        headers = primary.headers,
         withAudio = true,
-        audioUrl = stream.audioUrl,
+        audioUrl = primary.audioUrl,
         startMuted = !audioEnabled,
     )
 }
@@ -181,11 +192,14 @@ internal actual fun MobileHeroPreviewVideo(
     audioEnabled: Boolean,
     allowSurfaceMount: Boolean,
 ) {
+    val candidates = remember(stream) { stream.allCandidates() }
+    var candidateIndex by remember(stream) { mutableIntStateOf(0) }
+    val activeCandidate = candidates.getOrElse(candidateIndex) { candidates.last() }
     // Adopt any player already prewarmed right after resolveHeroPreviewStream hit, avoiding a
     // second asset fetch/seek cycle while staying muted until the caller reveals frame 1.
     val video =
-        remember(stream) {
-            acquireHeroPreviewPlayer(stream = stream, audioEnabled = audioEnabled)
+        remember(activeCandidate) {
+            acquireHeroPreviewPlayer(stream = activeCandidate, audioEnabled = audioEnabled)
         }
     var foreground by remember {
         mutableStateOf(UIApplication.sharedApplication.applicationState == UIApplicationState.UIApplicationStateActive)
@@ -221,14 +235,26 @@ internal actual fun MobileHeroPreviewVideo(
     LaunchedEffect(video, audioEnabled) { video.setStandaloneAudioEnabled(audioEnabled) }
     LaunchedEffect(video, startMs) {
         val targetStartMs = startMs.coerceAtLeast(0L)
+        val startedAt = TimeSource.Monotonic.markNow()
         surfaceReady = false
         playbackStarted = false
         latestOnReady(false)
         video.prepareStandaloneAt(targetStartMs)
         var readyReported = false
         while (isActive) {
-            if (video.hasFailed() || video.driftRecoveryFailed) {
-                latestOnFailed()
+            val prepareTimedOut =
+                !video.prepared && startedAt.elapsedNow().inWholeMilliseconds >= HERO_PREVIEW_PREPARE_TIMEOUT_MS
+            if (video.hasFailed() || video.driftRecoveryFailed || prepareTimedOut) {
+                val reason = if (prepareTimedOut) "prepareTimeout" else video.failureSummary()
+                Logger.w(
+                    HERO_PREVIEW_TAG,
+                    "Hero preview candidate ${candidateIndex + 1}/${candidates.size} (${activeCandidate.label}) failed: $reason",
+                )
+                if (candidateIndex + 1 < candidates.size) {
+                    candidateIndex++
+                } else {
+                    latestOnFailed()
+                }
                 break
             }
             video.pollStandalonePreparation()
@@ -559,13 +585,16 @@ internal actual fun MobileHeroTrimVideo(
     onBufferingChanged: (Boolean) -> Unit,
     onFailed: () -> Unit,
 ) {
+    val candidates = remember(stream) { stream.allCandidates() }
+    var candidateIndex by remember(stream) { mutableIntStateOf(0) }
+    val activeCandidate = candidates.getOrElse(candidateIndex) { candidates.last() }
     val video =
-        remember(stream) {
+        remember(activeCandidate) {
             IosMusicVideoSurfacePlayer(
-                url = stream.url,
-                headers = stream.headers,
+                url = activeCandidate.url,
+                headers = activeCandidate.headers,
                 withAudio = true,
-                audioUrl = stream.audioUrl,
+                audioUrl = activeCandidate.audioUrl,
                 startMuted = !audioEnabled,
             )
         }
@@ -635,18 +664,43 @@ internal actual fun MobileHeroTrimVideo(
     }
 
     LaunchedEffect(video) {
+        val startedAt = TimeSource.Monotonic.markNow()
+        var preparedAt: TimeMark? = null
         var readyReported = false
         var reportedDurationMs: Long? = null
         var lastBuffering = true
         latestOnReady(false)
         latestOnBuffering(true)
         while (isActive) {
-            if (video.failed || video.driftRecoveryFailed) {
-                latestOnBuffering(false)
-                latestOnFailed()
+            val prepareTimedOut =
+                !video.prepared && startedAt.elapsedNow().inWholeMilliseconds >= HERO_PREVIEW_PREPARE_TIMEOUT_MS
+            val firstFrameTimedOut =
+                !readyReported &&
+                    foreground &&
+                    preparedAt != null &&
+                    !latestScrubbing &&
+                    preparedAt.elapsedNow().inWholeMilliseconds >= HERO_TRIM_FIRST_FRAME_TIMEOUT_MS
+            if (video.failed || video.driftRecoveryFailed || prepareTimedOut || firstFrameTimedOut) {
+                val reason =
+                    when {
+                        prepareTimedOut -> "prepareTimeout"
+                        firstFrameTimedOut -> "firstFrameTimeout"
+                        else -> video.failureSummary()
+                    }
+                Logger.w(
+                    HERO_PREVIEW_TAG,
+                    "Trim preview candidate ${candidateIndex + 1}/${candidates.size} (${activeCandidate.label}) failed: $reason",
+                )
+                if (candidateIndex + 1 < candidates.size) {
+                    candidateIndex++
+                } else {
+                    latestOnBuffering(false)
+                    latestOnFailed()
+                }
                 break
             }
             if (video.prepared) {
+                if (preparedAt == null) preparedAt = TimeSource.Monotonic.markNow()
                 val resolvedDur = video.durationMs()
                 if (resolvedDur != null && resolvedDur != reportedDurationMs) {
                     reportedDurationMs = resolvedDur

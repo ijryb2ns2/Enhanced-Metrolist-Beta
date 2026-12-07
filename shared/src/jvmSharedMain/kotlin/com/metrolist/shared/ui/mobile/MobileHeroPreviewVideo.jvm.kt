@@ -11,6 +11,7 @@ import com.metrolist.shared.ui.playback.PlaybackController
 internal actual suspend fun resolveHeroPreviewStream(
     controller: PlaybackController,
     song: SongItem,
+    forceRefresh: Boolean,
 ): HeroPreviewStream? = null
 
 internal actual suspend fun resolveHeroPreviewAudioStream(

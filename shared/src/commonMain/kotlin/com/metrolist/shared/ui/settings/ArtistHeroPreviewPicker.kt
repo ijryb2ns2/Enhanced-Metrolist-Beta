@@ -141,7 +141,7 @@ private const val HERO_TRIM_FALLBACK_DURATION_MS = 180_000L
 private const val HERO_TRIM_MIN_SPAN_MS = 2_000L
 private const val HERO_TRIM_STEP_MS = 250L
 private const val HERO_TRIM_END_PREVIEW_LEAD_MS = 2_500L
-private const val HERO_TRIM_STREAM_TIMEOUT_MS = 15_000L
+private const val HERO_TRIM_STREAM_TIMEOUT_MS = 25_000L
 private val EDITOR_STUDIO_BG = Color(0xFF0A0A0D)
 private val EDITOR_PANEL_BG = Color(0xFF121217)
 private val EDITOR_HANDLE_COLOR = Color.White
@@ -739,6 +739,9 @@ private fun HeroMvTrimFullscreenEditor(
     var streamLoading by remember(song.id) { mutableStateOf(true) }
     var streamFailed by remember(song.id) { mutableStateOf(false) }
     var reloadAttempt by remember(song.id) { mutableIntStateOf(0) }
+    var forceStreamRefresh by remember(song.id) { mutableStateOf(false) }
+    var didAutoRefresh by remember(song.id) { mutableStateOf(false) }
+    var failedStreamKeys by remember(song.id) { mutableStateOf(emptySet<Pair<String, String?>>()) }
     var videoReady by remember(song.id) { mutableStateOf(false) }
     var videoBuffering by remember(song.id) { mutableStateOf(true) }
 
@@ -817,29 +820,37 @@ private fun HeroMvTrimFullscreenEditor(
         if (fetchedMs != null) applyResolvedDuration(fetchedMs)
     }
 
-    // Resolve the standalone playable MV stream (with audio).
+    // Resolve the standalone playable MV stream (with audio and ordered fallback candidates).
     LaunchedEffect(song.id, reloadAttempt) {
         stream = null
         streamLoading = true
         streamFailed = false
         videoReady = false
         videoBuffering = true
+        val refresh = forceStreamRefresh || reloadAttempt > 0
         val resolved =
             try {
                 withTimeoutOrNull(HERO_TRIM_STREAM_TIMEOUT_MS) {
-                    resolveHeroPreviewStream(playbackController, song)
+                    resolveHeroPreviewStream(playbackController, song, forceRefresh = refresh)
                 }
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
                 null
             }
+        val filtered =
+            resolved?.let { base ->
+                val all = base.allCandidates()
+                val fresh = all.filterNot { (it.url to it.audioUrl) in failedStreamKeys }
+                val chosen = if (fresh.isNotEmpty()) fresh else all
+                chosen.firstOrNull()?.copy(fallbacks = chosen.drop(1))
+            }
         streamLoading = false
-        if (resolved == null) {
+        if (filtered == null) {
             streamFailed = true
             videoBuffering = false
         } else {
-            stream = resolved
+            stream = filtered
         }
     }
 
@@ -986,8 +997,18 @@ private fun HeroMvTrimFullscreenEditor(
                     onReadyChanged = { ready -> videoReady = ready },
                     onBufferingChanged = { buffering -> videoBuffering = buffering },
                     onFailed = {
-                        streamFailed = true
-                        videoBuffering = false
+                        val failedKeys = activeStream.allCandidates().map { it.url to it.audioUrl }
+                        failedStreamKeys = failedStreamKeys + failedKeys
+                        if (!didAutoRefresh) {
+                            // Direct clients all failed in AVPlayer (e.g. HTTP 403 without PO token):
+                            // run one automatic refresh pass via StreamResolver before showing an error.
+                            didAutoRefresh = true
+                            forceStreamRefresh = true
+                            reloadAttempt++
+                        } else {
+                            streamFailed = true
+                            videoBuffering = false
+                        }
                     },
                 )
             }
@@ -1038,7 +1059,11 @@ private fun HeroMvTrimFullscreenEditor(
                                 color = Color.White,
                             )
                             Button(
-                                onClick = { reloadAttempt++ },
+                                onClick = {
+                                    failedStreamKeys = emptySet()
+                                    forceStreamRefresh = true
+                                    reloadAttempt++
+                                },
                                 shape = CircleShape,
                                 colors =
                                     ButtonDefaults.buttonColors(

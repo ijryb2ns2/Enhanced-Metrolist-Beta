@@ -78,7 +78,26 @@ internal data class HeroPreviewStream(
     val url: String,
     val headers: Map<String, String>,
     val audioUrl: String? = null,
-)
+    val fallbacks: List<HeroPreviewStream> = emptyList(),
+    val label: String = "",
+) {
+    fun primaryCandidate(): HeroPreviewStream = copy(fallbacks = emptyList())
+
+    fun allCandidates(): List<HeroPreviewStream> {
+        val seen = mutableSetOf<Pair<String, String?>>()
+        val ordered = mutableListOf<HeroPreviewStream>()
+
+        fun append(candidate: HeroPreviewStream) {
+            if (candidate.url.isBlank()) return
+            val key = candidate.url to candidate.audioUrl
+            if (seen.add(key)) ordered += candidate.primaryCandidate()
+        }
+
+        append(this)
+        fallbacks.forEach(::append)
+        return ordered
+    }
+}
 
 /**
  * A resolved standalone audio stream paired with a silent looping Canvas preview so the viewer
@@ -93,6 +112,7 @@ internal data class HeroPreviewAudioStream(
 internal expect suspend fun resolveHeroPreviewStream(
     controller: PlaybackController,
     song: SongItem,
+    forceRefresh: Boolean = false,
 ): HeroPreviewStream?
 
 /**

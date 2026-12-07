@@ -95,6 +95,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
@@ -1923,61 +1924,352 @@ internal class IosPlaybackController(
      * plays in its own player, so the listening session keeps its song, queue, lyrics and progress
      * untouched.
      */
-    suspend fun resolveHeroPreviewStream(song: SongItem): HeroPreviewStream? {
+    suspend fun resolveHeroPreviewStream(
+        song: SongItem,
+        forceRefresh: Boolean = false,
+    ): HeroPreviewStream? {
         val videoSong = if (song.isVideoSong) song else song.copy(musicVideoType = MUSIC_VIDEO_TYPE_OMV)
+        if (forceRefresh) {
+            failedVideoResourceIds += videoSong.id
+        }
         val visitorData =
-            GlobalYouTube.innerTube.visitorData?.takeIf { it.isNotBlank() }
-                ?: runCatching { GlobalYouTube.innerTube.fetchFreshVisitorData() }.getOrNull()?.takeIf { it.isNotBlank() }
-        // Request self-contained audio+video first (HLS manifest, then highest-resolution progressive MP4)
-        // so standalone preview playback always carries an audio track instead of a video-only DASH stream.
-        val muxedDirect =
+            if (forceRefresh) {
+                runCatching { withTimeoutOrNull(4_000L) { GlobalYouTube.innerTube.fetchFreshVisitorData() } }
+                    .getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: GlobalYouTube.innerTube.visitorData?.takeIf { it.isNotBlank() }
+            } else {
+                GlobalYouTube.innerTube.visitorData?.takeIf { it.isNotBlank() }
+                    ?: runCatching { withTimeoutOrNull(4_000L) { GlobalYouTube.innerTube.fetchFreshVisitorData() } }
+                        .getOrNull()
+                        ?.takeIf { it.isNotBlank() }
+            }
+
+        // Probe direct clients ONCE in parallel (each bounded so one stalled client cannot blow the budget)
+        // and collect ALL AVPlayer-playable variants (progressive, adaptive H.264+AAC, HLS, video-only fallback).
+        val directClients =
+            listOf(
+                YouTubeClient.ANDROID_VR_1_43_32,
+                YouTubeClient.VISIONOS_0_1,
+                YouTubeClient.IOS_PRODUCER,
+                YouTubeClient.VISIONOS,
+                YouTubeClient.IPADOS,
+                YouTubeClient.IOS,
+            )
+        val clientPriority = directClients.withIndex().associate { (index, client) -> client.clientName to index }
+        val directVariants =
             runCatching {
                 withContext(videoPlaybackDispatcher) {
                     coroutineScope {
-                        listOf(
-                            YouTubeClient.VISIONOS_0_1,
-                            YouTubeClient.IOS,
-                            YouTubeClient.IPADOS,
-                            YouTubeClient.IOS_PRODUCER,
-                        ).map { client ->
-                            async { resolveDirectClientVideo(client, videoSong.id, visitorData, requireMuxed = true) }
-                        }.awaitAll()
-                    }.mapNotNull(::normalizeIosPlayableVideoResource)
-                        .filter { it.hasMuxedAudioTrack() }
+                        directClients
+                            .map { client ->
+                                async {
+                                    withTimeoutOrNull(4_500L) {
+                                        resolveDirectClientVideoVariants(client, videoSong.id, visitorData)
+                                    }.orEmpty()
+                                }
+                            }.awaitAll()
+                            .flatten()
+                    }
                 }
             }.getOrDefault(emptyList())
-        val bestDirect =
-            muxedDirect.maxWithOrNull(
-                compareBy<PlaybackResource> { it.isHlsStream() }.thenBy { it.videoHeight ?: 0 },
+
+        val rankedDirect =
+            directVariants.sortedWith(
+                compareBy<RankedHeroCandidate> { it.tier }
+                    .thenByDescending { it.height }
+                    .thenBy { clientPriority[it.clientName] ?: Int.MAX_VALUE },
             )
-        val directUrl = bestDirect?.videoUrl
-        if (bestDirect != null && !directUrl.isNullOrBlank()) {
-            return HeroPreviewStream(directUrl, bestDirect.headers)
+        val hasDirectAv = rankedDirect.any { it.hasAudio }
+
+        // Run full StreamResolver (cipher decryption + PO token + TVHTML5/WEB_REMIX + explicit IOS_PRODUCER)
+        // immediately on forceRefresh or whenever direct clients returned no audio+video candidate.
+        val resolverCandidates =
+            if (forceRefresh || !hasDirectAv) {
+                resolveHeroStreamResolverCandidates(videoSong, forceRefresh = forceRefresh)
+            } else {
+                emptyList()
+            }
+
+        val ordered = mutableListOf<HeroPreviewStream>()
+        val seen = mutableSetOf<Pair<String, String?>>()
+
+        fun addStream(candidate: HeroPreviewStream) {
+            if (!candidate.url.startsWith("http", ignoreCase = true)) return
+            if (seen.add(candidate.url to candidate.audioUrl)) {
+                ordered += candidate
+            }
         }
-        val candidates =
-            runCatching { withContext(videoPlaybackDispatcher) { resolveIosVideoCandidates(videoSong) } }
-                .getOrNull()
-                ?: return null
-        val bestMuxed =
-            candidates
-                .filter { it.hasMuxedAudioTrack() }
-                .maxWithOrNull(
-                    compareBy<PlaybackResource> { it.isHlsStream() }.thenBy { it.videoHeight ?: 0 },
-                )
-        val muxedUrl = bestMuxed?.videoUrl
-        if (bestMuxed != null && !muxedUrl.isNullOrBlank()) {
-            return HeroPreviewStream(muxedUrl, bestMuxed.headers)
+
+        // On forceRefresh (automatic rescue or Retry after direct playback failed), prioritize fresh
+        // PO-token/cipher StreamResolver candidates first, then tokenless progressive / direct backups.
+        if (forceRefresh) {
+            resolverCandidates.filterNot { it.label.endsWith("_VIDEO_ONLY") }.forEach(::addStream)
+            rankedDirect.filter { it.hasAudio && it.isProgressive }.forEach { addStream(it.stream) }
+            rankedDirect.filter { it.hasAudio && !it.isProgressive }.forEach { addStream(it.stream) }
+            resolverCandidates.forEach(::addStream)
+            rankedDirect.filter { !it.hasAudio }.forEach { addStream(it.stream) }
+        } else {
+            rankedDirect.filter { it.hasAudio }.forEach { addStream(it.stream) }
+            resolverCandidates.forEach(::addStream)
+            rankedDirect.filter { !it.hasAudio }.forEach { addStream(it.stream) }
         }
-        // Last resort: pair a split adaptive video stream with its matching audio URL.
-        val split =
-            candidates.firstOrNull {
-                !it.videoUrl.isNullOrBlank() &&
-                    it.url.startsWith("http", ignoreCase = true) &&
-                    it.url != it.videoUrl
-            } ?: return null
-        val splitVideoUrl = split.videoUrl ?: return null
-        return HeroPreviewStream(splitVideoUrl, split.headers, audioUrl = split.url)
+
+        val primary = ordered.firstOrNull() ?: return null
+        Logger.d(
+            "IosPlaybackController",
+            "Resolved ${ordered.size} hero preview candidate(s) for ${videoSong.id} (primary=${primary.label}, refresh=$forceRefresh)",
+        )
+        return primary.copy(fallbacks = ordered.drop(1))
     }
+
+    private data class RankedHeroCandidate(
+        val tier: Int,
+        val height: Int,
+        val clientName: String,
+        val hasAudio: Boolean,
+        val isProgressive: Boolean,
+        val stream: HeroPreviewStream,
+    )
+
+    private suspend fun resolveDirectClientVideoVariants(
+        client: YouTubeClient,
+        videoId: String,
+        visitorData: String?,
+    ): List<RankedHeroCandidate> =
+        runCatching {
+            val response =
+                GlobalYouTube.innerTube
+                    .player(client, videoId, requestVisitorData = visitorData)
+                    .bodyAsJsonObjectLimited(4 * 1024 * 1024)
+            val playabilityStatus =
+                response["playabilityStatus"]
+                    ?.jsonObject
+                    ?.get("status")
+                    ?.jsonPrimitive
+                    ?.contentOrNull
+            if (playabilityStatus != null && !playabilityStatus.equals("OK", ignoreCase = true)) {
+                return@runCatching emptyList()
+            }
+            val streamingData = response["streamingData"]?.jsonObject ?: return@runCatching emptyList()
+            val headers =
+                buildMap {
+                    put("User-Agent", client.userAgent)
+                    if (client.clientName.startsWith("WEB", ignoreCase = true)) {
+                        put("Origin", "https://music.youtube.com")
+                        put("Referer", "https://music.youtube.com/")
+                    }
+                }
+            val results = mutableListOf<RankedHeroCandidate>()
+
+            // 1. Muxed progressive H.264 MP4 (formats array: e.g. itag 22 720p or tokenless itag 18 360p)
+            var bestProgUrl: String? = null
+            var bestProgHeight = 0
+            streamingData["formats"]?.jsonArray?.forEach { entry ->
+                val obj = entry as? JsonObject ?: return@forEach
+                val fmtUrl =
+                    obj["url"]
+                        ?.jsonPrimitive
+                        ?.contentOrNull
+                        ?.takeIf { it.startsWith("http", ignoreCase = true) }
+                        ?: return@forEach
+                val mime = obj["mimeType"]?.jsonPrimitive?.contentOrNull?.lowercase().orEmpty()
+                if (!mime.startsWith("video/mp4")) return@forEach
+                if (mime.contains("av01") || mime.contains("vp09") || mime.contains("vp9")) return@forEach
+                val height = obj["height"]?.jsonPrimitive?.intOrNull ?: 360
+                val preferThis =
+                    bestProgUrl == null ||
+                        (bestProgHeight > 1080 && height <= 1080) ||
+                        height in (bestProgHeight + 1)..1080
+                if (preferThis) {
+                    bestProgUrl = fmtUrl
+                    bestProgHeight = height
+                }
+            }
+            bestProgUrl?.let { progUrl ->
+                results +=
+                    RankedHeroCandidate(
+                        tier = if (bestProgHeight >= 720) 0 else 3,
+                        height = bestProgHeight,
+                        clientName = client.clientName,
+                        hasAudio = true,
+                        isProgressive = true,
+                        stream = HeroPreviewStream(progUrl, headers, label = "${client.clientName}_PROG_${bestProgHeight}p"),
+                    )
+            }
+
+            // 2. Adaptive H.264 video/mp4 (up to 1080p) + highest-bitrate adaptive AAC audio/mp4
+            var bestVideoUrl: String? = null
+            var bestVideoHeight = 0
+            var bestAudioUrl: String? = null
+            var bestAudioBitrate = -1
+            streamingData["adaptiveFormats"]?.jsonArray?.forEach { entry ->
+                val obj = entry as? JsonObject ?: return@forEach
+                val fmtUrl =
+                    obj["url"]
+                        ?.jsonPrimitive
+                        ?.contentOrNull
+                        ?.takeIf { it.startsWith("http", ignoreCase = true) }
+                        ?: return@forEach
+                val mime = obj["mimeType"]?.jsonPrimitive?.contentOrNull?.lowercase().orEmpty()
+                if (mime.startsWith("video/mp4")) {
+                    if (mime.contains("av01") || mime.contains("vp09") || mime.contains("vp9")) return@forEach
+                    val height = obj["height"]?.jsonPrimitive?.intOrNull ?: 0
+                    val preferThis =
+                        height > 0 &&
+                            (
+                                bestVideoUrl == null ||
+                                    (bestVideoHeight > 1080 && height <= 1080) ||
+                                    height in (bestVideoHeight + 1)..1080
+                            )
+                    if (preferThis) {
+                        bestVideoUrl = fmtUrl
+                        bestVideoHeight = height
+                    }
+                } else if (mime.startsWith("audio/mp4")) {
+                    if (mime.contains("opus") || mime.contains("ec-3") || mime.contains("ac-3")) return@forEach
+                    val bitrate =
+                        obj["bitrate"]?.jsonPrimitive?.intOrNull
+                            ?: obj["averageBitrate"]?.jsonPrimitive?.intOrNull
+                            ?: 0
+                    if (bestAudioUrl == null || bitrate > bestAudioBitrate) {
+                        bestAudioUrl = fmtUrl
+                        bestAudioBitrate = bitrate
+                    }
+                }
+            }
+            val adaptiveVideo = bestVideoUrl
+            if (adaptiveVideo != null) {
+                val adaptiveAudio = bestAudioUrl
+                if (adaptiveAudio != null) {
+                    results +=
+                        RankedHeroCandidate(
+                            tier = 1,
+                            height = bestVideoHeight,
+                            clientName = client.clientName,
+                            hasAudio = true,
+                            isProgressive = false,
+                            stream =
+                                HeroPreviewStream(
+                                    url = adaptiveVideo,
+                                    headers = headers,
+                                    audioUrl = adaptiveAudio,
+                                    label = "${client.clientName}_ADAPT_${bestVideoHeight}p",
+                                ),
+                        )
+                } else {
+                    results +=
+                        RankedHeroCandidate(
+                            tier = 4,
+                            height = bestVideoHeight,
+                            clientName = client.clientName,
+                            hasAudio = false,
+                            isProgressive = false,
+                            stream =
+                                HeroPreviewStream(
+                                    url = adaptiveVideo,
+                                    headers = headers,
+                                    label = "${client.clientName}_VIDEO_ONLY_${bestVideoHeight}p",
+                                ),
+                        )
+                }
+            }
+
+            // 3. Native Apple HLS manifest (muxed A/V; tried after adaptive MP4 because untokenized
+            // iOS HLS segments frequently return HTTP 403 on Vevo/major-label official videos)
+            val hlsUrl =
+                streamingData["hlsManifestUrl"]
+                    ?.jsonPrimitive
+                    ?.contentOrNull
+                    ?.takeIf { it.startsWith("http", ignoreCase = true) }
+            if (hlsUrl != null) {
+                results +=
+                    RankedHeroCandidate(
+                        tier = 2,
+                        height = 1080,
+                        clientName = client.clientName,
+                        hasAudio = true,
+                        isProgressive = false,
+                        stream = HeroPreviewStream(hlsUrl, headers, label = "${client.clientName}_HLS"),
+                    )
+            }
+
+            results
+        }.getOrDefault(emptyList())
+
+    private suspend fun resolveHeroStreamResolverCandidates(
+        videoSong: SongItem,
+        forceRefresh: Boolean,
+    ): List<HeroPreviewStream> =
+        withContext(videoPlaybackDispatcher) {
+            val resolved = mutableListOf<HeroPreviewStream>()
+
+            fun appendResource(resource: PlaybackResource?) {
+                val normalized = normalizeIosPlayableVideoResource(resource) ?: return
+                val videoUrl = normalized.videoUrl?.takeIf { it.startsWith("http", ignoreCase = true) } ?: return
+                val label = "${normalized.clientName}_${normalized.profileId}"
+                if (normalized.hasMuxedAudioTrack()) {
+                    resolved += HeroPreviewStream(videoUrl, normalized.headers, label = label)
+                    return
+                }
+                val audioMime = normalized.mimeType.orEmpty().lowercase()
+                val audioCodecs = normalized.codecs.orEmpty().lowercase()
+                val directAudioOk =
+                    !normalized.requiresIosAudioCapture &&
+                        normalized.url.startsWith("http", ignoreCase = true) &&
+                        normalized.url != videoUrl &&
+                        !audioMime.contains("webm") &&
+                        (!audioCodecs.contains("opus") || iosOpusRemuxSupported)
+                if (directAudioOk) {
+                    resolved += HeroPreviewStream(videoUrl, normalized.headers, audioUrl = normalized.url, label = label)
+                } else {
+                    // Still allow silent video framing if companion audio requires local SABR/range capture.
+                    resolved += HeroPreviewStream(videoUrl, normalized.headers, label = "${label}_VIDEO_ONLY")
+                }
+            }
+
+            val directHints =
+                videoSong
+                    .toContentHints(wantVideo = true)
+                    .withIosAudioCapabilities(
+                        allowHls = true,
+                        allowSabr = false,
+                        allowBoundedRange = false,
+                    ).withStreamCapabilities(allowProgressive = true)
+            val primary =
+                runCatching {
+                    withTimeoutOrNull(10_000L) {
+                        if (forceRefresh || videoSong.id in failedVideoResourceIds) {
+                            resolver.refresh(videoSong.id, directHints, AudioQuality.MP4, videoSong)
+                        } else {
+                            resolver.resolve(videoSong.id, directHints, AudioQuality.MP4, videoSong)
+                        }
+                    }
+                }.getOrNull()
+            appendResource(primary)
+
+            val producerHints =
+                videoSong
+                    .toContentHints(wantVideo = true)
+                    .copy(playbackClientOverrideId = "IOS_PRODUCER")
+                    .withIosAudioCapabilities(
+                        allowHls = false,
+                        allowSabr = false,
+                        allowBoundedRange = false,
+                    ).withStreamCapabilities(allowProgressive = true)
+            val producer =
+                runCatching {
+                    withTimeoutOrNull(6_000L) {
+                        if (forceRefresh) {
+                            resolver.refresh(videoSong.id, producerHints, AudioQuality.MP4, videoSong)
+                        } else {
+                            resolver.resolve(videoSong.id, producerHints, AudioQuality.MP4, videoSong)
+                        }
+                    }
+                }.getOrNull()
+            appendResource(producer)
+            resolved
+        }
 
     /**
      * Resolves a directly AVPlayer-playable audio stream for silent Canvas previews (cached local
@@ -2025,7 +2317,11 @@ internal class IosPlaybackController(
         if (direct != null && !direct.requiresIosAudioCapture && direct.url.isNotBlank()) {
             return HeroPreviewAudioStream(direct.url, direct.headers)
         }
-        val muxed = resolveHeroPreviewStream(song) ?: return null
+        val muxed =
+            resolveHeroPreviewStream(song)
+                ?.allCandidates()
+                ?.firstOrNull { !it.label.endsWith("_VIDEO_ONLY") }
+                ?: return null
         val fallbackUrl = muxed.audioUrl?.takeIf { it.isNotBlank() } ?: muxed.url
         return HeroPreviewAudioStream(fallbackUrl, muxed.headers)
     }

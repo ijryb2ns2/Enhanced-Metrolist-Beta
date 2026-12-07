@@ -25,6 +25,7 @@ import platform.AVFoundation.cancelPendingSeeks
 import platform.AVFoundation.currentItem
 import platform.AVFoundation.currentTime
 import platform.AVFoundation.duration
+import platform.AVFoundation.error
 import platform.AVFoundation.loadedTimeRanges
 import platform.AVFoundation.muted
 import platform.AVFoundation.pause
@@ -162,6 +163,20 @@ internal class IosMusicVideoSurfacePlayer(
                     audioPlayer != null &&
                         (audioPlayer.currentItem == null || audioPlayer.currentItem?.status == AVPlayerItemStatusFailed)
                 )
+
+    fun failureSummary(): String {
+        val videoErr = player.currentItem?.error
+        val audioErr = audioPlayer?.currentItem?.error
+        return when {
+            videoErr != null -> "video:${videoErr.domain}#${videoErr.code}"
+            audioErr != null -> "audio:${audioErr.domain}#${audioErr.code}"
+            didFail -> "failedToPlayToEnd"
+            driftRecoveryFailed -> "driftRecoveryFailed"
+            player.currentItem == null -> "noVideoItem"
+            audioPlayer != null && audioPlayer.currentItem == null -> "noAudioItem"
+            else -> "unknown"
+        }
+    }
 
     val ready: Boolean
         get() =
