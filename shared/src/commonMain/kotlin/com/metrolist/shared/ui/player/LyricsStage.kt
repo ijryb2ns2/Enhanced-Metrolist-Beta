@@ -42,10 +42,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -125,6 +127,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import coil3.SingletonImageLoader
 import coil3.compose.LocalPlatformContext
 import com.metrolist.shared.api.lyrics.LyricsUtils
@@ -759,15 +762,6 @@ internal fun LyricsStageScreen(
                 }
             }
 
-            FloatingVocalControlPill(
-                textColor = Color.White,
-                visible = !stageUiState.isQueueVisible,
-                modifier =
-                    Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(end = 10.dp),
-            )
-
             AnimatedVisibility(
                 visible = controlsVisible && !stageSplitLayout && !stageUiState.isQueueVisible,
                 enter = fadeIn(),
@@ -1324,6 +1318,20 @@ internal fun LyricsStageScreen(
                     }
                 }
             }
+
+            // Drawn last with elevated zIndex so both portrait and iPad landscape split lyrics
+            // never sit above or intercept taps/vertical drags on the floating karaoke slider.
+            FloatingVocalControlPill(
+                textColor = Color.White,
+                visible = !stageUiState.isQueueVisible,
+                keepVisibleWhenActive = false,
+                modifier =
+                    Modifier
+                        .align(Alignment.CenterEnd)
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                        .padding(end = if (stageSplitLayout) 14.dp else 12.dp)
+                        .zIndex(6f),
+            )
         }
     }
 }
@@ -1709,9 +1717,10 @@ private fun StageSplitLyrics(
             }
             lastScrolledRowIndex = clamped
         }
+        val splitEndPadding = if (Settings.shared.vocalControlEnabled) 44.dp else 20.dp
         LazyColumn(
             state = listState,
-            contentPadding = PaddingValues(top = topPad, bottom = bottomPad, start = 14.dp, end = 20.dp),
+            contentPadding = PaddingValues(top = topPad, bottom = bottomPad, start = 14.dp, end = splitEndPadding),
             verticalArrangement = Arrangement.spacedBy(24.dp),
             modifier =
                 Modifier

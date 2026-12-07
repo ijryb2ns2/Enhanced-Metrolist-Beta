@@ -19,11 +19,11 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -56,7 +56,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -79,13 +82,45 @@ import com.metrolist.shared.ui.haptics.rememberMetrolistHaptics
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-private const val AUTO_COLLAPSE_DELAY_MS = 3_500L
+private const val AUTO_COLLAPSE_DELAY_MS = 4_500L
+private const val PENDING_LEVEL_TIMEOUT_MS = 250L
+private const val VOCAL_ENDPOINT_SNAP_THRESHOLD = 0.03f
 
 private val CollapsedPillSize = 46.dp
 private val ExpandedPillWidth = 52.dp
 private val ExpandedPillHeight = 192.dp
+
+internal fun snapVocalLevelEndpoints(level: Float): Float {
+    val clamped = level.coerceIn(0f, 1f)
+    return when {
+        clamped < VOCAL_ENDPOINT_SNAP_THRESHOLD -> 0f
+        clamped > 1f - VOCAL_ENDPOINT_SNAP_THRESHOLD -> 1f
+        else -> clamped
+    }
+}
+
+internal fun computeVocalLevelFromY(
+    yPx: Float,
+    heightPx: Float,
+): Float {
+    val usableHeight = heightPx.coerceAtLeast(1f)
+    val raw = (1f - (yPx / usableHeight)).coerceIn(0f, 1f)
+    return snapVocalLevelEndpoints(raw)
+}
+
+internal fun computeRelativeVocalLevel(
+    startLevel: Float,
+    startRootY: Float,
+    currentRootY: Float,
+    trackHeightPx: Float,
+): Float {
+    val usableHeight = trackHeightPx.coerceAtLeast(1f)
+    val delta = (startRootY - currentRootY) / usableHeight
+    return snapVocalLevelEndpoints((startLevel + delta).coerceIn(0f, 1f))
+}
 
 /**
  * Floating Apple Music Sing-inspired vocal control pill.
@@ -153,14 +188,21 @@ private fun VocalControlPillContent(
     val density = LocalDensity.current
 
     var expanded by remember { mutableStateOf(false) }
+    var isPointerDown by remember { mutableStateOf(false) }
     var isDragging by remember { mutableStateOf(false) }
     var interactionNonce by remember { mutableIntStateOf(0) }
     var lastKaraokeLevel by remember { mutableFloatStateOf(defaultKaraokeLevel) }
     var lastDetentBucket by remember { mutableIntStateOf(-1) }
+    var pendingLevel by remember { mutableStateOf<Float?>(null) }
+    var pillCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
-    val currentVocalLevel by rememberUpdatedState(vocalLevel.coerceIn(0f, 1f))
+    val displayedLevel = (pendingLevel ?: vocalLevel).coerceIn(0f, 1f)
+    val currentExpanded by rememberUpdatedState(expanded)
+    val currentVocalLevel by rememberUpdatedState(displayedLevel)
+    val currentLastKaraokeLevel by rememberUpdatedState(lastKaraokeLevel)
+    val currentDefaultKaraokeLevel by rememberUpdatedState(defaultKaraokeLevel)
     val currentOnVocalLevelChange by rememberUpdatedState(onVocalLevelChange)
-    val isKaraokeActive = vocalLevel < 0.98f
+    val isKaraokeActive = displayedLevel < 0.98f
 
     LaunchedEffect(defaultKaraokeLevel) {
         lastKaraokeLevel = defaultKaraokeLevel
@@ -172,8 +214,20 @@ private fun VocalControlPillContent(
         }
     }
 
-    LaunchedEffect(expanded, isDragging, interactionNonce) {
-        if (expanded && !isDragging) {
+    LaunchedEffect(vocalLevel, isDragging, pendingLevel) {
+        val target = pendingLevel ?: return@LaunchedEffect
+        if (!isDragging) {
+            if (abs(vocalLevel - target) <= 0.015f) {
+                pendingLevel = null
+            } else {
+                delay(PENDING_LEVEL_TIMEOUT_MS)
+                pendingLevel = null
+            }
+        }
+    }
+
+    LaunchedEffect(expanded, isPointerDown, isDragging, interactionNonce) {
+        if (expanded && !isPointerDown && !isDragging) {
             delay(AUTO_COLLAPSE_DELAY_MS)
             expanded = false
         }
@@ -190,7 +244,7 @@ private fun VocalControlPillContent(
         label = "vocalPillHeight",
     )
     val visualLevel by animateFloatAsState(
-        targetValue = vocalLevel.coerceIn(0f, 1f),
+        targetValue = displayedLevel,
         animationSpec =
             if (isDragging) {
                 spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessHigh)
@@ -246,39 +300,46 @@ private fun VocalControlPillContent(
     val pillShape = RoundedCornerShape(pillWidth / 2f)
     val expandedHeightPx = with(density) { ExpandedPillHeight.toPx() }
     val bottomToggleZonePx = with(density) { 48.dp.toPx() }
+    val expandedTrackDragSlopPx = with(density) { 2.dp.toPx() }
+    val maxCompactDragSlopPx = with(density) { 8.dp.toPx() }
 
-    fun updateLevelFromY(
-        yPx: Float,
-        heightPx: Float,
+    fun toRootOffset(local: Offset): Offset {
+        val coords = pillCoords?.takeIf { it.isAttached } ?: return local
+        return coords.localToRoot(local)
+    }
+
+    fun applyLevel(
+        level: Float,
+        playDetentHaptic: Boolean = true,
+        playFallbackTick: Boolean = false,
     ) {
-        val usableHeight = heightPx.coerceAtLeast(1f)
-        val raw = (1f - (yPx / usableHeight)).coerceIn(0f, 1f)
-        // Magnetic snap near 0% (pure karaoke) and 100% (bypass) for clean endpoints.
-        val snapped =
-            when {
-                raw < 0.03f -> 0f
-                raw > 0.97f -> 1f
-                else -> raw
+        val clamped = level.coerceIn(0f, 1f)
+        if (playDetentHaptic) {
+            val bucket =
+                when {
+                    clamped <= 0.01f -> 0
+                    abs(clamped - currentDefaultKaraokeLevel) < 0.03f -> 1
+                    abs(clamped - 0.50f) < 0.03f -> 2
+                    clamped >= 0.99f -> 3
+                    else -> -1
+                }
+            if (bucket != -1 && bucket != lastDetentBucket) {
+                haptics.perform(if (bucket == 0 || bucket == 3) HapticEvent.DRAG_SNAP else HapticEvent.SEGMENT_TICK)
+                lastDetentBucket = bucket
+            } else {
+                if (bucket == -1) lastDetentBucket = -1
+                if (playFallbackTick) haptics.perform(HapticEvent.SEGMENT_TICK)
             }
-        val bucket =
-            when {
-                snapped <= 0.01f -> 0
-                abs(snapped - defaultKaraokeLevel) < 0.03f -> 1
-                abs(snapped - 0.50f) < 0.03f -> 2
-                snapped >= 0.99f -> 3
-                else -> -1
-            }
-        if (bucket != -1 && bucket != lastDetentBucket) {
-            haptics.perform(if (bucket == 0 || bucket == 3) HapticEvent.DRAG_SNAP else HapticEvent.SEGMENT_TICK)
-            lastDetentBucket = bucket
-        } else if (bucket == -1) {
-            lastDetentBucket = -1
         }
-        currentOnVocalLevelChange(snapped)
+        pendingLevel = clamped
+        if (clamped < 0.92f) {
+            lastKaraokeLevel = clamped.coerceIn(0f, 0.85f)
+        }
+        currentOnVocalLevelChange(clamped)
         interactionNonce++
     }
 
-    val percent = (vocalLevel * 100f).roundToInt().coerceIn(0, 100)
+    val percent = (displayedLevel * 100f).roundToInt().coerceIn(0, 100)
     val vocalControlLabel = stringResource(Res.string.vocal_control)
     val badgeText =
         when {
@@ -288,6 +349,7 @@ private fun VocalControlPillContent(
         }
 
     Row(
+        horizontalArrangement = Arrangement.End,
         verticalAlignment = Alignment.Bottom,
     ) {
         // Subtle floating status pill beside the slider ONLY while actively dragging.
@@ -295,7 +357,7 @@ private fun VocalControlPillContent(
             visible = expanded && isDragging,
             enter = fadeIn(tween(120)) + scaleIn(tween(140), initialScale = 0.92f),
             exit = fadeOut(tween(160)) + scaleOut(tween(140), targetScale = 0.92f),
-            modifier = Modifier.padding(bottom = 14.dp),
+            modifier = Modifier.padding(end = 8.dp, bottom = 14.dp),
         ) {
             Box(
                 modifier =
@@ -313,15 +375,12 @@ private fun VocalControlPillContent(
             }
         }
 
-        if (expanded && isDragging) {
-            Spacer(modifier = Modifier.width(8.dp))
-        }
-
         Box(
             modifier =
                 Modifier
                     .width(pillWidth)
                     .height(pillHeight)
+                    .onGloballyPositioned { coords -> pillCoords = coords }
                     .shadow(
                         elevation = if (expanded) 12.dp else 4.dp,
                         shape = pillShape,
@@ -334,78 +393,158 @@ private fun VocalControlPillContent(
                         role = Role.Button
                         contentDescription = vocalControlLabel
                         stateDescription = badgeText
-                    }.pointerInput(expanded) {
-                        detectTapGestures(
-                            onTap = { offset ->
-                                if (!expanded) {
-                                    if (currentVocalLevel >= 0.98f) {
-                                        currentOnVocalLevelChange(lastKaraokeLevel)
-                                        haptics.perform(HapticEvent.TOGGLE_ON)
-                                    } else {
-                                        haptics.perform(HapticEvent.PRESS)
-                                    }
-                                    expanded = true
-                                    interactionNonce++
+                    }.pointerInput(Unit) {
+                        // Single unkeyed gesture loop so expanding mid-drag never cancels tracking, and every
+                        // pointer change is consumed before ancestor BottomSheet/LazyColumn detectors can steal it.
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+                            val pointerId = down.id
+                            val downTimeMs = down.uptimeMillis
+                            val startedExpanded = currentExpanded
+                            val startHeight = size.height.toFloat().coerceAtLeast(1f)
+                            val startLocalY = down.position.y
+                            val startRoot = toRootOffset(down.position)
+                            val startLevel = currentVocalLevel
+                            val fullyExpandedAtDown = startedExpanded && startHeight >= expandedHeightPx * 0.85f
+                            val startedInBottomToggleZone =
+                                startedExpanded && startLocalY >= startHeight - bottomToggleZonePx
+                            val compactDragSlop = minOf(viewConfiguration.touchSlop * 0.6f, maxCompactDragSlopPx)
+                            val dragStartSlop =
+                                if (startedExpanded && !startedInBottomToggleZone) {
+                                    expandedTrackDragSlopPx
                                 } else {
-                                    // Tapping the bottom mic icon toggles Karaoke <-> Original;
-                                    // tapping anywhere higher along the track jumps to that vocal level.
-                                    if (offset.y >= size.height - bottomToggleZonePx) {
+                                    compactDragSlop
+                                }
+
+                            var didDrag = false
+                            var triggeredLongPress = false
+                            var releasedNormally = false
+                            var lastLocalY = startLocalY
+                            var lastEventTimeMs = downTimeMs
+
+                            isPointerDown = true
+                            interactionNonce++
+                            try {
+                                // Pressing directly on the expanded track above the bottom mic icon immediately
+                                // positions the level under the finger so sliding feels instant and responsive.
+                                if (fullyExpandedAtDown && !startedInBottomToggleZone) {
+                                    isDragging = true
+                                    didDrag = true
+                                    applyLevel(
+                                        level = computeVocalLevelFromY(startLocalY, startHeight),
+                                        playFallbackTick = true,
+                                    )
+                                }
+
+                                while (true) {
+                                    val waitForLongPress = !startedExpanded && !didDrag && !triggeredLongPress
+                                    val event =
+                                        if (waitForLongPress) {
+                                            val remainingMs =
+                                                viewConfiguration.longPressTimeoutMillis - (lastEventTimeMs - downTimeMs)
+                                            if (remainingMs <= 0L) {
+                                                null
+                                            } else {
+                                                withTimeoutOrNull(remainingMs) {
+                                                    awaitPointerEvent(PointerEventPass.Main)
+                                                }
+                                            }
+                                        } else {
+                                            awaitPointerEvent(PointerEventPass.Main)
+                                        }
+
+                                    if (event == null) {
+                                        triggeredLongPress = true
                                         if (currentVocalLevel < 0.98f) {
-                                            currentOnVocalLevelChange(1f)
+                                            applyLevel(1f, playDetentHaptic = false)
+                                            haptics.perform(HapticEvent.LONG_PRESS)
+                                        } else {
+                                            expanded = true
+                                            didDrag = true
+                                            isDragging = true
+                                            interactionNonce++
+                                            haptics.perform(HapticEvent.DRAG_START)
+                                        }
+                                        continue
+                                    }
+
+                                    val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                                    change.consume()
+                                    lastEventTimeMs = change.uptimeMillis
+                                    lastLocalY = change.position.y
+
+                                    if (!change.pressed) {
+                                        releasedNormally = true
+                                        break
+                                    }
+
+                                    val currentRoot = toRootOffset(change.position)
+                                    val dxRoot = currentRoot.x - startRoot.x
+                                    val dyRoot = currentRoot.y - startRoot.y
+
+                                    if (!didDrag && !triggeredLongPress) {
+                                        val movedEnough =
+                                            abs(dyRoot) >= dragStartSlop ||
+                                                (startedExpanded && !startedInBottomToggleZone && hypot(dxRoot, dyRoot) >= dragStartSlop)
+                                        if (movedEnough) {
+                                            didDrag = true
+                                            isDragging = true
+                                            haptics.perform(HapticEvent.DRAG_START)
+                                            if (!startedExpanded) {
+                                                expanded = true
+                                            }
+                                        }
+                                    }
+
+                                    if (didDrag) {
+                                        val currentHeight = size.height.toFloat().coerceAtLeast(1f)
+                                        val nextLevel =
+                                            if (startedExpanded && currentHeight >= expandedHeightPx * 0.85f) {
+                                                computeVocalLevelFromY(change.position.y, currentHeight)
+                                            } else {
+                                                computeRelativeVocalLevel(
+                                                    startLevel = startLevel,
+                                                    startRootY = startRoot.y,
+                                                    currentRootY = currentRoot.y,
+                                                    trackHeightPx = expandedHeightPx,
+                                                )
+                                            }
+                                        applyLevel(nextLevel)
+                                    }
+                                }
+
+                                if (releasedNormally && !didDrag && !triggeredLongPress) {
+                                    if (!startedExpanded) {
+                                        if (currentVocalLevel >= 0.98f) {
+                                            applyLevel(currentLastKaraokeLevel, playDetentHaptic = false)
+                                            haptics.perform(HapticEvent.TOGGLE_ON)
+                                        } else {
+                                            haptics.perform(HapticEvent.PRESS)
+                                        }
+                                        expanded = true
+                                        interactionNonce++
+                                    } else if (startedInBottomToggleZone) {
+                                        if (currentVocalLevel < 0.98f) {
+                                            applyLevel(1f, playDetentHaptic = false)
                                             haptics.perform(HapticEvent.TOGGLE_OFF)
                                         } else {
-                                            currentOnVocalLevelChange(lastKaraokeLevel)
+                                            applyLevel(currentLastKaraokeLevel, playDetentHaptic = false)
                                             haptics.perform(HapticEvent.TOGGLE_ON)
                                         }
-                                        interactionNonce++
                                     } else {
-                                        updateLevelFromY(offset.y, size.height.toFloat())
+                                        applyLevel(
+                                            level = computeVocalLevelFromY(lastLocalY, size.height.toFloat()),
+                                            playFallbackTick = true,
+                                        )
                                     }
                                 }
-                            },
-                            onLongPress = {
-                                if (!expanded && currentVocalLevel < 0.98f) {
-                                    currentOnVocalLevelChange(1f)
-                                    haptics.perform(HapticEvent.LONG_PRESS)
-                                } else if (!expanded) {
-                                    expanded = true
-                                    interactionNonce++
-                                    haptics.perform(HapticEvent.DRAG_START)
-                                }
-                            },
-                        )
-                    }.pointerInput(expanded) {
-                        detectVerticalDragGestures(
-                            onDragStart = { startOffset ->
-                                isDragging = true
-                                haptics.perform(HapticEvent.DRAG_START)
-                                if (!expanded) {
-                                    expanded = true
-                                } else {
-                                    updateLevelFromY(startOffset.y, size.height.toFloat())
-                                }
-                            },
-                            onVerticalDrag = { change, dragAmount ->
-                                change.consume()
-                                if (expanded && size.height >= expandedHeightPx * 0.7f) {
-                                    updateLevelFromY(change.position.y, size.height.toFloat())
-                                } else {
-                                    // Smooth relative drag while the pill is mid-expansion.
-                                    val delta = -dragAmount / expandedHeightPx
-                                    val next = (currentVocalLevel + delta).coerceIn(0f, 1f)
-                                    currentOnVocalLevelChange(next)
-                                    interactionNonce++
-                                }
-                            },
-                            onDragEnd = {
+                            } finally {
+                                isPointerDown = false
                                 isDragging = false
                                 interactionNonce++
-                            },
-                            onDragCancel = {
-                                isDragging = false
-                                interactionNonce++
-                            },
-                        )
+                            }
+                        }
                     },
             contentAlignment = Alignment.BottomCenter,
         ) {
