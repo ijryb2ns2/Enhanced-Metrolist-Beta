@@ -922,8 +922,34 @@ internal class IosPlaybackController(
                 repeatMode.value != RepeatMode.ONE &&
                 !(repeatMode.value == RepeatMode.ALL && Settings.shared.disableLoadMoreWhenRepeatAll)
     private var preResolveKey: String? = null
+    private var skippedAutoMixCandidateKey: String? = null
+    private var preResolveFailureKey: String? = null
+    private var preResolveFailureCount = 0
+    private var radioChipRequestId = 0L
+    private val isRefreshingRadioSuggestions = MutableStateFlow(false)
+    private val preResolveRevision = MutableStateFlow(0L)
     private var promotedSuggestion: PromotedSuggestion? = null
     private var requestGeneration = 0L
+
+    private fun triggerPreResolveRefresh() {
+        preResolveRevision.value += 1L
+    }
+
+    private data class PreResolvePlaybackSnapshot(
+        val instanceId: Long?,
+        val positionMs: Long,
+        val durationMs: Long,
+        val queue: List<SongItem>,
+        val currentIndex: Int,
+    )
+
+    private data class PreResolvePolicySnapshot(
+        val suggestedTracks: List<SongItem>,
+        val repeatMode: RepeatMode,
+        val isRefreshingSuggestions: Boolean,
+        val hasPendingPlayback: Boolean,
+        val revision: Long,
+    )
 
     private data class ListeningSession(
         var instanceId: Long,
@@ -1378,9 +1404,39 @@ internal class IosPlaybackController(
         }
         scope.launch {
             var preResolveInstance: Long? = null
-            combine(player.playbackInstance, player.currentPosition, player.duration, suggestedTracks) { instance, pos, dur, _ ->
-                Triple(instance?.first, pos, dur)
-            }.collect { (instance, pos, dur) ->
+            val playbackSignals =
+                combine(
+                    player.playbackInstance,
+                    player.currentPosition,
+                    player.duration,
+                    player.songQueue,
+                    player.currentMediaItemIndex,
+                ) { instance, pos, dur, queue, currentIndex ->
+                    PreResolvePlaybackSnapshot(instance?.first, pos, dur, queue, currentIndex)
+                }
+            val policySignals =
+                combine(
+                    suggestedTracks,
+                    repeatMode,
+                    isRefreshingRadioSuggestions,
+                    pendingPlayback,
+                    preResolveRevision,
+                ) { suggested, mode, refreshingSuggestions, pending, revision ->
+                    PreResolvePolicySnapshot(suggested, mode, refreshingSuggestions, pending != null, revision)
+                }
+            val transitionSettings =
+                snapshotFlow {
+                    Settings.shared.autoMixEnabled to Settings.shared.crossfadeEnabled
+                }.distinctUntilChanged()
+            combine(playbackSignals, policySignals, transitionSettings) { playback, policy, settings ->
+                Triple(playback, policy, settings)
+            }.collect { (playback, policy, settings) ->
+                val instance = playback.instanceId
+                val pos = playback.positionMs
+                val dur = playback.durationMs
+                val queue = playback.queue
+                val outgoingIndex = playback.currentIndex
+                val (autoMixEnabled, crossfadeEnabled) = settings
                 // The incoming song's instance is published while the outgoing one is still current.
                 // Clear the key so a cancelled fade can prepare the next track again.
                 if (player.isCrossfadeReportingActive.value) {
@@ -1390,106 +1446,218 @@ internal class IosPlaybackController(
                 if (preResolveInstance != instance) {
                     preResolveJob?.cancel()
                     preResolveKey = null
+                    skippedAutoMixCandidateKey = null
+                    preResolveFailureKey = null
+                    preResolveFailureCount = 0
                     preResolveInstance = instance
                 }
-                val shouldPreResolve =
-                    if (Settings.shared.autoMixEnabled) {
-                        pos >= 3_000L || pos >= dur - 45_000L
-                    } else {
-                        pos >= 15_000L || pos >= dur - 30_000L
+                val canPrepareTransitions =
+                    !policy.hasPendingPlayback &&
+                        !guestLocked &&
+                        externalControllerPlayback.value == null &&
+                        deviceConnectRemote?.isFollowing != true &&
+                        !inListenTogether &&
+                        !sleepTimerController.isStopAfterCurrentSong &&
+                        policy.repeatMode != RepeatMode.ONE &&
+                        dur > 0L &&
+                        outgoingIndex in queue.indices
+                if (!canPrepareTransitions) {
+                    player.setUpcomingAutoMixCandidate(null)
+                    return@collect
+                }
+                val nextIndex = outgoingIndex + 1
+                val nextQueuedSong =
+                    queue.getOrNull(nextIndex) ?: if (policy.repeatMode == RepeatMode.ALL) queue.firstOrNull() else null
+                val nextSong =
+                    nextQueuedSong ?: policy.suggestedTracks.firstOrNull().takeIf {
+                        !policy.isRefreshingSuggestions && (!isFiniteQueue || canAutoLoadMore)
                     }
-                if (externalControllerPlayback.value == null && deviceConnectRemote?.isFollowing != true &&
-                    !inListenTogether && !sleepTimerController.isStopAfterCurrentSong && dur > 0L && shouldPreResolve
-                ) {
-                    val queueState = state.value
-                    val queue = queueState.queue
-                    val outgoingIndex = queueState.currentQueueIndex
-                    val nextIndex = outgoingIndex + 1
-                    val nextQueuedSong =
-                        queue.getOrNull(nextIndex) ?: if (repeatMode.value == RepeatMode.ALL) queue.firstOrNull() else null
-                    val nextSong =
-                        nextQueuedSong ?: suggestedTracks.value.firstOrNull().takeIf {
-                            repeatMode.value != RepeatMode.ONE && (!isFiniteQueue || canAutoLoadMore)
-                        }
-                    val nextQueueIndex = if (nextIndex <= queue.lastIndex) nextIndex else 0
-                    val playbackInstanceId = instance ?: return@collect
-                    val nextSongKey = nextSong?.let { "$playbackInstanceId:$outgoingIndex:$nextQueueIndex:${it.id}" }
-                    if (nextSong != null && (nextQueuedSong == null || nextQueueIndex != state.value.currentQueueIndex) &&
-                        nextSongKey != preResolveKey
-                    ) {
-                        preResolveKey = nextSongKey
-                        preResolveJob?.cancel()
-                        preResolveJob =
-                            scope.launch {
-                                val expectedCurrentSongId = player.currentSong.value?.id ?: return@launch
-                                val expectedIndex = player.currentMediaItemIndex.value
-                                var preparedQueueIndex = if (nextIndex <= state.value.queue.lastIndex) nextIndex else 0
-                                try {
-                                    var resource = resolveAudioResource(nextSong)
-                                    currentCoroutineContext().ensureActive()
-                                    if (nextSong.isPodcast && PodcastLibrary.resumePosition(
-                                            database,
-                                            nextSong,
-                                            durationMs = resource.durationSeconds?.times(1000L) ?: 0L,
-                                        ) > 0L
-                                    ) {
-                                        return@launch
-                                    }
-                                    if (nextQueuedSong == null) {
-                                        // Queue the suggestion just before the AutoMix / crossfade window so it can be prepared
-                                        // and faded into. Earlier promotion would persist an unplayed recommendation.
+                val nextQueueIndex =
+                    if (nextQueuedSong == null) {
+                        nextIndex
+                    } else if (nextIndex <= queue.lastIndex) {
+                        nextIndex
+                    } else {
+                        0
+                    }
+                val eligibleNextSong =
+                    nextSong?.takeIf { nextQueuedSong == null || nextQueueIndex != outgoingIndex }
+                val nextSongKey =
+                    if (instance != null && eligibleNextSong != null) {
+                        "$instance:$outgoingIndex:$nextQueueIndex:${eligibleNextSong.id}"
+                    } else {
+                        null
+                    }
+                val isSkippedPodcastCandidate = nextSongKey != null && nextSongKey == skippedAutoMixCandidateKey
+                player.setUpcomingAutoMixCandidate(
+                    eligibleNextSong?.takeIf { autoMixEnabled && !isSkippedPodcastCandidate },
+                )
+
+                val shouldPreResolve =
+                    shouldStartPreResolvingNextTrack(
+                        positionMs = pos,
+                        durationMs = dur,
+                        autoMixEnabled = autoMixEnabled,
+                        crossfadeEnabled = crossfadeEnabled,
+                    )
+                if (!shouldPreResolve || eligibleNextSong == null) return@collect
+
+                val playbackInstanceId = instance ?: return@collect
+                if (nextSongKey == null || nextSongKey == preResolveKey) return@collect
+
+                preResolveKey = nextSongKey
+                preResolveJob?.cancel()
+                preResolveJob =
+                    scope.launch {
+                        val expectedCurrentSongId =
+                            player.currentSong.value?.id ?: run {
+                                if (preResolveKey == nextSongKey) preResolveKey = null
+                                return@launch
+                            }
+                        val expectedIndex = player.currentMediaItemIndex.value
+                        var preparedQueueIndex = nextQueueIndex
+                        var preparedSucceeded = false
+                        try {
+                            var resource = resolveAudioResource(eligibleNextSong)
+                            currentCoroutineContext().ensureActive()
+                            if (eligibleNextSong.isPodcast && PodcastLibrary.resumePosition(
+                                    database,
+                                    eligibleNextSong,
+                                    durationMs = resource.durationSeconds?.times(1000L) ?: 0L,
+                                ) > 0L
+                            ) {
+                                skippedAutoMixCandidateKey = nextSongKey
+                                player.setUpcomingAutoMixCandidate(null)
+                                return@launch
+                            }
+                            if (nextQueuedSong == null) {
+                                if (!shouldPromoteSuggestionImmediately(Settings.shared.autoMixEnabled)) {
+                                    // Plain crossfade promotes just before the fade window so an unplayed
+                                    // recommendation stays in Autoplay until needed.
+                                    val currentDur = player.duration.value
+                                    val currentPos = player.currentPosition.value
+                                    val alreadyInWindow =
+                                        (Settings.shared.crossfadeEnabled || Settings.shared.autoMixEnabled) &&
+                                            currentDur > 0L && currentDur - currentPos <= transitionLeadMs()
+                                    if (!alreadyInWindow) {
                                         combine(player.currentPosition, player.duration) { position, duration ->
                                             val leadMs = transitionLeadMs()
-                                            (Settings.shared.crossfadeEnabled || Settings.shared.autoMixEnabled) &&
-                                                duration > 0L && duration - position <= leadMs
+                                            Settings.shared.autoMixEnabled ||
+                                                (
+                                                    Settings.shared.crossfadeEnabled &&
+                                                        duration > 0L && duration - position <= leadMs
+                                                )
                                         }.first { it }
                                         // Waiting can outlive a signed URL; the resolver reuses only fresh cache entries.
-                                        resource = resolveAudioResource(nextSong)
+                                        resource = resolveAudioResource(eligibleNextSong)
                                         currentCoroutineContext().ensureActive()
-                                        if (guestLocked || pendingPlayback.value != null || inListenTogether ||
-                                            sleepTimerController.isStopAfterCurrentSong ||
-                                            (!Settings.shared.crossfadeEnabled && !Settings.shared.autoMixEnabled) ||
-                                            repeatMode.value != RepeatMode.OFF ||
-                                            (isFiniteQueue && !canAutoLoadMore) ||
-                                            player.playbackInstance.value?.first != playbackInstanceId ||
-                                            player.currentSong.value?.id != expectedCurrentSongId ||
-                                            player.currentMediaItemIndex.value != expectedIndex ||
-                                            expectedIndex != player.songQueue.value.lastIndex ||
-                                            suggestedTracks.value.firstOrNull()?.id != nextSong.id
-                                        ) {
-                                            return@launch
-                                        }
-                                        suggestedTracks.value = suggestedTracks.value.filterNot { it.id == nextSong.id }
-                                        preparedQueueIndex = expectedIndex + 1
-                                        editQueue {
-                                            addToQueue(listOf(nextSong), false)
-                                            val promotedQueue = snapshot()
-                                            promotedSuggestion =
-                                                promotedQueue.displayedEntryKeys?.getOrNull(preparedQueueIndex)?.let { key ->
-                                                    PromotedSuggestion(playbackInstanceId, promotedQueue.undoIdentity, key, nextSong)
-                                                }
-                                        }
-                                        preResolveKey = "$playbackInstanceId:$expectedIndex:$preparedQueueIndex:${nextSong.id}"
                                     }
-                                    val wrapsQueue = preparedQueueIndex == 0 && expectedIndex == player.songQueue.value.lastIndex
-                                    if (player.playbackInstance.value?.first == playbackInstanceId &&
-                                        player.currentSong.value?.id == expectedCurrentSongId &&
-                                        player.currentMediaItemIndex.value == expectedIndex &&
-                                        player.songQueue.value
-                                            .getOrNull(preparedQueueIndex)
-                                            ?.id == nextSong.id &&
-                                        repeatMode.value != RepeatMode.ONE &&
-                                        (!wrapsQueue || repeatMode.value == RepeatMode.ALL)
-                                    ) {
-                                        player.prepareNext(nextSong, resource, preparedQueueIndex)
-                                    }
-                                } catch (error: CancellationException) {
-                                    throw error
-                                } catch (_: Exception) {
+                                }
+                                if (guestLocked || pendingPlayback.value != null || inListenTogether ||
+                                    isRefreshingRadioSuggestions.value ||
+                                    sleepTimerController.isStopAfterCurrentSong ||
+                                    (!Settings.shared.crossfadeEnabled && !Settings.shared.autoMixEnabled) ||
+                                    repeatMode.value != RepeatMode.OFF ||
+                                    (isFiniteQueue && !canAutoLoadMore) ||
+                                    player.playbackInstance.value?.first != playbackInstanceId ||
+                                    player.currentSong.value?.id != expectedCurrentSongId ||
+                                    player.currentMediaItemIndex.value != expectedIndex ||
+                                    expectedIndex != player.songQueue.value.lastIndex ||
+                                    suggestedTracks.value.firstOrNull()?.id != eligibleNextSong.id
+                                ) {
+                                    if (preResolveKey == nextSongKey) preResolveKey = null
+                                    return@launch
+                                }
+                                suggestedTracks.value = suggestedTracks.value.filterNot { it.id == eligibleNextSong.id }
+                                preparedQueueIndex = expectedIndex + 1
+                                editQueue {
+                                    addToQueue(listOf(eligibleNextSong), false)
+                                    val promotedQueue = snapshot()
+                                    promotedSuggestion =
+                                        promotedQueue.displayedEntryKeys?.getOrNull(preparedQueueIndex)?.let { key ->
+                                            PromotedSuggestion(
+                                                playbackInstanceId,
+                                                promotedQueue.undoIdentity,
+                                                key,
+                                                eligibleNextSong,
+                                            )
+                                        }
+                                }
+                                preResolveKey = "$playbackInstanceId:$expectedIndex:$preparedQueueIndex:${eligibleNextSong.id}"
+                            }
+                            val wrapsQueue = preparedQueueIndex == 0 && expectedIndex == player.songQueue.value.lastIndex
+                            if (player.playbackInstance.value?.first == playbackInstanceId &&
+                                player.currentSong.value?.id == expectedCurrentSongId &&
+                                player.currentMediaItemIndex.value == expectedIndex &&
+                                player.songQueue.value
+                                    .getOrNull(preparedQueueIndex)
+                                    ?.id == eligibleNextSong.id &&
+                                repeatMode.value != RepeatMode.ONE &&
+                                (!wrapsQueue || repeatMode.value == RepeatMode.ALL)
+                            ) {
+                                player.prepareNext(eligibleNextSong, resource, preparedQueueIndex)
+                                preparedSucceeded = true
+                                preResolveFailureKey = null
+                                preResolveFailureCount = 0
+                            } else if (preResolveKey == nextSongKey) {
+                                preResolveKey = null
+                            }
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (_: Exception) {
+                            val attempt =
+                                if (preResolveFailureKey == nextSongKey) {
+                                    preResolveFailureCount + 1
+                                } else {
+                                    preResolveFailureKey = nextSongKey
+                                    1
+                                }
+                            preResolveFailureCount = attempt
+                            val retryDelayMs = preResolveRetryDelayMs(attempt)
+                            if (retryDelayMs != null) {
+                                delay(retryDelayMs)
+                                if (preResolveKey == nextSongKey) {
+                                    preResolveKey = null
+                                    triggerPreResolveRefresh()
                                 }
                             }
+                        }
+                        if (preparedSucceeded && Settings.shared.autoMixEnabled) {
+                            // Quietly warm the +2 stream URL cache so the next AutoMix transition prepares instantaneously.
+                            delay(AUTOMIX_LOOKAHEAD_WARM_DELAY_MS)
+                            currentCoroutineContext().ensureActive()
+                            val liveQueue = player.songQueue.value
+                            val liveIndex = player.currentMediaItemIndex.value
+                            if (player.playbackInstance.value?.first == playbackInstanceId &&
+                                player.currentSong.value?.id == expectedCurrentSongId &&
+                                liveIndex == expectedIndex &&
+                                !isRefreshingRadioSuggestions.value &&
+                                !sleepTimerController.isStopAfterCurrentSong &&
+                                !inListenTogether &&
+                                repeatMode.value != RepeatMode.ONE
+                            ) {
+                                val afterNextIndex = preparedQueueIndex + 1
+                                val lookaheadSong =
+                                    liveQueue.getOrNull(afterNextIndex)
+                                        ?: if (repeatMode.value == RepeatMode.ALL && liveQueue.size > 1) {
+                                            liveQueue.firstOrNull()?.takeIf { afterNextIndex > liveQueue.lastIndex }
+                                        } else if (repeatMode.value == RepeatMode.OFF && (!isFiniteQueue || canAutoLoadMore)) {
+                                            suggestedTracks.value.firstOrNull()
+                                        } else {
+                                            null
+                                        }
+                                if (lookaheadSong != null &&
+                                    lookaheadSong.id != eligibleNextSong.id &&
+                                    lookaheadSong.id != expectedCurrentSongId &&
+                                    !lookaheadSong.isPodcast &&
+                                    !lookaheadSong.isUnavailable
+                                ) {
+                                    runCatching { resolveAudioResource(lookaheadSong) }
+                                        .onFailure { error -> if (error is CancellationException) throw error }
+                                }
+                            }
+                        }
                     }
-                }
             }
         }
         scope.launch {
@@ -1514,22 +1682,36 @@ internal class IosPlaybackController(
                     } else {
                         preResolveJob?.cancel()
                         preResolveKey = null
+                        triggerPreResolveRefresh()
                     }
                 }
         }
         scope.launch {
-            combine(player.playbackInstance, player.currentPosition, player.duration) { instance, position, duration ->
-                Triple(instance?.first, position, duration)
-            }.collect { (instance, position, duration) ->
+            combine(
+                player.playbackInstance,
+                player.currentPosition,
+                player.duration,
+                snapshotFlow { Settings.shared.autoMixEnabled }.distinctUntilChanged(),
+            ) { instance, position, duration, autoMixEnabled ->
+                Pair(instance?.first to autoMixEnabled, position to duration)
+            }.collect { (instanceAndAutoMix, posAndDur) ->
+                val (instance, autoMixEnabled) = instanceAndAutoMix
+                val (position, duration) = posAndDur
                 val promoted = promotedSuggestion ?: return@collect
                 val leadMs = transitionLeadMs()
-                // Replaying an earlier entry or seeking back leaves the preparation window.
-                // The extra lead allows small duration corrections before demoting the suggestion.
-                if (instance != null &&
-                    (
-                        instance != promoted.playbackInstanceId ||
-                            (duration > 0L && duration - position > leadMs + SUGGESTION_PREPARE_LEAD_MS)
-                    ) &&
+                // Keep promoted AutoMix suggestions warm across the full track and backward seeks;
+                // plain crossfade still demotes once outside the preparation window.
+                val shouldRevoke =
+                    shouldRevokePromotedSuggestion(
+                        currentInstanceId = instance,
+                        promotedInstanceId = promoted.playbackInstanceId,
+                        positionMs = position,
+                        durationMs = duration,
+                        leadMs = leadMs,
+                        extraGraceMs = SUGGESTION_PREPARE_LEAD_MS,
+                        autoMixEnabled = autoMixEnabled,
+                    )
+                if (shouldRevoke &&
                     pendingPlayback.value == null &&
                     !player.isCrossfadeReportingActive.value &&
                     player.autoMixPreviewProgress.value == null &&
@@ -1538,6 +1720,7 @@ internal class IosPlaybackController(
                     revokePromotedSuggestion()
                     preResolveJob?.cancel()
                     preResolveKey = null
+                    triggerPreResolveRefresh()
                 }
             }
         }
@@ -1560,6 +1743,7 @@ internal class IosPlaybackController(
                     preResolveJob?.cancel()
                     preResolveKey = null
                     player.cancelCrossfadeTransition()
+                    triggerPreResolveRefresh()
                 }
             }
         }
@@ -3181,7 +3365,7 @@ internal class IosPlaybackController(
         if (guestLocked || deviceConnectRemote?.isFollowing == true) return
         val chip = queueChips.value.firstOrNull { it.id == chipId } ?: return
         if (chip.isSelected) return
-        val seedId = currentRadioSeedId ?: state.value.currentSong?.id ?: return
+        val seedId = currentRadioSeedId ?: player.currentSong.value?.id ?: state.value.currentSong?.id ?: return
         bootstrapRecommendations(
             seedSongId = seedId,
             playlistId = chip.playlistId,
@@ -3209,6 +3393,7 @@ internal class IosPlaybackController(
     override fun playNext(songs: List<SongItem>) {
         if (guestLocked || songs.isEmpty()) return
         if (interceptDeviceConnect(DcPlaybackCommand(DcPlaybackAction.PLAY_NEXT, songs = songs))) return
+        if (!player.isCrossfadeReportingActive.value) revokePromotedSuggestion(restoreToSuggestions = true)
         editQueue { playNext(songs, Settings.shared.preventDuplicateTracksInQueue) }
         selectIdleQueue()
     }
@@ -3216,6 +3401,7 @@ internal class IosPlaybackController(
     override fun addToQueue(songs: List<SongItem>) {
         if (guestLocked || songs.isEmpty()) return
         if (interceptDeviceConnect(DcPlaybackCommand(DcPlaybackAction.ADD, songs = songs))) return
+        if (!player.isCrossfadeReportingActive.value) revokePromotedSuggestion(restoreToSuggestions = true)
         editQueue { addToQueue(songs, Settings.shared.preventDuplicateTracksInQueue) }
         selectIdleQueue()
     }
@@ -3365,6 +3551,7 @@ internal class IosPlaybackController(
             suggestedTracks.value = suggestedTracks.value.filterNot { it.id == song.id }
             return
         }
+        if (!player.isCrossfadeReportingActive.value) revokePromotedSuggestion(restoreToSuggestions = true)
         val active = activeQueue
         suggestedTracks.value = suggestedTracks.value.filterNot { it.id == song.id }
         requestPlayback(song, active + song, active.size, startPlaying = startPlaying)
@@ -3475,6 +3662,7 @@ internal class IosPlaybackController(
         ) {
             return
         }
+        if (!player.isCrossfadeReportingActive.value) revokePromotedSuggestion(restoreToSuggestions = true)
         editQueue { toggleShuffle(legacyShuffle = Settings.shared.useLegacyShuffle) }
     }
 
@@ -3508,13 +3696,17 @@ internal class IosPlaybackController(
     override fun stopSleepTimerAfterCurrentSong(fadeOut: Boolean) {
         if (guestLocked) return
         sleepTimerController.stopAfterCurrentSong(fadeOut)
+        triggerPreResolveRefresh()
     }
 
     override fun cancelSleepTimer() {
         sleepTimerController.cancel()
+        triggerPreResolveRefresh()
     }
 
     private fun clearRadioState() {
+        radioChipRequestId++
+        isRefreshingRadioSuggestions.value = false
         radioJob?.cancel()
         radioJob = null
         currentRadioSeedId = null
@@ -3540,10 +3732,22 @@ internal class IosPlaybackController(
         ) {
             return
         }
+        val chipRequestId = ++radioChipRequestId
+        isRefreshingRadioSuggestions.value = selectedChipId != null
         radioJob?.cancel()
-        preResolveJob?.cancel()
-        preResolveKey = null
-        revokePromotedSuggestion(restoreToSuggestions = false)
+        val upcomingIsSuggestion =
+            promotedSuggestion != null || player.currentMediaItemIndex.value >= player.songQueue.value.lastIndex
+        if (upcomingIsSuggestion) {
+            // Cancel any prepared/active AutoMix handoff to an old suggestion first so revocation cannot
+            // be skipped while a crossfade is already reporting active.
+            preResolveJob?.cancel()
+            preResolveKey = null
+            preResolveFailureKey = null
+            preResolveFailureCount = 0
+            player.cancelCrossfadeTransition()
+            player.setUpcomingAutoMixCandidate(null)
+        }
+        revokePromotedSuggestion(restoreToSuggestions = selectedChipId != null)
         // Classic starts with the video id alone; explicit chip choices keep their playlist.
         val requestClassic = Settings.shared.classicRecommendations
         val explicitFeed = selectedChipId != null || params != null || (playlistId != null && playlistId != "RDAMVM$seedSongId")
@@ -3586,6 +3790,15 @@ internal class IosPlaybackController(
                     currentRadioParams = params
                     if (selectedChipId != null) isFiniteQueue = false
                     deferredRadioBootstrap = false
+                    val postFetchUpcomingIsSuggestion =
+                        promotedSuggestion != null || player.currentMediaItemIndex.value >= player.songQueue.value.lastIndex
+                    if (postFetchUpcomingIsSuggestion) {
+                        player.cancelCrossfadeTransition()
+                        preResolveJob?.cancel()
+                        preResolveKey = null
+                        preResolveFailureKey = null
+                        preResolveFailureCount = 0
+                    }
                     revokePromotedSuggestion(restoreToSuggestions = false)
                     suggestedTracks.value = page.songs
                     recommendationHistory.remember(page.songs)
@@ -3593,11 +3806,15 @@ internal class IosPlaybackController(
                     radioContinuationClassic = requestClassic
                     val chips =
                         if (selectedChipId != null) {
-                            page.chips.selectRadioQueueChip(selectedChipId)
+                            page.chips.ifEmpty { queueChips.value }.selectRadioQueueChip(selectedChipId)
                         } else {
                             page.chips
                         }
                     queueChips.value = chips
+                    if (selectedChipId != null && radioChipRequestId == chipRequestId) {
+                        isRefreshingRadioSuggestions.value = false
+                    }
+                    triggerPreResolveRefresh()
                     savePlaybackState()
                 } catch (e: CancellationException) {
                     throw e
@@ -3605,6 +3822,10 @@ internal class IosPlaybackController(
                     logIosPlaybackError("Failed to load radio recommendations", e)
                     Logger.w("IosPlaybackController", "Failed to load radio recommendations type=${e::class.simpleName}")
                 } finally {
+                    if (selectedChipId != null && radioChipRequestId == chipRequestId && isRefreshingRadioSuggestions.value) {
+                        isRefreshingRadioSuggestions.value = false
+                        triggerPreResolveRefresh()
+                    }
                     if (currentCoroutineContext().isActive) isQueueLoading.value = false
                 }
             }

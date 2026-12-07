@@ -91,4 +91,145 @@ class IosAutoMixHandoffPolicyTest {
         assertTrue(isPendingSeekTimedOut(elapsedMs = IOS_PENDING_SEEK_TIMEOUT_MS))
         assertTrue(isPendingSeekTimedOut(elapsedMs = IOS_PENDING_SEEK_TIMEOUT_MS + 1_000L))
     }
+
+    @Test
+    fun shouldStartPreResolvingNextTrackStartsImmediatelyForAutoMix() {
+        assertFalse(
+            shouldStartPreResolvingNextTrack(
+                positionMs = 0L,
+                durationMs = 0L,
+                autoMixEnabled = true,
+                crossfadeEnabled = false,
+            ),
+        )
+        assertFalse(
+            shouldStartPreResolvingNextTrack(
+                positionMs = -1L,
+                durationMs = 180_000L,
+                autoMixEnabled = true,
+                crossfadeEnabled = false,
+            ),
+        )
+        assertTrue(
+            shouldStartPreResolvingNextTrack(
+                positionMs = 0L,
+                durationMs = 180_000L,
+                autoMixEnabled = true,
+                crossfadeEnabled = false,
+            ),
+        )
+        assertFalse(
+            shouldStartPreResolvingNextTrack(
+                positionMs = 2_999L,
+                durationMs = 180_000L,
+                autoMixEnabled = false,
+                crossfadeEnabled = true,
+            ),
+        )
+        assertTrue(
+            shouldStartPreResolvingNextTrack(
+                positionMs = 3_000L,
+                durationMs = 180_000L,
+                autoMixEnabled = false,
+                crossfadeEnabled = true,
+            ),
+        )
+        assertTrue(
+            shouldStartPreResolvingNextTrack(
+                positionMs = 0L,
+                durationMs = 40_000L,
+                autoMixEnabled = false,
+                crossfadeEnabled = true,
+            ),
+        )
+        assertFalse(
+            shouldStartPreResolvingNextTrack(
+                positionMs = 14_999L,
+                durationMs = 180_000L,
+                autoMixEnabled = false,
+                crossfadeEnabled = false,
+            ),
+        )
+        assertTrue(
+            shouldStartPreResolvingNextTrack(
+                positionMs = 15_000L,
+                durationMs = 180_000L,
+                autoMixEnabled = false,
+                crossfadeEnabled = false,
+            ),
+        )
+    }
+
+    @Test
+    fun promotedSuggestionStaysWarmWhenAutoMixEnabled() {
+        assertTrue(shouldPromoteSuggestionImmediately(autoMixEnabled = true))
+        assertFalse(shouldPromoteSuggestionImmediately(autoMixEnabled = false))
+        assertFalse(
+            shouldRevokePromotedSuggestion(
+                currentInstanceId = null,
+                promotedInstanceId = 7L,
+                positionMs = 0L,
+                durationMs = 200_000L,
+                leadMs = 45_000L,
+                extraGraceMs = 10_000L,
+                autoMixEnabled = true,
+            ),
+        )
+        // Same playback instance with AutoMix on: keep prepared Deck B even at 0:00 or after backward seek.
+        assertFalse(
+            shouldRevokePromotedSuggestion(
+                currentInstanceId = 7L,
+                promotedInstanceId = 7L,
+                positionMs = 0L,
+                durationMs = 200_000L,
+                leadMs = 45_000L,
+                extraGraceMs = 10_000L,
+                autoMixEnabled = true,
+            ),
+        )
+        // Different playback instance still revokes stale promotion.
+        assertTrue(
+            shouldRevokePromotedSuggestion(
+                currentInstanceId = 8L,
+                promotedInstanceId = 7L,
+                positionMs = 180_000L,
+                durationMs = 200_000L,
+                leadMs = 45_000L,
+                extraGraceMs = 10_000L,
+                autoMixEnabled = true,
+            ),
+        )
+        // Plain crossfade still demotes outside lead + grace window.
+        assertTrue(
+            shouldRevokePromotedSuggestion(
+                currentInstanceId = 7L,
+                promotedInstanceId = 7L,
+                positionMs = 10_000L,
+                durationMs = 200_000L,
+                leadMs = 20_000L,
+                extraGraceMs = 10_000L,
+                autoMixEnabled = false,
+            ),
+        )
+        assertFalse(
+            shouldRevokePromotedSuggestion(
+                currentInstanceId = 7L,
+                promotedInstanceId = 7L,
+                positionMs = 175_000L,
+                durationMs = 200_000L,
+                leadMs = 20_000L,
+                extraGraceMs = 10_000L,
+                autoMixEnabled = false,
+            ),
+        )
+    }
+
+    @Test
+    fun preResolveRetryDelayMsBoundsRetries() {
+        assertEquals(1_500L, preResolveRetryDelayMs(1))
+        assertEquals(4_000L, preResolveRetryDelayMs(2))
+        assertEquals(8_000L, preResolveRetryDelayMs(3))
+        assertEquals(null, preResolveRetryDelayMs(4))
+        assertEquals(null, preResolveRetryDelayMs(0))
+    }
 }

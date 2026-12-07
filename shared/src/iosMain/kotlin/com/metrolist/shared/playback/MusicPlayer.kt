@@ -370,6 +370,7 @@ class MusicPlayer internal constructor(
     // Published while a plan exists so the UI can mark the mix zone on the progress bar.
     private val _autoMixWindow = MutableStateFlow<AutoMixWindow?>(null)
     val autoMixWindow: StateFlow<AutoMixWindow?> = _autoMixWindow.asStateFlow()
+    private var upcomingAutoMixCandidate: SongItem? = null
     private var activeAutoMixPlan: AutoMixPlan? = null
         set(value) {
             field = value
@@ -952,6 +953,9 @@ class MusicPlayer internal constructor(
             } else {
                 cancelPreparedPlayback()
             }
+            upcomingAutoMixCandidate = null
+            invalidateAutoMixPlanCache()
+            _autoMixWindow.value = null
             finishPlaybackReporting()
             cleanupItemObservers()
             playbackInstanceId = ++nextPlaybackInstanceId
@@ -1367,6 +1371,9 @@ class MusicPlayer internal constructor(
     internal fun suspendForQueueTransition(nextVideoId: String? = null) {
         if (preparedPlayback?.song?.id != nextVideoId) cancelPreparedPlayback()
         if (_currentSong.value?.id != nextVideoId) {
+            upcomingAutoMixCandidate = null
+            invalidateAutoMixPlanCache()
+            _autoMixWindow.value = null
             resourceReloadFallback = null
             if (_currentPlaybackResource.value?.isSabr == true) playbackCapture = null
         }
@@ -1427,6 +1434,8 @@ class MusicPlayer internal constructor(
         wasPlayingBeforeInterruption = false
         pendingInterruptionRecovery = false
         cancelPreparedPlayback()
+        upcomingAutoMixCandidate = null
+        _autoMixWindow.value = null
         silenceAnalysisJob?.cancel()
         silenceAnalysisJob = null
         silenceMapSongId = null
@@ -1654,7 +1663,11 @@ class MusicPlayer internal constructor(
         prepared.observations =
             listOf(
                 IosKeyValueObservation(nextPlayer, listOf("timeControlStatus", "rate"), scope) { sampleChanges.trySend(Unit) },
-                IosKeyValueObservation(item, listOf("status", "duration"), scope) { sampleChanges.trySend(Unit) },
+                IosKeyValueObservation(item, listOf("status", "duration", "loadedTimeRanges"), scope) { keyPath ->
+                    if (preparedPlayback === prepared && (keyPath != "loadedTimeRanges" || crossfadeStartMs == null)) {
+                        sampleChanges.trySend(Unit)
+                    }
+                },
             )
         prepared.positionObserver =
             nextPlayer.addPeriodicTimeObserverForInterval(CMTimeMakeWithSeconds(1.0, 1000), null) {
@@ -1829,17 +1842,53 @@ class MusicPlayer internal constructor(
         }
     }
 
-    private fun preparedAutoMixPlan(
-        prepared: PreparedPlayback,
+    internal fun setUpcomingAutoMixCandidate(song: SongItem?) {
+        val current = upcomingAutoMixCandidate
+        if (current?.id == song?.id && current?.duration == song?.duration) return
+        upcomingAutoMixCandidate = song
+        invalidateAutoMixPlanCache()
+        if (song == null && preparedPlayback == null && !isAutoMixPreviewActive) {
+            _autoMixWindow.value = null
+        }
+        sampleChanges.trySend(Unit)
+    }
+
+    private fun resolveAutoMixPlan(
+        incoming: SongItem,
+        incomingDurationMs: Long,
         durationMs: Long,
+        previewOverride: AutoMixTransitionConfig?,
     ): AutoMixPlan? {
-        val previewOverride = previewAutoMixConfig
         val outgoingSong = _currentSong.value ?: return null
         // AutoMix outranks same-album gapless: the gapless toggle only applies to plain crossfade mode,
         // otherwise playing a single album would silently disable every mix during normal playback.
         if (previewOverride == null && !Settings.shared.autoMixEnabled) return null
+        if (durationMs <= 0L) return null
         // A track shorter than the mix window would spend its whole life fading; hand off cleanly instead.
-        if (previewOverride == null && durationMs in 1L until AUTOMIX_MIN_OUTGOING_MS) return null
+        if (previewOverride == null && durationMs < AUTOMIX_MIN_OUTGOING_MS) return null
+        // The plan is re-evaluated on every fade tick (20 ms while mixing), so identical inputs reuse the
+        // cached plan instead of re-running key/tempo/loudness analysis and reallocating it mid-transition.
+        val planKey =
+            "${outgoingSong.id}|${incoming.id}|$durationMs|$incomingDurationMs|" +
+                (previewOverride?.hashCode() ?: 0)
+        if (planKey == cachedAutoMixPlanKey) return cachedAutoMixPlan
+        return AutoMixTransitionStore
+            .planTransition(
+                outgoing = outgoingSong,
+                incoming = incoming,
+                outgoingDurationMs = durationMs,
+                incomingDurationMs = incomingDurationMs,
+                overrideConfig = previewOverride,
+            ).also {
+                cachedAutoMixPlanKey = planKey
+                cachedAutoMixPlan = it
+            }
+    }
+
+    private fun preparedAutoMixPlan(
+        prepared: PreparedPlayback,
+        durationMs: Long,
+    ): AutoMixPlan? {
         val incomingDuration = CMTimeGetSeconds(prepared.item.duration)
         val knownIncomingDurationMs =
             if (!incomingDuration.isFinite() || incomingDuration <= 0.0) {
@@ -1847,23 +1896,12 @@ class MusicPlayer internal constructor(
             } else {
                 (incomingDuration * 1000).toLong()
             }
-        // The plan is re-evaluated on every fade tick (20 ms while mixing), so identical inputs reuse the
-        // cached plan instead of re-running key/tempo/loudness analysis and reallocating it mid-transition.
-        val planKey =
-            "${outgoingSong.id}|${prepared.song.id}|$durationMs|$knownIncomingDurationMs|" +
-                (previewOverride?.hashCode() ?: 0)
-        if (planKey == cachedAutoMixPlanKey) return cachedAutoMixPlan
-        return AutoMixTransitionStore
-            .planTransition(
-                outgoing = outgoingSong,
-                incoming = prepared.song,
-                outgoingDurationMs = durationMs,
-                incomingDurationMs = knownIncomingDurationMs,
-                overrideConfig = previewOverride,
-            ).also {
-                cachedAutoMixPlanKey = planKey
-                cachedAutoMixPlan = it
-            }
+        return resolveAutoMixPlan(
+            incoming = prepared.song,
+            incomingDurationMs = knownIncomingDurationMs,
+            durationMs = durationMs,
+            previewOverride = previewAutoMixConfig,
+        )
     }
 
     private fun invalidateAutoMixPlanCache() {
@@ -2061,16 +2099,33 @@ class MusicPlayer internal constructor(
     private fun updatePlaybackObservation() {
         val positionMs = nativePositionMs()
         val endMs = playbackEndMs()
-        val autoMixPlan = preparedPlayback?.let { preparedAutoMixPlan(it, endMs) }
+        val prepared = preparedPlayback
+        val autoMixPlan = prepared?.let { preparedAutoMixPlan(it, endMs) }
+        val displayAutoMixPlan =
+            autoMixPlan ?: if (prepared == null && !isAutoMixPreviewActive && Settings.shared.autoMixEnabled && !isListenTogetherActive()) {
+                upcomingAutoMixCandidate?.let { candidate ->
+                    val candidateDurationMs = candidate.duration?.takeIf { it > 0L }?.times(1000L) ?: endMs
+                    resolveAutoMixPlan(
+                        incoming = candidate,
+                        incomingDurationMs = candidateDurationMs,
+                        durationMs = endMs,
+                        previewOverride = null,
+                    )
+                }
+            } else {
+                null
+            }
         val fadeLeadMs =
             autoMixPlan?.let { (endMs - it.outgoingStartMs).coerceAtLeast(it.fadeDurationMs) }
-                ?: preparedPlayback?.let { preparedFadeDurationMs(it, endMs) }
+                ?: prepared?.let { preparedFadeDurationMs(it, endMs) }
                 ?: 0L
         _autoMixWindow.value =
             if (Settings.shared.autoMixEnabled || isAutoMixPreviewActive) {
-                autoMixPlan?.let {
-                    AutoMixWindow(it.outgoingStartMs, (it.outgoingStartMs + it.fadeDurationMs).coerceAtMost(endMs))
-                }
+                displayAutoMixPlan
+                    ?.takeIf { endMs > 0L }
+                    ?.let {
+                        AutoMixWindow(it.outgoingStartMs, (it.outgoingStartMs + it.fadeDurationMs).coerceAtMost(endMs))
+                    }
             } else {
                 null
             }
@@ -2474,6 +2529,7 @@ class MusicPlayer internal constructor(
         silenceMapPlaybackInstanceId = null
         silenceIntervals = emptyList()
         lastSilenceSkipEndMs = 0L
+        upcomingAutoMixCandidate = null
         invalidateAutoMixPlanCache()
         _autoMixWindow.value = null
         resourceReloadGeneration++
@@ -2518,7 +2574,17 @@ class MusicPlayer internal constructor(
         if (!resource.url.startsWith("file:", ignoreCase = true)) return
         val durationMs = (song.duration ?: resource.durationSeconds ?: 180L) * 1000L
         scope.launch {
-            runCatching { analyzeLocalAudioForAutoMix(song.id, resource.url, durationMs) }
+            val analyzed = runCatching { analyzeLocalAudioForAutoMix(song.id, resource.url, durationMs) }.getOrNull()
+            if (analyzed != null &&
+                (
+                    _currentSong.value?.id == song.id ||
+                        preparedPlayback?.song?.id == song.id ||
+                        upcomingAutoMixCandidate?.id == song.id
+                )
+            ) {
+                invalidateAutoMixPlanCache()
+                sampleChanges.trySend(Unit)
+            }
         }
     }
 
@@ -2701,6 +2767,8 @@ class MusicPlayer internal constructor(
         volumeObservation?.close()
         volumeObservation = null
         cancelPreparedPlayback()
+        upcomingAutoMixCandidate = null
+        _autoMixWindow.value = null
         silenceAnalysisJob?.cancel()
         silenceAnalysisJob = null
         resourceReloadGeneration++

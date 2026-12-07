@@ -27,8 +27,52 @@ internal const val AUTOMIX_DEFAULT_PRE_CUE_LEAD_MS = 20_000L
 internal const val AUTOMIX_DEFAULT_MIN_START_BUFFER_MS = 3_500L
 internal const val AUTOMIX_DEFAULT_STALL_GRACE_MS = 1_800L
 internal const val AUTOMIX_DEFAULT_FORCED_START_REMAINING_MS = 2_500L
+internal const val AUTOMIX_LOOKAHEAD_WARM_DELAY_MS = 1_500L
 internal const val IOS_PENDING_SEEK_TIMEOUT_MS = 2_500L
 private const val AUTOMIX_RANGE_START_TOLERANCE_MS = 250L
+private const val CROSSFADE_PRE_RESOLVE_MIN_POS_MS = 3_000L
+private const val CROSSFADE_PRE_RESOLVE_TAIL_MS = 45_000L
+private const val STANDARD_PRE_RESOLVE_MIN_POS_MS = 15_000L
+private const val STANDARD_PRE_RESOLVE_TAIL_MS = 30_000L
+
+internal fun shouldStartPreResolvingNextTrack(
+    positionMs: Long,
+    durationMs: Long,
+    autoMixEnabled: Boolean,
+    crossfadeEnabled: Boolean,
+): Boolean {
+    if (durationMs <= 0L || positionMs < 0L) return false
+    return when {
+        autoMixEnabled -> true
+        crossfadeEnabled -> positionMs >= CROSSFADE_PRE_RESOLVE_MIN_POS_MS || positionMs >= durationMs - CROSSFADE_PRE_RESOLVE_TAIL_MS
+        else -> positionMs >= STANDARD_PRE_RESOLVE_MIN_POS_MS || positionMs >= durationMs - STANDARD_PRE_RESOLVE_TAIL_MS
+    }
+}
+
+internal fun shouldPromoteSuggestionImmediately(autoMixEnabled: Boolean): Boolean = autoMixEnabled
+
+internal fun shouldRevokePromotedSuggestion(
+    currentInstanceId: Long?,
+    promotedInstanceId: Long,
+    positionMs: Long,
+    durationMs: Long,
+    leadMs: Long,
+    extraGraceMs: Long,
+    autoMixEnabled: Boolean,
+): Boolean {
+    if (currentInstanceId == null) return false
+    if (currentInstanceId != promotedInstanceId) return true
+    if (autoMixEnabled) return false
+    return durationMs > 0L && durationMs - positionMs > leadMs + extraGraceMs
+}
+
+internal fun preResolveRetryDelayMs(attempt: Int): Long? =
+    when (attempt) {
+        1 -> 1_500L
+        2 -> 4_000L
+        3 -> 8_000L
+        else -> null
+    }
 
 internal fun isPendingSeekTimedOut(
     elapsedMs: Long,

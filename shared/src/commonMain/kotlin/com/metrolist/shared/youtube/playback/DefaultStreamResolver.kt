@@ -104,11 +104,11 @@ class DefaultStreamResolver(
         private const val CACHE_EXPIRY_SAFETY_WINDOW_MS = 10_000L
         private const val MAX_RESOURCE_CACHE_ENTRIES = 64
         private const val DEFAULT_RESOLVE_TIMEOUT_MS = 55_000L
-        private const val DIRECT_AUDIO_TIMEOUT_MS = 10_000L
+        private const val DIRECT_AUDIO_TIMEOUT_MS = 3_500L
 
         private const val PREFERRED_CLIENT_TIMEOUT_MS = 20_000L
         private val CUTOFF_PROFILES = setOf("VISIONOS_0_1__nopo", "VISIONOS_SABR__nopo")
-        private const val TOKENLESS_AUDIO_TIMEOUT_MS = 8_000L
+        private const val TOKENLESS_AUDIO_TIMEOUT_MS = 4_000L
     }
 
     private data class CacheKey(
