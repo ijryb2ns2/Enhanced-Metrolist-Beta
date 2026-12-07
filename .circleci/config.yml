@@ -28,16 +28,14 @@ jobs:
   build-ios-ipa:
     parameters:
       configuration:
-        type: enum
+        type: string
         default: "Release"
-        enum: ["Release", "Debug"]
       xcode_version:
         type: string
         default: "26.6"
       resource_class:
-        type: enum
+        type: string
         default: "m4pro.medium"
-        enum: ["m4pro.medium", "m4pro.large"]
       skip_dsym:
         type: boolean
         default: true
@@ -79,17 +77,17 @@ jobs:
             check_jdk_min() {
               local java_bin="$1/bin/java"
               [ -x "$java_bin" ] || return 1
-              python3 - "$java_bin" <<'PY'
+              python3 -c '
             import re, subprocess, sys
             out = subprocess.check_output([sys.argv[1], "-version"], stderr=subprocess.STDOUT, text=True)
-            m = re.search(r'"(\d+(?:\.\d+)*)', out)
+            m = re.search(chr(34) + r"(\d+(?:\.\d+)*)", out)
             if not m:
                 sys.exit(1)
             parts = [int(x) for x in m.group(1).split(".")]
             while len(parts) < 4:
                 parts.append(0)
             sys.exit(0 if (parts[0] == 25 and tuple(parts[:4]) >= (25, 0, 5, 1)) else 1)
-            PY
+            ' "$java_bin"
             }
 
             JDK_DIR="$HOME/.jdks/temurin-25"
@@ -121,10 +119,7 @@ jobs:
 
             echo "Using JAVA_HOME=$JDK25_HOME"
             "$JDK25_HOME/bin/java" -version
-            {
-              echo "export JAVA_HOME=\"$JDK25_HOME\""
-              echo "export PATH=\"$JDK25_HOME/bin:\$PATH\""
-            } >> "$BASH_ENV"
+            printf 'export JAVA_HOME="%s"\nexport PATH="%s/bin:$PATH"\n' "$JDK25_HOME" "$JDK25_HOME" | tee -a "$BASH_ENV" >/dev/null
 
       - save_cache:
           name: Save Temurin JDK 25 cache
@@ -171,17 +166,17 @@ jobs:
             echo "Tuning for ${CPU_COUNT} vCPU / ${TOTAL_MEM_GB}GB RAM: heap=${HEAP_GB}g, workers=${WORKERS}"
             GRADLE_HOME_DIR="${GRADLE_USER_HOME:-$HOME/.gradle}"
             mkdir -p "$GRADLE_HOME_DIR"
-            cat > "$GRADLE_HOME_DIR/gradle.properties" <<EOF
-            org.gradle.jvmargs=-Xmx${HEAP_GB}g -XX:MaxMetaspaceSize=1536m -XX:+UseParallelGC -Dfile.encoding=UTF-8
-            org.gradle.workers.max=${WORKERS}
-            org.gradle.parallel=true
-            org.gradle.configuration-cache=false
-            kotlin.native.jvmargs=-Xmx${HEAP_GB}g -XX:+UseParallelGC
-            kotlin.daemon.jvmargs=-Xmx${HEAP_GB}g -XX:+UseParallelGC
-            kotlin.native.binary.enableReleaseBinaryCache=true
-            kotlin.internal.native.enableReleaseBinaryCache=true
-            metrolist.verifyPackaging=false
-            EOF
+            printf '%s\n' \
+              "org.gradle.jvmargs=-Xmx${HEAP_GB}g -XX:MaxMetaspaceSize=1536m -XX:+UseParallelGC -Dfile.encoding=UTF-8" \
+              "org.gradle.workers.max=${WORKERS}" \
+              "org.gradle.parallel=true" \
+              "org.gradle.configuration-cache=false" \
+              "kotlin.native.jvmargs=-Xmx${HEAP_GB}g -XX:+UseParallelGC" \
+              "kotlin.daemon.jvmargs=-Xmx${HEAP_GB}g -XX:+UseParallelGC" \
+              "kotlin.native.binary.enableReleaseBinaryCache=true" \
+              "kotlin.internal.native.enableReleaseBinaryCache=true" \
+              "metrolist.verifyPackaging=false" \
+              > "$GRADLE_HOME_DIR/gradle.properties"
 
             export IOS_SPM_CACHE_DIR="$(pwd)/iosApp/.spm-cache"
             export METROLIST_BUILD_WATERMARK="$(git rev-parse --short HEAD)"
