@@ -3175,7 +3175,14 @@
     <string name="artist_hero_trim_title">Trim playback range</string>
     <string name="artist_hero_trim_chorus">Default chorus</string>
     <string name="artist_hero_trim_duration">Selected %1$s</string>
-    <string name="artist_hero_trim_hint">Drag either handle to set start and end</string>
+    <string name="artist_hero_trim_hint">Drag the handles or timeline to preview and set start and end</string>
+    <string name="artist_hero_trim_set_start">Set start</string>
+    <string name="artist_hero_trim_set_end">Set end</string>
+    <string name="artist_hero_trim_replay">Replay clip</string>
+    <string name="artist_hero_trim_loading_video">Loading video preview…</string>
+    <string name="artist_hero_trim_load_failed">Could not load video preview</string>
+    <string name="artist_hero_trim_fit_frame">Fit video</string>
+    <string name="artist_hero_trim_fill_frame">Fill screen</string>
     <string name="artist_hero_pick_section_mv">Music videos</string>
     <string name="artist_hero_pick_checking_canvas">Checking for Canvas…</string>
     <!-- Translators: Supporting text beneath the AutoMix switch in Playback > Sound settings. -->

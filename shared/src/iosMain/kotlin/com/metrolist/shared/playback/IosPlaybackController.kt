@@ -48,6 +48,7 @@ import com.metrolist.shared.state.GlobalYouTubeRepository
 import com.metrolist.shared.state.PodcastLibrary
 import com.metrolist.shared.state.PodcastPlaybackProgress
 import com.metrolist.shared.storage.IosAudioDownloadManager
+import com.metrolist.shared.ui.mobile.HeroPreviewAudioStream
 import com.metrolist.shared.ui.mobile.HeroPreviewStream
 import com.metrolist.shared.ui.playback.PlaybackController
 import com.metrolist.shared.ui.playback.PlaybackError
@@ -1976,6 +1977,57 @@ internal class IosPlaybackController(
             } ?: return null
         val splitVideoUrl = split.videoUrl ?: return null
         return HeroPreviewStream(splitVideoUrl, split.headers, audioUrl = split.url)
+    }
+
+    /**
+     * Resolves a directly AVPlayer-playable audio stream for silent Canvas previews (cached local
+     * file first, then direct AAC/HLS without SABR or bounded-range capture, falling back to a
+     * muxed direct client stream).
+     */
+    suspend fun resolveHeroPreviewAudioStream(song: SongItem): HeroPreviewAudioStream? {
+        val cached =
+            try {
+                audioStorage?.getCachedPlaybackResource(song, allowOpusRemux = false)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                null
+            }
+        if (cached != null && !cached.requiresIosAudioCapture && cached.url.isNotBlank()) {
+            return HeroPreviewAudioStream(cached.url, cached.headers)
+        }
+        val direct =
+            try {
+                withContext(videoPlaybackDispatcher) {
+                    resolveIosAudioResource(
+                        quality = AudioQuality.MP4,
+                        forceAac = true,
+                        allowOpusRemux = false,
+                    ) { requestedQuality, isRefresh, allowHls ->
+                        val hints =
+                            song.toContentHints(wantVideo = false).withIosAudioCapabilities(
+                                allowHls = allowHls,
+                                allowSabr = false,
+                                allowBoundedRange = false,
+                            )
+                        if (!isRefresh) {
+                            resolver.resolve(song.id, hints, requestedQuality, song)
+                        } else {
+                            resolver.resolveRemote(song.id, hints, requestedQuality, song, refresh = true)
+                        }
+                    }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                null
+            }
+        if (direct != null && !direct.requiresIosAudioCapture && direct.url.isNotBlank()) {
+            return HeroPreviewAudioStream(direct.url, direct.headers)
+        }
+        val muxed = resolveHeroPreviewStream(song) ?: return null
+        val fallbackUrl = muxed.audioUrl?.takeIf { it.isNotBlank() } ?: muxed.url
+        return HeroPreviewAudioStream(fallbackUrl, muxed.headers)
     }
 
     private fun PlaybackResource.isHlsStream(): Boolean {

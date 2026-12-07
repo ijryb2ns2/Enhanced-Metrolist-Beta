@@ -13,6 +13,11 @@ internal actual suspend fun resolveHeroPreviewStream(
     song: SongItem,
 ): HeroPreviewStream? = null
 
+internal actual suspend fun resolveHeroPreviewAudioStream(
+    controller: PlaybackController,
+    song: SongItem,
+): HeroPreviewAudioStream? = null
+
 internal actual fun prewarmHeroPreview(
     stream: HeroPreviewStream,
     startMs: Long,
@@ -32,6 +37,41 @@ internal actual fun MobileHeroPreviewVideo(
     onEnded: () -> Unit,
     audioEnabled: Boolean,
     allowSurfaceMount: Boolean,
+) {
+    Box(modifier)
+}
+
+@Composable
+internal actual fun MobileHeroPreviewAudio(
+    stream: HeroPreviewAudioStream,
+    startMs: Long,
+    playing: Boolean,
+    audioEnabled: Boolean,
+    endMs: Long?,
+    loop: Boolean,
+    onReadyChanged: (Boolean) -> Unit,
+    onFailed: () -> Unit,
+) = Unit
+
+@Composable
+internal actual fun MobileHeroTrimVideo(
+    stream: HeroPreviewStream,
+    scrubPositionMs: Long,
+    scrubbing: Boolean,
+    seekRequestToken: Long,
+    seekRequestMs: Long,
+    loopStartMs: Long,
+    loopEndMs: Long,
+    loopWithinRange: Boolean,
+    playing: Boolean,
+    audioEnabled: Boolean,
+    fillContainer: Boolean,
+    modifier: Modifier,
+    onPositionChanged: (Long) -> Unit,
+    onDurationResolved: (Long) -> Unit,
+    onReadyChanged: (Boolean) -> Unit,
+    onBufferingChanged: (Boolean) -> Unit,
+    onFailed: () -> Unit,
 ) {
     Box(modifier)
 }

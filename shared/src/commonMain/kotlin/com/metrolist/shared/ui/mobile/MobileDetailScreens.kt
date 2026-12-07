@@ -13,12 +13,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
@@ -50,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -132,6 +138,7 @@ import com.metrolist.shared.ui.components.SongSwipeActions
 import com.metrolist.shared.ui.components.images.AsyncImage
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.navigation.AdaptiveWidthBreakpoint
+import com.metrolist.shared.ui.navigation.NavigationBackHandler
 import com.metrolist.shared.ui.navigation.navigationPopupSource
 import com.metrolist.shared.ui.navigation.widthBreakpoint
 import com.metrolist.shared.ui.playback.PlaybackController
@@ -169,6 +176,7 @@ import kotlin.time.TimeSource
 private const val DETAIL_LOADING_SPINNER_DELAY_MS = 400L
 private const val HERO_PREVIEW_FADE_MS = 250
 private const val HERO_MV_FIRST_FRAME_TIMEOUT_MS = 6_000L
+private const val HERO_CANVAS_AUDIO_RESOLVE_TIMEOUT_MS = 8_000L
 
 @Composable
 internal fun MobileAlbumScreen(
@@ -428,12 +436,20 @@ internal fun MobileArtistScreen(
                 ?: AnimatedArtworkService(GlobalYouTube.client)
         }
     var heroCanvasUrl by remember(artistId) { mutableStateOf<String?>(null) }
+    var heroCanvasCoverUrl by remember(artistId) { mutableStateOf<String?>(null) }
     var heroCanvasReady by remember(artistId) { mutableStateOf(false) }
     var heroCanvasFailed by remember(artistId) { mutableStateOf(false) }
     // The canvas owns the whole screen until the viewer closes it; the MV closes itself on its timer.
     var heroCanvasDismissed by remember(artistId) { mutableStateOf(false) }
     var heroCanvasClosing by remember(artistId) { mutableStateOf(false) }
     var heroCanvasOverlayVisible by remember(artistId) { mutableStateOf(false) }
+    var heroCanvasAudioStream by remember(artistId) { mutableStateOf<HeroPreviewAudioStream?>(null) }
+    var heroCanvasAudioStartMs by remember(artistId) { mutableLongStateOf(0L) }
+    var heroCanvasAudioEnabled by remember(artistId) { mutableStateOf(false) }
+    var heroCanvasAudioReadySignal by remember(artistId) { mutableStateOf<CompletableDeferred<Boolean>?>(null) }
+    var heroCanvasDismissSignal by remember(artistId) { mutableStateOf<CompletableDeferred<Unit>?>(null) }
+    var previewUserMuted by remember(artistId) { mutableStateOf(false) }
+    var previewPausedMainSession by remember(artistId) { mutableStateOf(false) }
     val heroCanvasOverlayAlpha by
         animateFloatAsState(
             if (heroCanvasOverlayVisible) 1f else 0f,
@@ -475,29 +491,40 @@ internal fun MobileArtistScreen(
         heroMvReadySignal?.complete(false)
         heroMvEndSignal?.complete(Unit)
     }
+    val dismissHeroCanvas: () -> Unit = {
+        heroCanvasDismissed = true
+        heroCanvasAudioReadySignal?.complete(false)
+        heroCanvasDismissSignal?.complete(Unit)
+    }
     val heroCanvasUrlNow = heroCanvasUrl
-    LaunchedEffect(heroCanvasDismissed, heroCanvasFailed, heroCanvasUrlNow) {
-        if ((heroCanvasDismissed || heroCanvasFailed) && heroCanvasUrlNow != null) {
-            if (heroCanvasReady && !heroCanvasFailed) {
-                heroCanvasClosing = true
-                delay(HERO_PREVIEW_FADE_MS + 30L)
-            }
-            heroCanvasUrl = null
-            heroCanvasReady = false
-            heroCanvasClosing = false
-            heroCanvasOverlayVisible = false
+    // If the user resumes the main player externally (e.g. Lock Screen or Control Center) while a
+    // preview is speaking, silence the preview immediately so two songs never overlap.
+    LaunchedEffect(playbackState.isPlaying, heroMvAudioEnabled, heroCanvasAudioEnabled) {
+        if (playbackState.isPlaying && (heroMvAudioEnabled || heroCanvasAudioEnabled)) {
+            previewPausedMainSession = false
+            heroMvAudioEnabled = false
+            heroCanvasAudioEnabled = false
         }
     }
     // Choosing a clip in Settings re-runs the preview even when this page is still on the back stack.
     val heroPicksNow by Settings.shared::artistHeroPicks
     val latestPage = rememberUpdatedState(page)
     LaunchedEffect(artistId, heroPreviewEnabled, heroPicksNow) {
+        heroCanvasAudioReadySignal?.complete(false)
+        heroCanvasDismissSignal?.complete(Unit)
+        heroCanvasAudioReadySignal = null
+        heroCanvasDismissSignal = null
         heroCanvasUrl = null
+        heroCanvasCoverUrl = null
         heroCanvasReady = false
         heroCanvasFailed = false
         heroCanvasDismissed = false
         heroCanvasClosing = false
         heroCanvasOverlayVisible = false
+        heroCanvasAudioStream = null
+        heroCanvasAudioEnabled = false
+        previewUserMuted = false
+        previewPausedMainSession = false
         heroMvReadySignal?.complete(false)
         heroMvEndSignal?.complete(Unit)
         heroMvReadySignal = null
@@ -512,6 +539,16 @@ internal fun MobileArtistScreen(
         heroPreviewStream = null
         releasePrewarmedHeroPreview()
         if (!heroPreviewEnabled) return@LaunchedEffect
+
+        suspend fun pauseMainPlaybackForPreview(): Boolean {
+            if (!playbackController.state.value.isPlaying) return false
+            playbackController.togglePlayPause()
+            withTimeoutOrNull(400L) {
+                snapshotFlow { playbackController.state.value.isPlaying }.first { !it }
+            }
+            return true
+        }
+
         val artistName = artist?.title ?: fallbackTitle ?: return@LaunchedEffect
         val songs =
             withTimeoutOrNull(15_000) {
@@ -549,6 +586,7 @@ internal fun MobileArtistScreen(
                 }
             }
         var previewUrl: String? = null
+        var previewSong: SongItem? = null
         for (song in ordered) {
             val spotifyUrl =
                 try {
@@ -583,13 +621,95 @@ internal fun MobileArtistScreen(
                     }
             if (url != null && (pick == null || pick.songId == song.id)) {
                 previewUrl = url
+                previewSong = song
                 break
             }
         }
         if (previewUrl != null) {
-            // Canvas wins: it simply loops in the hero, no skip control, no timer.
+            // Canvas loops are video-only: show the visual loop immediately while resolving the
+            // matching song's standalone audio stream in parallel, pausing the main listening
+            // session only once the companion audio is actually ready so tracks never overlap.
+            val dismissSignal = CompletableDeferred<Unit>()
+            val audioReadySignal = CompletableDeferred<Boolean>()
+            heroCanvasDismissSignal = dismissSignal
+            heroCanvasAudioReadySignal = audioReadySignal
             heroCanvasUrl = previewUrl
+            heroCanvasCoverUrl = previewSong?.thumbnail
             heroCanvasOverlayVisible = true
+            val audioJob =
+                previewSong?.let { matchedSong ->
+                    launch {
+                        val audioStream =
+                            withTimeoutOrNull(HERO_CANVAS_AUDIO_RESOLVE_TIMEOUT_MS) {
+                                resolveHeroPreviewAudioStream(playbackController, matchedSong)
+                            } ?: return@launch
+                        if (dismissSignal.isCompleted || heroCanvasDismissed || heroCanvasFailed) return@launch
+                        val durSec = matchedSong.duration ?: 0L
+                        heroCanvasAudioStartMs =
+                            if (durSec >= 25L) {
+                                (durSec * 35 / 100).coerceIn(15, 75) * 1000L
+                            } else {
+                                0L
+                            }
+                        heroCanvasAudioStream = audioStream
+                        val audioReady =
+                            withTimeoutOrNull(HERO_CANVAS_AUDIO_RESOLVE_TIMEOUT_MS) {
+                                audioReadySignal.await()
+                            } == true
+                        if (!audioReady || dismissSignal.isCompleted || heroCanvasDismissed || heroCanvasFailed) {
+                            heroCanvasAudioStream = null
+                            return@launch
+                        }
+                        // Wait briefly for the looping Canvas visual frame so video and song audio arrive together.
+                        withTimeoutOrNull(3_000L) {
+                            snapshotFlow { heroCanvasReady || heroCanvasDismissed || heroCanvasFailed || dismissSignal.isCompleted }
+                                .first { it }
+                        }
+                        if (dismissSignal.isCompleted || heroCanvasDismissed || heroCanvasFailed) {
+                            heroCanvasAudioStream = null
+                            return@launch
+                        }
+                        if (pauseMainPlaybackForPreview()) {
+                            previewPausedMainSession = true
+                        }
+                        if (dismissSignal.isCompleted || heroCanvasDismissed || heroCanvasFailed) {
+                            heroCanvasAudioStream = null
+                            return@launch
+                        }
+                        heroCanvasAudioEnabled = true
+                    }
+                }
+            try {
+                dismissSignal.await()
+                heroCanvasAudioEnabled = false
+                if (heroCanvasReady && !heroCanvasFailed) {
+                    heroCanvasClosing = true
+                    delay(HERO_PREVIEW_FADE_MS + 30L)
+                }
+                heroCanvasUrl = null
+                heroCanvasAudioStream = null
+                heroCanvasOverlayVisible = false
+                delay(HERO_PREVIEW_FADE_MS + 30L)
+            } finally {
+                audioJob?.cancel()
+                audioReadySignal.complete(false)
+                dismissSignal.complete(Unit)
+                heroCanvasAudioReadySignal = null
+                heroCanvasDismissSignal = null
+                heroCanvasAudioEnabled = false
+                heroCanvasAudioStream = null
+                heroCanvasUrl = null
+                heroCanvasCoverUrl = null
+                heroCanvasReady = false
+                heroCanvasFailed = false
+                heroCanvasDismissed = false
+                heroCanvasClosing = false
+                heroCanvasOverlayVisible = false
+                if (previewPausedMainSession && !playbackController.state.value.isPlaying) {
+                    playbackController.togglePlayPause()
+                }
+                previewPausedMainSession = false
+            }
             return@LaunchedEffect
         }
         // No canvas (or the picked track has none): highlight the chorus of the chosen MV in a
@@ -636,15 +756,13 @@ internal fun MobileArtistScreen(
         heroMvEndSignal = endSignal
         heroMvOverlayVisible = true
         heroMvActive = true
-        var pausedSessionForPreview = false
         try {
             // Abandon back to the artist cover if no decoded first frame arrives within ~6s.
             val firstFrameLanded =
                 withTimeoutOrNull(HERO_MV_FIRST_FRAME_TIMEOUT_MS) { readySignal.await() } == true
             if (firstFrameLanded) {
-                if (playbackController.state.value.isPlaying) {
-                    playbackController.togglePlayPause()
-                    pausedSessionForPreview = true
+                if (pauseMainPlaybackForPreview()) {
+                    previewPausedMainSession = true
                 }
                 heroMvAudioEnabled = true
                 heroMvReady = true
@@ -673,9 +791,10 @@ internal fun MobileArtistScreen(
             heroMvEndMs = null
             heroPreviewStream = null
             releasePrewarmedHeroPreview()
-            if (pausedSessionForPreview && !playbackController.state.value.isPlaying) {
+            if (previewPausedMainSession && !playbackController.state.value.isPlaying) {
                 playbackController.togglePlayPause()
             }
+            previewPausedMainSession = false
         }
     }
 
@@ -769,97 +888,167 @@ internal fun MobileArtistScreen(
         val heroCanvasOverlay =
             !heroMvOverlay &&
                 (heroCanvasUrlNow != null || heroCanvasOverlayVisible || heroCanvasOverlayAlpha > 0.01f)
-        if (heroMvOverlay || heroCanvasOverlay) {
+        val previewOverlayActive = heroMvOverlay || heroCanvasOverlay
+        NavigationBackHandler(enabled = previewOverlayActive) {
+            if (heroMvOverlay) dismissHeroMv() else dismissHeroCanvas()
+        }
+        if (previewOverlayActive) {
             val isMv = heroMvOverlay
             val overlayAlpha = if (isMv) heroMvOverlayAlpha else heroCanvasOverlayAlpha
             val videoAlpha = if (isMv) heroMvVideoAlpha else heroCanvasVideoAlpha
-            val backdropUrl = artist?.banner ?: artist?.thumbnail ?: heroMvCoverUrl
+            val backdropUrl = artist?.banner ?: artist?.thumbnail ?: heroMvCoverUrl ?: heroCanvasCoverUrl
             val coverUrl =
                 if (isMv) {
                     heroMvCoverUrl ?: artist?.thumbnail ?: artist?.banner
                 } else {
-                    artist?.thumbnail ?: artist?.banner
+                    heroCanvasCoverUrl ?: artist?.thumbnail ?: artist?.banner
                 }
             val coverLayerAlpha = ((1f - videoAlpha) * overlayAlpha).coerceIn(0f, 1f)
-            // Never apply outer graphicsLayer alpha around a UIKitView: iOS native subviews ignore
-            // parent Compose alpha while child cover layers inherit it, which left the cover
-            // invisible and exposed the opaque black host surface while buffering.
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .clickable(interactionSource = null, indication = null) {
-                        if (isMv) dismissHeroMv() else heroCanvasDismissed = true
-                    },
-            ) {
-                if (isMv) {
-                    val previewStream = heroPreviewStream
-                    if (previewStream != null) {
-                        MobileHeroPreviewVideo(
-                            stream = previewStream,
-                            startMs = heroMvStartMs,
-                            playing = !heroMvEnding,
-                            modifier = Modifier.fillMaxSize(),
-                            onReadyChanged = { ready ->
-                                if (ready) heroMvReadySignal?.complete(true)
-                            },
-                            onFailed = dismissHeroMv,
-                            endMs = heroMvEndMs,
-                            onEnded = dismissHeroMv,
-                            audioEnabled = heroMvAudioEnabled,
-                            allowSurfaceMount = overlayAlpha >= 0.99f,
+            val canvasAudio = heroCanvasAudioStream
+            val hasActiveAudio = if (isMv) heroMvAudioEnabled else heroCanvasAudioEnabled
+            // Host in the root MobileApp overlay portal so the video extends edge-to-edge above
+            // the tablet top pill navigation strip (removing the top white bar) and mini player.
+            FullscreenOverlayPortal(overlayKey = "artist_hero_preview_$artistId") {
+                // Never apply outer graphicsLayer alpha around a UIKitView: iOS native subviews
+                // ignore parent Compose alpha while child cover layers inherit it, which left the
+                // cover invisible and exposed the opaque black host surface while buffering.
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .clickable(interactionSource = null, indication = null) {
+                            if (isMv) dismissHeroMv() else dismissHeroCanvas()
+                        },
+                ) {
+                    if (isMv) {
+                        val previewStream = heroPreviewStream
+                        if (previewStream != null) {
+                            MobileHeroPreviewVideo(
+                                stream = previewStream,
+                                startMs = heroMvStartMs,
+                                playing = !heroMvEnding,
+                                modifier = Modifier.fillMaxSize(),
+                                onReadyChanged = { ready ->
+                                    if (ready) heroMvReadySignal?.complete(true)
+                                },
+                                onFailed = dismissHeroMv,
+                                endMs = heroMvEndMs,
+                                onEnded = dismissHeroMv,
+                                audioEnabled = heroMvAudioEnabled && !previewUserMuted,
+                                allowSurfaceMount = overlayAlpha >= 0.99f,
+                            )
+                        }
+                    } else {
+                        if (heroCanvasUrlNow != null && !heroCanvasFailed && overlayAlpha >= 0.99f) {
+                            // Call the mobile expect/actual directly: this page lives outside the player
+                            // sheet subtree, where LocalPlayerPlatform is never provided.
+                            MobileAnimatedCoverVideo(
+                                url = heroCanvasUrlNow,
+                                headers = emptyMap(),
+                                playing = !heroCanvasClosing && !heroCanvasDismissed,
+                                onError = {
+                                    heroCanvasFailed = true
+                                    heroCanvasAudioReadySignal?.complete(false)
+                                    heroCanvasDismissSignal?.complete(Unit)
+                                },
+                                onReadyChanged = { heroCanvasReady = it },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        if (canvasAudio != null && !heroCanvasFailed) {
+                            MobileHeroPreviewAudio(
+                                stream = canvasAudio,
+                                startMs = heroCanvasAudioStartMs,
+                                playing = !heroCanvasClosing && !heroCanvasDismissed,
+                                audioEnabled = heroCanvasAudioEnabled && !previewUserMuted,
+                                loop = true,
+                                onReadyChanged = { ready ->
+                                    if (ready) heroCanvasAudioReadySignal?.complete(true)
+                                },
+                                onFailed = {
+                                    heroCanvasAudioReadySignal?.complete(false)
+                                    heroCanvasAudioEnabled = false
+                                    heroCanvasAudioStream = null
+                                },
+                            )
+                        }
+                    }
+                    // Drawn after the native video view so Compose composites it on top: before the
+                    // first decoded frame arrives, only this cover + blurred artwork is visible (no
+                    // black surface is mounted), then it fades out over ~250ms to reveal live video.
+                    if (coverLayerAlpha > 0.005f) {
+                        HeroPreviewCoverBackdrop(
+                            backdropUrl = backdropUrl,
+                            coverUrl = coverUrl,
+                            modifier =
+                                Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer { alpha = coverLayerAlpha },
                         )
                     }
-                } else if (heroCanvasUrlNow != null && !heroCanvasFailed && overlayAlpha >= 0.99f) {
-                    // Call the mobile expect/actual directly: this page lives outside the player
-                    // sheet subtree, where LocalPlayerPlatform is never provided. Going through the
-                    // player wrapper threw "No PlayerPlatform provided" during composition and took
-                    // the whole process down the moment a canvas resolved.
-                    MobileAnimatedCoverVideo(
-                        url = heroCanvasUrlNow,
-                        headers = emptyMap(),
-                        playing = !heroCanvasClosing && !heroCanvasDismissed,
-                        onError = { heroCanvasFailed = true },
-                        onReadyChanged = { heroCanvasReady = it },
-                        modifier = Modifier.fillMaxSize(),
+                    // Subtle top scrim so the status bar edge and controls remain crisp over bright scenes.
+                    Box(
+                        Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .height(96.dp)
+                            .graphicsLayer { alpha = overlayAlpha }
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(Color.Black.copy(alpha = 0.36f), Color.Transparent),
+                                ),
+                            ),
                     )
-                }
-                // Drawn after the native video view so Compose composites it on top: before the
-                // first decoded frame arrives, only this cover + blurred artwork is visible (no
-                // black surface is mounted), then it fades out over ~250ms to reveal live video.
-                if (coverLayerAlpha > 0.005f) {
-                    HeroPreviewCoverBackdrop(
-                        backdropUrl = backdropUrl,
-                        coverUrl = coverUrl,
-                        modifier =
-                            Modifier
-                                .fillMaxSize()
-                                .graphicsLayer { alpha = coverLayerAlpha },
-                    )
-                }
-                Row(
-                    Modifier
-                        .align(Alignment.TopEnd)
-                        .windowInsetsPadding(WindowInsets.statusBars)
-                        .padding(top = 6.dp, end = 10.dp)
-                        .graphicsLayer { alpha = overlayAlpha },
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    IconButton(
-                        onClick = {
-                            if (isMv) dismissHeroMv() else heroCanvasDismissed = true
-                        },
-                        modifier =
-                            Modifier
-                                .size(40.dp)
-                                .background(Color.Black.copy(alpha = 0.35f), CircleShape),
-                        shapes = IconButtonDefaults.shapes(),
+                    Row(
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .windowInsetsPadding(
+                                WindowInsets.statusBars.union(
+                                    WindowInsets.displayCutout.only(WindowInsetsSides.Top),
+                                ),
+                            ).padding(top = 10.dp, end = 14.dp)
+                            .graphicsLayer { alpha = overlayAlpha },
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Icon(
-                            imageVector = MetrolistIcons.Default.Close,
-                            contentDescription = stringResource(Res.string.close),
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp),
-                        )
+                        if (hasActiveAudio) {
+                            IconButton(
+                                onClick = { previewUserMuted = !previewUserMuted },
+                                modifier =
+                                    Modifier
+                                        .size(42.dp)
+                                        .background(Color.Black.copy(alpha = 0.48f), CircleShape),
+                                shapes = IconButtonDefaults.shapes(),
+                            ) {
+                                Icon(
+                                    imageVector =
+                                        if (previewUserMuted) {
+                                            MetrolistIcons.AutoMirrored.Filled.VolumeOff
+                                        } else {
+                                            MetrolistIcons.AutoMirrored.Filled.VolumeUp
+                                        },
+                                    contentDescription =
+                                        stringResource(if (previewUserMuted) Res.string.unmute else Res.string.mute),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                if (isMv) dismissHeroMv() else dismissHeroCanvas()
+                            },
+                            modifier =
+                                Modifier
+                                    .size(42.dp)
+                                    .background(Color.Black.copy(alpha = 0.48f), CircleShape),
+                            shapes = IconButtonDefaults.shapes(),
+                        ) {
+                            Icon(
+                                imageVector = MetrolistIcons.Default.Close,
+                                contentDescription = stringResource(Res.string.close),
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
                     }
                 }
             }

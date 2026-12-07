@@ -846,9 +846,11 @@ fun MobileApp(
                 onRejectPairing = deviceConnectManager::rejectPairing,
             )
         }
+        val fullscreenOverlayHost = remember { FullscreenOverlayHost() }
         NavigationContentProvider(
             LocalNavigationContainerState provides containers,
             LocalPlaybackController provides playbackController,
+            LocalFullscreenOverlayHost provides fullscreenOverlayHost,
             LocalContentObscured provides
                 (playerState.currentSong != null && playerSheetSettled),
         ) {
@@ -2351,6 +2353,12 @@ fun MobileApp(
                             DynamicNotificationPill(snackbarData)
                         }
                     }
+                }
+            }
+
+            if (fullscreenOverlayHost.isNotEmpty) {
+                Box(Modifier.fillMaxSize().zIndex(200f)) {
+                    fullscreenOverlayHost.Render()
                 }
             }
         }

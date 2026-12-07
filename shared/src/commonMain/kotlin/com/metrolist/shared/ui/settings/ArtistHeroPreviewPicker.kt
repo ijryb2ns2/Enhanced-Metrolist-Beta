@@ -8,28 +8,44 @@
 
 package com.metrolist.shared.ui.settings
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -39,10 +55,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -50,15 +69,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.metrolist.shared.api.artwork.AnimatedArtworkService
 import com.metrolist.shared.api.artwork.SpotifyCanvasResolver
 import com.metrolist.shared.db.MusicDatabase
@@ -79,8 +105,16 @@ import com.metrolist.shared.settings.withHeroPick
 import com.metrolist.shared.state.GlobalYouTube
 import com.metrolist.shared.state.GlobalYouTubeRepository
 import com.metrolist.shared.ui.components.BasicAlertDialog
+import com.metrolist.shared.ui.components.BlurredArtworkBackground
 import com.metrolist.shared.ui.components.images.AsyncImage
 import com.metrolist.shared.ui.icons.MetrolistIcons
+import com.metrolist.shared.ui.mobile.FullscreenOverlayPortal
+import com.metrolist.shared.ui.mobile.HeroPreviewStream
+import com.metrolist.shared.ui.mobile.LocalFullscreenOverlayHost
+import com.metrolist.shared.ui.mobile.MobileHeroTrimVideo
+import com.metrolist.shared.ui.mobile.resolveHeroPreviewStream
+import com.metrolist.shared.ui.navigation.NavigationBackHandler
+import com.metrolist.shared.ui.playback.LocalPlaybackController
 import com.metrolist.shared.ui.utils.DragScrollableColumn
 import com.metrolist.shared.utils.formatDuration
 import kotlinx.coroutines.CancellationException
@@ -90,6 +124,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.stringResource
@@ -103,12 +138,20 @@ private const val HERO_PICK_CANVAS_BATCH_SIZE = 4
 private const val HERO_CANVAS_PROBE_TIMEOUT_MS = 12_000L
 private const val HERO_PICK_MV_ROWS = 20
 private const val HERO_TRIM_FALLBACK_DURATION_MS = 180_000L
-private const val HERO_TRIM_MIN_SPAN_MS = 3_000L
-private const val HERO_TRIM_STEP_MS = 1_000L
+private const val HERO_TRIM_MIN_SPAN_MS = 2_000L
+private const val HERO_TRIM_STEP_MS = 250L
+private const val HERO_TRIM_END_PREVIEW_LEAD_MS = 2_500L
+private const val HERO_TRIM_STREAM_TIMEOUT_MS = 15_000L
+private val EDITOR_STUDIO_BG = Color(0xFF0A0A0D)
+private val EDITOR_PANEL_BG = Color(0xFF121217)
+private val EDITOR_HANDLE_COLOR = Color.White
+private val EDITOR_HANDLE_ACTIVE_COLOR = Color(0xFFE0E0E6)
+private val EDITOR_PLAYHEAD_COLOR = Color.White
 
-private enum class TrimDragHandle {
+private enum class TrimDragTarget {
     START,
     END,
+    PLAYHEAD,
     WINDOW,
 }
 
@@ -118,16 +161,32 @@ private class HeroPreviewArtist(
     val thumbnail: String?,
 )
 
+private class CachedArtistClips(
+    val mvClips: List<SongItem>,
+    val canvasClips: List<SongItem>,
+    val canvasProbeComplete: Boolean,
+)
+
+private class PendingMvTrim(
+    val artist: HeroPreviewArtist,
+    val song: SongItem,
+    val initialStartMs: Long?,
+    val initialEndMs: Long?,
+)
+
 /**
  * Settings entry for the artist page preview: choose an artist (search, saved artists or recently
  * played ones), then choose which of that artist's music videos or Spotify Canvases plays fullscreen
- * when their page is opened. The artist page itself no longer carries a picker.
+ * when their page is opened. Tapping an MV opens the fullscreen video + audio clip editor.
  */
 @Composable
 internal fun ArtistHeroPreviewPicker() {
     val picks by Settings.shared::artistHeroPicks
     val count = remember(picks) { heroPickArtistIds(picks).size }
     var open by remember { mutableStateOf(false) }
+    var chosenArtist by remember { mutableStateOf<HeroPreviewArtist?>(null) }
+    var pendingTrim by remember { mutableStateOf<PendingMvTrim?>(null) }
+    val clipsCache = remember { mutableStateMapOf<String, CachedArtistClips>() }
     val summary =
         if (count == 0) {
             stringResource(Res.string.artist_hero_pick_auto)
@@ -139,24 +198,80 @@ internal fun ArtistHeroPreviewPicker() {
         value = summary,
         description = stringResource(Res.string.artist_hero_pick_row_desc),
     ) {
+        chosenArtist = null
+        pendingTrim = null
         open = true
     }
-    if (open) {
-        HeroPreviewPickerDialog(onDismiss = { open = false })
+    // Hide the modal alert dialog while the fullscreen video editor is active so the dialog window
+    // does not float above MobileApp's root fullscreen overlay layer on iOS.
+    if (open && pendingTrim == null) {
+        HeroPreviewPickerDialog(
+            chosen = chosenArtist,
+            onChosenChange = { chosenArtist = it },
+            clipsCache = clipsCache,
+            onOpenTrimEditor = { trim -> pendingTrim = trim },
+            onDismiss = {
+                open = false
+                chosenArtist = null
+                pendingTrim = null
+            },
+        )
+    }
+    val activeTrim = pendingTrim
+    if (open && activeTrim != null) {
+        val editorContent: @Composable () -> Unit = {
+            HeroMvTrimFullscreenEditor(
+                song = activeTrim.song,
+                artistName = activeTrim.artist.name,
+                initialStartMs = activeTrim.initialStartMs,
+                initialEndMs = activeTrim.initialEndMs,
+                onCancel = { pendingTrim = null },
+                onSave = { startMs, endMs ->
+                    Settings.shared.artistHeroPicks =
+                        withHeroPick(
+                            Settings.shared.artistHeroPicks,
+                            activeTrim.artist.id,
+                            activeTrim.song.id,
+                            HeroPickKind.MV,
+                            startMs,
+                            endMs,
+                        )
+                    pendingTrim = null
+                },
+            )
+        }
+        if (LocalFullscreenOverlayHost.current != null) {
+            FullscreenOverlayPortal(overlayKey = "artist_hero_mv_trim_editor", content = editorContent)
+        } else {
+            Dialog(
+                onDismissRequest = { pendingTrim = null },
+                properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false),
+                content = editorContent,
+            )
+        }
     }
 }
 
 @Composable
-private fun HeroPreviewPickerDialog(onDismiss: () -> Unit) {
+private fun HeroPreviewPickerDialog(
+    chosen: HeroPreviewArtist?,
+    onChosenChange: (HeroPreviewArtist?) -> Unit,
+    clipsCache: MutableMap<String, CachedArtistClips>,
+    onOpenTrimEditor: (PendingMvTrim) -> Unit,
+    onDismiss: () -> Unit,
+) {
     val database = remember { KoinPlatform.getKoin().get<MusicDatabase>() }
     val picks by Settings.shared::artistHeroPicks
-    var chosen by remember { mutableStateOf<HeroPreviewArtist?>(null) }
     var searching by remember { mutableStateOf(false) }
     var searchResults by remember { mutableStateOf<List<HeroPreviewArtist>>(emptyList()) }
     var pageLoading by remember { mutableStateOf(false) }
     var canvasProbing by remember { mutableStateOf(false) }
-    var canvasClips by remember { mutableStateOf<List<SongItem>>(emptyList()) }
-    var mvClips by remember { mutableStateOf<List<SongItem>>(emptyList()) }
+    var canvasClips by remember(chosen?.id) {
+        mutableStateOf(chosen?.id?.let { clipsCache[it]?.canvasClips }.orEmpty())
+    }
+    var mvClips by remember(chosen?.id) {
+        mutableStateOf(chosen?.id?.let { clipsCache[it]?.mvClips }.orEmpty())
+    }
     val bookmarked by database.dao().artistsBookmarkedByCreateDateAsc().collectAsState(initial = emptyList())
     val events by database.dao().events().collectAsState(initial = emptyList())
     val savedArtists =
@@ -208,9 +323,17 @@ private fun HeroPreviewPickerDialog(onDismiss: () -> Unit) {
     }
     LaunchedEffect(chosen?.id) {
         val target = chosen ?: return@LaunchedEffect
-        canvasClips = emptyList()
-        mvClips = emptyList()
-        pageLoading = true
+        val cached = clipsCache[target.id]
+        if (cached != null && cached.canvasProbeComplete) {
+            mvClips = cached.mvClips
+            canvasClips = cached.canvasClips
+            pageLoading = false
+            canvasProbing = false
+            return@LaunchedEffect
+        }
+        canvasClips = cached?.canvasClips.orEmpty()
+        mvClips = cached?.mvClips.orEmpty()
+        pageLoading = cached == null
         canvasProbing = false
         val page =
             try {
@@ -238,18 +361,23 @@ private fun HeroPreviewPickerDialog(onDismiss: () -> Unit) {
                 ?.distinctBy { it.id }
                 .orEmpty()
         // Populate MV rows immediately so Canvas probing latency or failures never affect MV choices.
-        mvClips =
+        val resolvedMvs =
             songs
                 .filter { it.isVideoSong }
                 .sortedByDescending { it.isOfficialMusicVideo }
                 .take(HERO_PICK_MV_ROWS)
+        mvClips = resolvedMvs
+        clipsCache[target.id] = CachedArtistClips(resolvedMvs, canvasClips, canvasProbeComplete = false)
         pageLoading = false
         val savedCanvasSongId =
             heroPickFor(Settings.shared.artistHeroPicks, target.id)
                 ?.takeIf { it.kind == HeroPickKind.CANVAS }
                 ?.songId
         val candidates = buildCanvasProbeCandidates(songs, savedCanvasSongId)
-        if (candidates.isEmpty()) return@LaunchedEffect
+        if (candidates.isEmpty()) {
+            clipsCache[target.id] = CachedArtistClips(resolvedMvs, emptyList(), canvasProbeComplete = true)
+            return@LaunchedEffect
+        }
 
         // Probe Canvas independently on picker open (bypassing artist-page probe memory,
         // enableAnimatedCovers, and mobile-data gates); any failure hides only Canvas rows.
@@ -257,8 +385,9 @@ private fun HeroPreviewPickerDialog(onDismiss: () -> Unit) {
         val sharedService = KoinPlatform.getKoinOrNull()?.getOrNull<AnimatedArtworkService>()
         val canvasService = sharedService ?: AnimatedArtworkService(GlobalYouTube.client)
         val ownsCanvasService = sharedService == null
+        var probeCompleted = false
+        val found = mutableListOf<SongItem>()
         try {
-            val found = mutableListOf<SongItem>()
             for (batch in candidates.chunked(HERO_PICK_CANVAS_BATCH_SIZE)) {
                 val hits =
                     coroutineScope {
@@ -272,15 +401,21 @@ private fun HeroPreviewPickerDialog(onDismiss: () -> Unit) {
                     }.filterNotNull()
                 if (hits.isNotEmpty()) {
                     found += hits
-                    canvasClips = found.toList()
+                    val snapshot = found.toList()
+                    canvasClips = snapshot
+                    clipsCache[target.id] = CachedArtistClips(resolvedMvs, snapshot, canvasProbeComplete = false)
                 }
             }
+            probeCompleted = true
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             // Leave mvClips untouched; any already-discovered Canvas hits stay or section stays hidden.
         } finally {
             canvasProbing = false
+            if (probeCompleted) {
+                clipsCache[target.id] = CachedArtistClips(resolvedMvs, found.toList(), canvasProbeComplete = true)
+            }
             if (ownsCanvasService) canvasService.dispose()
         }
     }
@@ -316,7 +451,7 @@ private fun HeroPreviewPickerDialog(onDismiss: () -> Unit) {
                             searchResults.forEach { entry ->
                                 item(key = "search-${entry.id}") {
                                     HeroPickerArtistRow(entry, selected = heroPickFor(picks, entry.id) != null) {
-                                        chosen = entry
+                                        onChosenChange(entry)
                                     }
                                 }
                             }
@@ -328,7 +463,7 @@ private fun HeroPreviewPickerDialog(onDismiss: () -> Unit) {
                             savedArtists.forEach { entry ->
                                 item(key = "saved-${entry.id}") {
                                     HeroPickerArtistRow(entry, selected = heroPickFor(picks, entry.id) != null) {
-                                        chosen = entry
+                                        onChosenChange(entry)
                                     }
                                 }
                             }
@@ -340,7 +475,7 @@ private fun HeroPreviewPickerDialog(onDismiss: () -> Unit) {
                             recentArtists.forEach { entry ->
                                 item(key = "recent-${entry.id}") {
                                     HeroPickerArtistRow(entry, selected = heroPickFor(picks, entry.id) != null) {
-                                        chosen = entry
+                                        onChosenChange(entry)
                                     }
                                 }
                             }
@@ -349,7 +484,6 @@ private fun HeroPreviewPickerDialog(onDismiss: () -> Unit) {
                 }
             } else {
                 val current = remember(picks, target.id) { heroPickFor(picks, target.id) }
-                var trimmingSong by remember(target.id) { mutableStateOf<SongItem?>(null) }
                 val savePick: (String?, HeroPickKind, Long?, Long?, Boolean) -> Unit =
                     { songId, kind, startMs, endMs, dismiss ->
                         Settings.shared.artistHeroPicks =
@@ -361,7 +495,7 @@ private fun HeroPreviewPickerDialog(onDismiss: () -> Unit) {
                         Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        TextButton({ chosen = null }, shapes = ButtonDefaults.shapes()) {
+                        TextButton({ onChosenChange(null) }, shapes = ButtonDefaults.shapes()) {
                             Text(stringResource(Res.string.artist_hero_pick_back))
                         }
                         Text(
@@ -377,8 +511,7 @@ private fun HeroPreviewPickerDialog(onDismiss: () -> Unit) {
                         style = MaterialTheme.typography.headlineSmall,
                         modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
                     )
-                    val listMaxHeight = if (trimmingSong != null) 220.dp else 400.dp
-                    DragScrollableColumn(Modifier.fillMaxWidth().heightIn(max = listMaxHeight)) {
+                    DragScrollableColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
                         item(key = "auto") {
                             HeroPickerChoiceRow(
                                 selected = current == null,
@@ -451,18 +584,25 @@ private fun HeroPreviewPickerDialog(onDismiss: () -> Unit) {
                                 val isSelected = current?.songId == song.id && current.kind == HeroPickKind.MV
                                 val savedStart = current?.takeIf { isSelected && it.hasTrimRange }?.startMs
                                 val savedEnd = current?.takeIf { isSelected && it.hasTrimRange }?.endMs
-                                val isTrimming = trimmingSong?.id == song.id
+                                val launchEditor = {
+                                    onOpenTrimEditor(
+                                        PendingMvTrim(
+                                            artist = target,
+                                            song = song,
+                                            initialStartMs = savedStart,
+                                            initialEndMs = savedEnd,
+                                        ),
+                                    )
+                                }
                                 HeroPickerChoiceRow(
                                     selected = isSelected,
                                     onClick = {
-                                        // Keep existing trim when re-tapping the same MV; newly selected MVs
-                                        // stay untrimmed (chorus start) until the user saves a range below.
                                         savePick(song.id, HeroPickKind.MV, savedStart, savedEnd, false)
-                                        trimmingSong = song
+                                        launchEditor()
                                     },
                                     trailing = {
                                         IconButton(
-                                            onClick = { trimmingSong = if (isTrimming) null else song },
+                                            onClick = launchEditor,
                                             modifier = Modifier.size(36.dp),
                                             shapes = IconButtonDefaults.shapes(),
                                         ) {
@@ -470,7 +610,7 @@ private fun HeroPreviewPickerDialog(onDismiss: () -> Unit) {
                                                 imageVector = MetrolistIcons.Outlined.Tune,
                                                 contentDescription = stringResource(Res.string.artist_hero_trim_action),
                                                 tint =
-                                                    if (isTrimming || savedStart != null) {
+                                                    if (savedStart != null) {
                                                         MaterialTheme.colorScheme.primary
                                                     } else {
                                                         MaterialTheme.colorScheme.onSurfaceVariant
@@ -516,33 +656,12 @@ private fun HeroPreviewPickerDialog(onDismiss: () -> Unit) {
                             }
                         }
                     }
-                    val activeTrim = trimmingSong
-                    if (activeTrim != null) {
-                        val existingPick =
-                            current?.takeIf { it.songId == activeTrim.id && it.kind == HeroPickKind.MV && it.hasTrimRange }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                        HeroMvTrimPanel(
-                            song = activeTrim,
-                            initialStartMs = existingPick?.startMs,
-                            initialEndMs = existingPick?.endMs,
-                            onUseChorus = {
-                                savePick(activeTrim.id, HeroPickKind.MV, null, null, false)
-                                trimmingSong = null
-                            },
-                            onCancel = { trimmingSong = null },
-                            onSave = { startMs, endMs ->
-                                savePick(activeTrim.id, HeroPickKind.MV, startMs, endMs, false)
-                                trimmingSong = null
-                            },
-                        )
-                    } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.End,
-                        ) {
-                            TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) {
-                                Text(stringResource(Res.string.done))
-                            }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) {
+                            Text(stringResource(Res.string.done))
                         }
                     }
                 }
@@ -551,15 +670,36 @@ private fun HeroPreviewPickerDialog(onDismiss: () -> Unit) {
     }
 }
 
+private fun defaultChorusRange(totalDurationMs: Long): Pair<Long, Long> {
+    val safeTotal = totalDurationMs.coerceAtLeast(1_000L)
+    val durationSec = safeTotal / 1000L
+    if (durationSec <= 24L) return 0L to safeTotal
+    val clipLenMs = Settings.shared.artistHeroMvSeconds.coerceIn(5, 20) * 1000L
+    val maxStartMs = (safeTotal - HERO_TRIM_MIN_SPAN_MS).coerceAtLeast(0L)
+    val startMs = ((durationSec * 35L / 100L).coerceIn(20L, 75L) * 1000L).coerceAtMost(maxStartMs)
+    val endMs = (startMs + clipLenMs).coerceIn((startMs + HERO_TRIM_MIN_SPAN_MS).coerceAtMost(safeTotal), safeTotal)
+    return startMs to endMs
+}
+
+/**
+ * Fullscreen video + audio clip editor inspired by mobile NLE timelines: live video preview with
+ * sound, continuous frame updates while dragging start/end handles or the playhead, quick
+ * set-start/set-end actions, and automatic pausing/resuming of the main listening session.
+ */
 @Composable
-private fun HeroMvTrimPanel(
+private fun HeroMvTrimFullscreenEditor(
     song: SongItem,
+    artistName: String,
     initialStartMs: Long?,
     initialEndMs: Long?,
-    onUseChorus: () -> Unit,
     onCancel: () -> Unit,
     onSave: (Long, Long) -> Unit,
 ) {
+    val playbackController = LocalPlaybackController.current
+    val mainPlaybackState by playbackController.state.collectAsState()
+    var pausedMainPlayer by remember(song.id) { mutableStateOf(false) }
+    var pausedGateReady by remember(song.id) { mutableStateOf(false) }
+
     val knownDurationMs = song.duration?.takeIf { it > 0L }?.times(1000L)
     val initialTrim =
         if (initialStartMs != null && initialEndMs != null && initialEndMs > initialStartMs) {
@@ -571,21 +711,100 @@ private fun HeroMvTrimPanel(
         val seed = knownDurationMs ?: maxOf(HERO_TRIM_FALLBACK_DURATION_MS, initialTrim?.second ?: 0L)
         mutableLongStateOf(seed)
     }
-    var durationLoading by remember(song.id) { mutableStateOf(knownDurationMs == null) }
     var userEdited by remember(song.id, initialStartMs, initialEndMs) { mutableStateOf(false) }
-    var startMs by remember(song.id, initialStartMs, initialEndMs) {
-        val minSpan = minOf(HERO_TRIM_MIN_SPAN_MS, totalDurationMs).coerceAtLeast(1_000L)
-        val safeEnd = initialTrim?.second?.coerceIn(minSpan, totalDurationMs) ?: totalDurationMs
-        val safeStart = initialTrim?.first?.coerceIn(0L, (safeEnd - minSpan).coerceAtLeast(0L)) ?: 0L
-        mutableLongStateOf(safeStart)
-    }
-    var endMs by remember(song.id, initialStartMs, initialEndMs) {
-        val minSpan = minOf(HERO_TRIM_MIN_SPAN_MS, totalDurationMs).coerceAtLeast(1_000L)
-        val safeEnd = initialTrim?.second?.coerceIn(minSpan, totalDurationMs) ?: totalDurationMs
-        mutableLongStateOf(safeEnd)
-    }
-    var draggingHandle by remember(song.id) { mutableStateOf<TrimDragHandle?>(null) }
+    val seedRange =
+        remember(song.id, initialStartMs, initialEndMs) {
+            if (initialTrim != null) {
+                val minSpan = minOf(HERO_TRIM_MIN_SPAN_MS, totalDurationMs).coerceAtLeast(1_000L)
+                val safeEnd = initialTrim.second.coerceIn(minSpan, totalDurationMs)
+                val safeStart = initialTrim.first.coerceIn(0L, (safeEnd - minSpan).coerceAtLeast(0L))
+                safeStart to safeEnd
+            } else {
+                defaultChorusRange(totalDurationMs)
+            }
+        }
+    var startMs by remember(song.id, initialStartMs, initialEndMs) { mutableLongStateOf(seedRange.first) }
+    var endMs by remember(song.id, initialStartMs, initialEndMs) { mutableLongStateOf(seedRange.second) }
+    var playheadMs by remember(song.id, initialStartMs, initialEndMs) { mutableLongStateOf(seedRange.first) }
+    var loopWithinRange by remember(song.id) { mutableStateOf(true) }
+    var playing by remember(song.id) { mutableStateOf(true) }
+    var wasPlayingBeforeDrag by remember(song.id) { mutableStateOf(true) }
+    var muted by remember(song.id) { mutableStateOf(false) }
+    var fillContainer by remember(song.id) { mutableStateOf(false) }
+    var activeTarget by remember(song.id) { mutableStateOf<TrimDragTarget?>(null) }
+    var seekRequestToken by remember(song.id) { mutableLongStateOf(0L) }
+    var seekRequestMs by remember(song.id) { mutableLongStateOf(seedRange.first) }
 
+    var stream by remember(song.id) { mutableStateOf<HeroPreviewStream?>(null) }
+    var streamLoading by remember(song.id) { mutableStateOf(true) }
+    var streamFailed by remember(song.id) { mutableStateOf(false) }
+    var reloadAttempt by remember(song.id) { mutableIntStateOf(0) }
+    var videoReady by remember(song.id) { mutableStateOf(false) }
+    var videoBuffering by remember(song.id) { mutableStateOf(true) }
+
+    fun applyResolvedDuration(newDurationMs: Long) {
+        if (newDurationMs <= 1_000L) return
+        totalDurationMs = newDurationMs
+        val minSpan = minOf(HERO_TRIM_MIN_SPAN_MS, newDurationMs).coerceAtLeast(1_000L)
+        if (!userEdited && initialTrim == null) {
+            val chorus = defaultChorusRange(newDurationMs)
+            val shifted = abs(chorus.first - startMs) >= 500L || abs(chorus.second - endMs) >= 500L
+            startMs = chorus.first
+            endMs = chorus.second
+            if (shifted) {
+                playheadMs = chorus.first
+                seekRequestMs = chorus.first
+                seekRequestToken++
+            }
+        } else {
+            val clampedEnd = endMs.coerceIn(minSpan, newDurationMs)
+            val clampedStart = startMs.coerceIn(0L, (clampedEnd - minSpan).coerceAtLeast(0L))
+            startMs = clampedStart
+            endMs = clampedEnd
+            playheadMs = playheadMs.coerceIn(0L, newDurationMs)
+        }
+    }
+
+    fun requestDiscreteSeek(
+        targetMs: Long,
+        resumePlaying: Boolean = playing,
+        keepLoopInRange: Boolean = targetMs in startMs..endMs,
+    ) {
+        val clamped = targetMs.coerceIn(0L, totalDurationMs)
+        playheadMs = clamped
+        loopWithinRange = keepLoopInRange
+        playing = resumePlaying
+        seekRequestMs = clamped
+        seekRequestToken++
+    }
+
+    // Pause the main listening session while trimming so editor audio never overlaps the queue.
+    LaunchedEffect(playbackController, song.id) {
+        if (playbackController.state.value.isPlaying) {
+            playbackController.togglePlayPause()
+            pausedMainPlayer = true
+            withTimeoutOrNull(400L) {
+                snapshotFlow { playbackController.state.value.isPlaying }.first { !it }
+            }
+        }
+        pausedGateReady = true
+    }
+    DisposableEffect(playbackController, song.id) {
+        onDispose {
+            if (pausedMainPlayer && !playbackController.state.value.isPlaying) {
+                playbackController.togglePlayPause()
+            }
+        }
+    }
+    // If the user externally resumes main playback (e.g. Lock Screen / Control Center), mute & pause editor.
+    LaunchedEffect(pausedGateReady, mainPlaybackState.isPlaying) {
+        if (pausedGateReady && mainPlaybackState.isPlaying && playing) {
+            pausedMainPlayer = false
+            playing = false
+        }
+    }
+
+    // Resolve metadata duration if missing on the SongItem.
     LaunchedEffect(song.id) {
         if (knownDurationMs != null) return@LaunchedEffect
         val fetchedMs =
@@ -595,152 +814,572 @@ private fun HeroMvTrimPanel(
                 ?.duration
                 ?.takeIf { it > 0L }
                 ?.times(1000L)
-        durationLoading = false
-        if (fetchedMs != null && fetchedMs > 0L) {
-            totalDurationMs = fetchedMs
-            val minSpan = minOf(HERO_TRIM_MIN_SPAN_MS, fetchedMs).coerceAtLeast(1_000L)
-            if (!userEdited && initialTrim == null) {
-                // First-time default covers the full clip [0, duration].
-                startMs = 0L
-                endMs = fetchedMs
-            } else {
-                val clampedEnd = endMs.coerceIn(minSpan, fetchedMs)
-                endMs = clampedEnd
-                startMs = startMs.coerceIn(0L, (clampedEnd - minSpan).coerceAtLeast(0L))
+        if (fetchedMs != null) applyResolvedDuration(fetchedMs)
+    }
+
+    // Resolve the standalone playable MV stream (with audio).
+    LaunchedEffect(song.id, reloadAttempt) {
+        stream = null
+        streamLoading = true
+        streamFailed = false
+        videoReady = false
+        videoBuffering = true
+        val resolved =
+            try {
+                withTimeoutOrNull(HERO_TRIM_STREAM_TIMEOUT_MS) {
+                    resolveHeroPreviewStream(playbackController, song)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                null
             }
+        streamLoading = false
+        if (resolved == null) {
+            streamFailed = true
+            videoBuffering = false
+        } else {
+            stream = resolved
         }
     }
 
+    NavigationBackHandler(enabled = true) { onCancel() }
+
+    val coverAlpha by animateFloatAsState(
+        targetValue = if (videoReady) 0f else 1f,
+        animationSpec = tween(220),
+        label = "trimEditorCoverAlpha",
+    )
+    val subtitle = song.artists.joinToString(", ") { it.name }.ifBlank { artistName }
+    val isScrubbing = activeTarget != null
+    val topInsets = WindowInsets.statusBars.union(WindowInsets.displayCutout.only(WindowInsetsSides.Top))
+    val bottomInsets = WindowInsets.navigationBars.union(WindowInsets.displayCutout.only(WindowInsetsSides.Bottom))
+
     Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(EDITOR_STUDIO_BG)
+                .clickable(interactionSource = null, indication = null) {},
     ) {
+        // Top header bar: close/cancel, song title, Fit/Fill preview toggle, primary Save pill.
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .windowInsetsPadding(topInsets)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
-                text = stringResource(Res.string.artist_hero_trim_title),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-                text = song.title,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (durationLoading) {
-                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-            }
-        }
-
-        // Active start / selected-duration / end timestamp badges.
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            val startActive = draggingHandle == TrimDragHandle.START || draggingHandle == TrimDragHandle.WINDOW
-            val endActive = draggingHandle == TrimDragHandle.END || draggingHandle == TrimDragHandle.WINDOW
-            Text(
-                text = formatDuration(startMs),
-                style = MaterialTheme.typography.labelLarge,
-                color = if (startActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                fontWeight = if (startActive) FontWeight.Bold else FontWeight.Medium,
-            )
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
+            IconButton(
+                onClick = onCancel,
+                modifier = Modifier.size(40.dp).background(Color.White.copy(alpha = 0.12f), CircleShape),
+                shapes = IconButtonDefaults.shapes(),
             ) {
+                Icon(
+                    imageVector = MetrolistIcons.Default.Close,
+                    contentDescription = stringResource(Res.string.cancel),
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = stringResource(Res.string.artist_hero_trim_duration, formatDuration((endMs - startMs).coerceAtLeast(0L))),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    text = song.title,
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
-                )
-            }
-            Text(
-                text = formatDuration(endMs),
-                style = MaterialTheme.typography.labelLarge,
-                color = if (endActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                fontWeight = if (endActive) FontWeight.Bold else FontWeight.Medium,
-            )
-        }
-
-        HeroMvTrimTimeline(
-            totalDurationMs = totalDurationMs,
-            startMs = startMs,
-            endMs = endMs,
-            activeHandle = draggingHandle,
-            onActiveHandleChange = { draggingHandle = it },
-            onRangeChange = { newStart, newEnd ->
-                userEdited = true
-                startMs = newStart
-                endMs = newEnd
-            },
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = formatDuration(0L),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = formatDuration(totalDurationMs / 2L),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = formatDuration(totalDurationMs),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
-        Text(
-            text = stringResource(Res.string.artist_hero_trim_hint),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(onClick = onUseChorus, shapes = ButtonDefaults.shapes()) {
-                Text(
-                    text = stringResource(Res.string.artist_hero_trim_chorus),
+                    color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (subtitle.isNotBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.68f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = onCancel, shapes = ButtonDefaults.shapes()) {
-                Text(
-                    text = stringResource(Res.string.cancel),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+            IconButton(
+                onClick = { fillContainer = !fillContainer },
+                modifier = Modifier.size(40.dp).background(Color.White.copy(alpha = 0.12f), CircleShape),
+                shapes = IconButtonDefaults.shapes(),
+            ) {
+                Icon(
+                    imageVector =
+                        if (fillContainer) MetrolistIcons.Outlined.FullscreenExit else MetrolistIcons.Outlined.Fullscreen,
+                    contentDescription =
+                        stringResource(
+                            if (fillContainer) Res.string.artist_hero_trim_fit_frame else Res.string.artist_hero_trim_fill_frame,
+                        ),
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp),
                 )
             }
-            TextButton(
+            Button(
                 onClick = { onSave(startMs, endMs) },
                 enabled = endMs > startMs,
-                shapes = ButtonDefaults.shapes(),
+                shape = CircleShape,
+                colors =
+                    ButtonDefaults.buttonColors(
+                        containerColor = Color.White,
+                        contentColor = EDITOR_STUDIO_BG,
+                        disabledContainerColor = Color.White.copy(alpha = 0.28f),
+                        disabledContentColor = EDITOR_STUDIO_BG.copy(alpha = 0.6f),
+                    ),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
             ) {
                 Text(
                     text = stringResource(Res.string.save),
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+            }
+        }
+
+        // Large live video viewport (never wrap UIKitView in graphicsLayer alpha).
+        val viewportPadding = if (fillContainer) 0.dp else 14.dp
+        val viewportShape = if (fillContainer) RoundedCornerShape(0.dp) else RoundedCornerShape(18.dp)
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(horizontal = viewportPadding, vertical = 4.dp)
+                    .clip(viewportShape)
+                    .background(Color.Black)
+                    .clickable(interactionSource = null, indication = null) {
+                        if (stream != null && !streamFailed) {
+                            if (!playing && loopWithinRange && playheadMs >= endMs - 150L) {
+                                requestDiscreteSeek(startMs, resumePlaying = true, keepLoopInRange = true)
+                            } else {
+                                playing = !playing
+                            }
+                        }
+                    },
+            contentAlignment = Alignment.Center,
+        ) {
+            val activeStream = stream
+            if (activeStream != null && !streamFailed) {
+                MobileHeroTrimVideo(
+                    stream = activeStream,
+                    scrubPositionMs = playheadMs,
+                    scrubbing = isScrubbing,
+                    seekRequestToken = seekRequestToken,
+                    seekRequestMs = seekRequestMs,
+                    loopStartMs = startMs,
+                    loopEndMs = endMs,
+                    loopWithinRange = loopWithinRange,
+                    playing = playing && pausedGateReady,
+                    audioEnabled = !muted && pausedGateReady,
+                    fillContainer = fillContainer,
+                    modifier = Modifier.fillMaxSize(),
+                    onPositionChanged = { pos ->
+                        if (activeTarget == null) {
+                            playheadMs = pos.coerceIn(0L, totalDurationMs)
+                        }
+                    },
+                    onDurationResolved = { resolvedMs -> applyResolvedDuration(resolvedMs) },
+                    onReadyChanged = { ready -> videoReady = ready },
+                    onBufferingChanged = { buffering -> videoBuffering = buffering },
+                    onFailed = {
+                        streamFailed = true
+                        videoBuffering = false
+                    },
+                )
+            }
+
+            // Static blurred artwork + thumbnail drawn AFTER UIKitView until the first seeked frame renders.
+            if (coverAlpha > 0.005f) {
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = coverAlpha }
+                            .background(Color(0xFF14141A)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    BlurredArtworkBackground(
+                        url = song.thumbnail,
+                        modifier = Modifier.fillMaxSize(),
+                        blurRadiusPx = with(LocalDensity.current) { 42.dp.toPx() },
+                        scrimAlpha = 0.55f,
+                    )
+                    if (song.thumbnail != null) {
+                        AsyncImage(
+                            url = song.thumbnail,
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxSize().padding(24.dp),
+                        )
+                    }
+                }
+            }
+
+            // Live loading / error / paused badge centered cleanly above video.
+            when {
+                streamFailed -> {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.72f),
+                        shape = RoundedCornerShape(18.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 18.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = stringResource(Res.string.artist_hero_trim_load_failed),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White,
+                            )
+                            Button(
+                                onClick = { reloadAttempt++ },
+                                shape = CircleShape,
+                                colors =
+                                    ButtonDefaults.buttonColors(
+                                        containerColor = Color.White,
+                                        contentColor = EDITOR_STUDIO_BG,
+                                    ),
+                            ) {
+                                Text(stringResource(Res.string.retry), fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+
+                streamLoading || !videoReady -> {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.62f),
+                        shape = RoundedCornerShape(999.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                color = Color.White,
+                                strokeWidth = 2.dp,
+                            )
+                            Text(
+                                text = stringResource(Res.string.artist_hero_trim_loading_video),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White,
+                            )
+                        }
+                    }
+                }
+
+                videoBuffering -> {
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(48.dp)
+                                .background(Color.Black.copy(alpha = 0.48f), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(22.dp),
+                            color = Color.White,
+                            strokeWidth = 2.2.dp,
+                        )
+                    }
+                }
+
+                !playing && !isScrubbing -> {
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(58.dp)
+                                .background(Color.Black.copy(alpha = 0.52f), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = MetrolistIcons.Rounded.PlayArrow,
+                            contentDescription = stringResource(Res.string.play),
+                            tint = Color.White,
+                            modifier = Modifier.size(34.dp),
+                        )
+                    }
+                }
+            }
+
+            // Floating high-contrast time indicator while actively dragging a handle or the playhead.
+            if (isScrubbing) {
+                val badgeText =
+                    when (activeTarget) {
+                        TrimDragTarget.START -> "${formatTrimPrecise(startMs)} → ${formatDuration(endMs)}"
+                        TrimDragTarget.END -> "${formatDuration(startMs)} → ${formatTrimPrecise(endMs)}"
+                        TrimDragTarget.WINDOW -> "${formatDuration(startMs)} – ${formatDuration(endMs)}"
+                        TrimDragTarget.PLAYHEAD, null -> formatTrimPrecise(playheadMs)
+                    }
+                Surface(
+                    color = Color.Black.copy(alpha = 0.78f),
+                    shape = CircleShape,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp),
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                    )
+                }
+            }
+        }
+
+        // Bottom CapCut-style timeline dock.
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .background(EDITOR_PANEL_BG)
+                    .windowInsetsPadding(bottomInsets)
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Transport controls row: live timestamp · Replay / PlayPause / Mute · selected duration pill.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = formatTrimPrecise(playheadMs),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = "/ ${formatDuration(totalDurationMs)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = 0.56f),
+                        maxLines = 1,
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    IconButton(
+                        onClick = { requestDiscreteSeek(startMs, resumePlaying = true, keepLoopInRange = true) },
+                        modifier = Modifier.size(38.dp).background(Color.White.copy(alpha = 0.12f), CircleShape),
+                        shapes = IconButtonDefaults.shapes(),
+                    ) {
+                        Icon(
+                            imageVector = MetrolistIcons.Outlined.Replay,
+                            contentDescription = stringResource(Res.string.artist_hero_trim_replay),
+                            tint = Color.White,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            if (!playing && loopWithinRange && playheadMs >= endMs - 150L) {
+                                requestDiscreteSeek(startMs, resumePlaying = true, keepLoopInRange = true)
+                            } else {
+                                playing = !playing
+                            }
+                        },
+                        enabled = stream != null && !streamFailed,
+                        modifier = Modifier.size(46.dp).background(Color.White, CircleShape),
+                        shapes = IconButtonDefaults.shapes(),
+                    ) {
+                        Icon(
+                            imageVector = if (playing) MetrolistIcons.Rounded.Pause else MetrolistIcons.Rounded.PlayArrow,
+                            contentDescription = stringResource(if (playing) Res.string.pause else Res.string.play),
+                            tint = EDITOR_STUDIO_BG,
+                            modifier = Modifier.size(26.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = { muted = !muted },
+                        modifier = Modifier.size(38.dp).background(Color.White.copy(alpha = 0.12f), CircleShape),
+                        shapes = IconButtonDefaults.shapes(),
+                    ) {
+                        Icon(
+                            imageVector =
+                                if (muted) {
+                                    MetrolistIcons.AutoMirrored.Filled.VolumeOff
+                                } else {
+                                    MetrolistIcons.AutoMirrored.Filled.VolumeUp
+                                },
+                            contentDescription = stringResource(if (muted) Res.string.unmute else Res.string.mute),
+                            tint = Color.White,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                }
+                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.14f),
+                    ) {
+                        Text(
+                            text =
+                                stringResource(
+                                    Res.string.artist_hero_trim_duration,
+                                    formatDuration((endMs - startMs).coerceAtLeast(0L)),
+                                ),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                        )
+                    }
+                }
+            }
+
+            // Start / end labels above the timeline.
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val startLit = activeTarget == TrimDragTarget.START || activeTarget == TrimDragTarget.WINDOW
+                val endLit = activeTarget == TrimDragTarget.END || activeTarget == TrimDragTarget.WINDOW
+                Text(
+                    text = formatTrimPrecise(startMs),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (startLit) Color.White else Color.White.copy(alpha = 0.72f),
+                    fontWeight = if (startLit) FontWeight.Bold else FontWeight.Medium,
+                )
+                Text(
+                    text = stringResource(Res.string.artist_hero_trim_hint),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.48f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 12.dp).widthIn(max = 420.dp),
+                )
+                Text(
+                    text = formatTrimPrecise(endMs),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (endLit) Color.White else Color.White.copy(alpha = 0.72f),
+                    fontWeight = if (endLit) FontWeight.Bold else FontWeight.Medium,
+                )
+            }
+
+            // Interactive CapCut filmstrip timeline + live playhead scrubber.
+            HeroMvTrimTimeline(
+                thumbnailUrl = song.thumbnail,
+                totalDurationMs = totalDurationMs,
+                startMs = startMs,
+                endMs = endMs,
+                playheadMs = playheadMs,
+                activeTarget = activeTarget,
+                onDragStart = { target ->
+                    wasPlayingBeforeDrag = playing
+                    activeTarget = target
+                    playing = false
+                },
+                onDragEnd = { finishedTarget ->
+                    activeTarget = null
+                    when (finishedTarget) {
+                        TrimDragTarget.START, TrimDragTarget.WINDOW -> {
+                            playheadMs = startMs
+                            loopWithinRange = true
+                            playing = wasPlayingBeforeDrag
+                        }
+
+                        TrimDragTarget.END -> {
+                            val resumeAt =
+                                if (wasPlayingBeforeDrag) {
+                                    (endMs - HERO_TRIM_END_PREVIEW_LEAD_MS).coerceAtLeast(startMs)
+                                } else {
+                                    endMs
+                                }
+                            playheadMs = resumeAt
+                            loopWithinRange = true
+                            playing = wasPlayingBeforeDrag
+                        }
+
+                        TrimDragTarget.PLAYHEAD -> {
+                            loopWithinRange = playheadMs in startMs..(endMs - 150L).coerceAtLeast(startMs)
+                            playing = wasPlayingBeforeDrag
+                        }
+                    }
+                },
+                onRangeChange = { newStart, newEnd, focusMs ->
+                    userEdited = true
+                    startMs = newStart
+                    endMs = newEnd
+                    playheadMs = focusMs
+                    loopWithinRange = true
+                },
+                onPlayheadScrub = { newPos ->
+                    playheadMs = newPos
+                },
+                onTapSeek = { tapMs ->
+                    requestDiscreteSeek(
+                        targetMs = tapMs,
+                        resumePlaying = playing,
+                        keepLoopInRange = tapMs in startMs..(endMs - 150L).coerceAtLeast(startMs),
+                    )
+                },
+            )
+
+            // Quick NLE action pills: Set start at playhead · Set end at playhead · Default chorus.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val minSpan = minOf(HERO_TRIM_MIN_SPAN_MS, totalDurationMs).coerceAtLeast(1_000L)
+                EditorChipButton(
+                    label = stringResource(Res.string.artist_hero_trim_set_start),
+                    onClick = {
+                        userEdited = true
+                        val targetStart = snapTrimMs(playheadMs.toFloat(), totalDurationMs)
+                        val clampedStart = targetStart.coerceIn(0L, (totalDurationMs - minSpan).coerceAtLeast(0L))
+                        startMs = clampedStart
+                        if (endMs - clampedStart < minSpan) {
+                            endMs = (clampedStart + minSpan).coerceAtMost(totalDurationMs)
+                        }
+                        requestDiscreteSeek(clampedStart, resumePlaying = playing, keepLoopInRange = true)
+                    },
+                )
+                EditorChipButton(
+                    label = stringResource(Res.string.artist_hero_trim_set_end),
+                    onClick = {
+                        userEdited = true
+                        val targetEnd = snapTrimMs(playheadMs.toFloat(), totalDurationMs)
+                        val clampedEnd = targetEnd.coerceIn(minSpan, totalDurationMs)
+                        endMs = clampedEnd
+                        if (clampedEnd - startMs < minSpan) {
+                            startMs = (clampedEnd - minSpan).coerceAtLeast(0L)
+                        }
+                        val previewFrom =
+                            if (playing) {
+                                (clampedEnd - HERO_TRIM_END_PREVIEW_LEAD_MS).coerceAtLeast(startMs)
+                            } else {
+                                clampedEnd
+                            }
+                        requestDiscreteSeek(previewFrom, resumePlaying = playing, keepLoopInRange = true)
+                    },
+                )
+                EditorChipButton(
+                    label = stringResource(Res.string.artist_hero_trim_chorus),
+                    onClick = {
+                        userEdited = true
+                        val chorus = defaultChorusRange(totalDurationMs)
+                        startMs = chorus.first
+                        endMs = chorus.second
+                        requestDiscreteSeek(chorus.first, resumePlaying = true, keepLoopInRange = true)
+                    },
                 )
             }
         }
@@ -748,225 +1387,376 @@ private fun HeroMvTrimPanel(
 }
 
 @Composable
+private fun EditorChipButton(
+    label: String,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier =
+            Modifier
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.11f))
+                .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+                .clickable(role = Role.Button, onClick = onClick)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
 private fun HeroMvTrimTimeline(
+    thumbnailUrl: String?,
     totalDurationMs: Long,
     startMs: Long,
     endMs: Long,
-    activeHandle: TrimDragHandle?,
-    onActiveHandleChange: (TrimDragHandle?) -> Unit,
-    onRangeChange: (Long, Long) -> Unit,
+    playheadMs: Long,
+    activeTarget: TrimDragTarget?,
+    onDragStart: (TrimDragTarget) -> Unit,
+    onDragEnd: (TrimDragTarget) -> Unit,
+    onRangeChange: (newStartMs: Long, newEndMs: Long, focusMs: Long) -> Unit,
+    onPlayheadScrub: (Long) -> Unit,
+    onTapSeek: (Long) -> Unit,
 ) {
     val safeDurationMs = totalDurationMs.coerceAtLeast(1_000L)
     val latestDurationMs by rememberUpdatedState(safeDurationMs)
     val latestStartMs by rememberUpdatedState(startMs)
     val latestEndMs by rememberUpdatedState(endMs)
-    val latestOnHandle by rememberUpdatedState(onActiveHandleChange)
+    val latestPlayheadMs by rememberUpdatedState(playheadMs)
+    val latestOnDragStart by rememberUpdatedState(onDragStart)
+    val latestOnDragEnd by rememberUpdatedState(onDragEnd)
     val latestOnRange by rememberUpdatedState(onRangeChange)
+    val latestOnPlayhead by rememberUpdatedState(onPlayheadScrub)
+    val latestOnTap by rememberUpdatedState(onTapSeek)
 
-    val trackBg = MaterialTheme.colorScheme.surfaceContainerHighest
-    val cadenceColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
-    val activeCadenceColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
-    val frameDividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-    val selectedTint = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
-    val accentColor = MaterialTheme.colorScheme.primary
-    val activeAccentColor = MaterialTheme.colorScheme.tertiary
-    val gripColor = MaterialTheme.colorScheme.onPrimary
-    val dimMask = Color.Black.copy(alpha = 0.54f)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        // Time ruler markers above the filmstrip.
+        val marks = 5
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            for (i in 0 until marks) {
+                val ms = (safeDurationMs * i) / (marks - 1)
+                Text(
+                    text = formatDuration(ms),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.44f),
+                )
+            }
+        }
 
-    Canvas(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .height(56.dp)
-                .pointerInput(safeDurationMs) {
-                    val handleWidthPx = 16.dp.toPx()
-                    var currentTarget: TrimDragHandle? = null
-                    var rawStart = 0f
-                    var rawEnd = 0f
-                    detectHorizontalDragGestures(
-                        onDragStart = { startOffset ->
-                            val duration = latestDurationMs.toFloat()
-                            val trackLeft = handleWidthPx
-                            val trackWidth = (size.width - handleWidthPx * 2f).coerceAtLeast(1f)
-                            rawStart = latestStartMs.toFloat()
-                            rawEnd = latestEndMs.toFloat()
-                            val selLeft = trackLeft + (rawStart / duration) * trackWidth
-                            val selRight = trackLeft + (rawEnd / duration) * trackWidth
-                            val leftCenter = selLeft - handleWidthPx * 0.5f
-                            val rightCenter = selRight + handleWidthPx * 0.5f
-                            val distLeft = abs(startOffset.x - leftCenter)
-                            val distRight = abs(startOffset.x - rightCenter)
-                            val hitSlop = handleWidthPx * 1.9f
-                            val canSlideWindow = (rawEnd - rawStart) < duration - HERO_TRIM_STEP_MS
-                            currentTarget =
-                                when {
-                                    distLeft <= hitSlop && distLeft <= distRight -> TrimDragHandle.START
-                                    distRight <= hitSlop -> TrimDragHandle.END
-                                    canSlideWindow && startOffset.x in selLeft..selRight -> TrimDragHandle.WINDOW
-                                    distLeft <= distRight -> TrimDragHandle.START
-                                    else -> TrimDragHandle.END
-                                }
-                            latestOnHandle(currentTarget)
-                        },
-                        onDragEnd = {
-                            currentTarget = null
-                            latestOnHandle(null)
-                        },
-                        onDragCancel = {
-                            currentTarget = null
-                            latestOnHandle(null)
-                        },
-                        onHorizontalDrag = { change, dragAmount ->
-                            change.consume()
-                            val target = currentTarget ?: return@detectHorizontalDragGestures
-                            val durationLong = latestDurationMs
-                            val duration = durationLong.toFloat()
-                            val minSpanLong = minOf(HERO_TRIM_MIN_SPAN_MS, durationLong).coerceAtLeast(1_000L)
-                            val minSpan = minSpanLong.toFloat()
-                            val trackWidth = (size.width - handleWidthPx * 2f).coerceAtLeast(1f)
-                            val deltaMs = (dragAmount / trackWidth) * duration
-                            when (target) {
-                                TrimDragHandle.START -> {
-                                    rawStart = (rawStart + deltaMs).coerceIn(0f, (rawEnd - minSpan).coerceAtLeast(0f))
-                                    val maxStart = (latestEndMs - minSpanLong).coerceAtLeast(0L)
-                                    val snapped = snapTrimMs(rawStart, durationLong).coerceIn(0L, maxStart)
-                                    if (snapped != latestStartMs) latestOnRange(snapped, latestEndMs)
-                                }
-
-                                TrimDragHandle.END -> {
-                                    rawEnd = (rawEnd + deltaMs).coerceIn((rawStart + minSpan).coerceAtMost(duration), duration)
-                                    val minEnd = (latestStartMs + minSpanLong).coerceAtMost(durationLong)
-                                    val snapped = snapTrimMs(rawEnd, durationLong).coerceIn(minEnd, durationLong)
-                                    if (snapped != latestEndMs) latestOnRange(latestStartMs, snapped)
-                                }
-
-                                TrimDragHandle.WINDOW -> {
-                                    val span = (rawEnd - rawStart).coerceAtLeast(minSpan)
-                                    val spanLong = (latestEndMs - latestStartMs).coerceAtLeast(minSpanLong)
-                                    rawStart = (rawStart + deltaMs).coerceIn(0f, (duration - span).coerceAtLeast(0f))
-                                    rawEnd = rawStart + span
-                                    val maxStart = (durationLong - spanLong).coerceAtLeast(0L)
-                                    val snappedStart = snapTrimMs(rawStart, durationLong).coerceIn(0L, maxStart)
-                                    val snappedEnd = (snappedStart + spanLong).coerceAtMost(durationLong)
-                                    if (snappedStart != latestStartMs || snappedEnd != latestEndMs) {
-                                        latestOnRange(snappedStart, snappedEnd)
-                                    }
-                                }
-                            }
-                        },
+        // Filmstrip + handles + glowing playhead.
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .height(78.dp),
+        ) {
+            // Soft thumbnail strip tint underneath the canvas brackets.
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 18.dp, vertical = 9.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xFF1F2028)),
+            ) {
+                if (thumbnailUrl != null) {
+                    AsyncImage(
+                        url = thumbnailUrl,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = 0.36f },
                     )
-                },
-    ) {
-        val w = size.width
-        val h = size.height
-        val handleW = 16.dp.toPx()
-        val borderH = 3.dp.toPx()
-        val innerTop = borderH
-        val innerHeight = (h - borderH * 2f).coerceAtLeast(1f)
-        val trackLeft = handleW
-        val trackRight = (w - handleW).coerceAtLeast(trackLeft + 1f)
-        val trackWidth = trackRight - trackLeft
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(
+                                            Color.Black.copy(alpha = 0.25f),
+                                            Color.Transparent,
+                                            Color.Black.copy(alpha = 0.25f),
+                                        ),
+                                    ),
+                                ),
+                    )
+                }
+            }
 
-        val startFrac = (startMs.toFloat() / safeDurationMs.toFloat()).coerceIn(0f, 1f)
-        val endFrac = (endMs.toFloat() / safeDurationMs.toFloat()).coerceIn(startFrac, 1f)
-        val selLeft = trackLeft + startFrac * trackWidth
-        val selRight = trackLeft + endFrac * trackWidth
+            Canvas(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .pointerInput(safeDurationMs) {
+                            val handleWidthPx = 18.dp.toPx()
+                            detectTapGestures { offset ->
+                                val trackWidth = (size.width - handleWidthPx * 2f).coerceAtLeast(1f)
+                                val frac = ((offset.x - handleWidthPx) / trackWidth).coerceIn(0f, 1f)
+                                val targetMs = snapTrimMs(frac * latestDurationMs.toFloat(), latestDurationMs)
+                                latestOnTap(targetMs)
+                            }
+                        }.pointerInput(safeDurationMs) {
+                            val handleWidthPx = 18.dp.toPx()
+                            var currentTarget: TrimDragTarget? = null
+                            var rawStart = 0f
+                            var rawEnd = 0f
+                            var rawPlayhead = 0f
+                            detectHorizontalDragGestures(
+                                onDragStart = { startOffset ->
+                                    val duration = latestDurationMs.toFloat()
+                                    val trackLeft = handleWidthPx
+                                    val trackWidth = (size.width - handleWidthPx * 2f).coerceAtLeast(1f)
+                                    rawStart = latestStartMs.toFloat()
+                                    rawEnd = latestEndMs.toFloat()
+                                    rawPlayhead = latestPlayheadMs.toFloat()
+                                    val selLeft = trackLeft + (rawStart / duration) * trackWidth
+                                    val selRight = trackLeft + (rawEnd / duration) * trackWidth
+                                    val playheadX = trackLeft + (rawPlayhead / duration) * trackWidth
+                                    val leftCenter = selLeft - handleWidthPx * 0.5f
+                                    val rightCenter = selRight + handleWidthPx * 0.5f
+                                    val distLeft = abs(startOffset.x - leftCenter)
+                                    val distRight = abs(startOffset.x - rightCenter)
+                                    val distPlayhead = abs(startOffset.x - playheadX)
+                                    val handleHitSlop = handleWidthPx * 1.65f
+                                    val playheadHitSlop = 16.dp.toPx()
+                                    val canSlideWindow = (rawEnd - rawStart) < duration - HERO_TRIM_STEP_MS
+                                    val topKnobZone = startOffset.y <= 18.dp.toPx()
+                                    val picked =
+                                        when {
+                                            topKnobZone -> TrimDragTarget.PLAYHEAD
+                                            distLeft <= handleHitSlop && distLeft <= distRight -> TrimDragTarget.START
+                                            distRight <= handleHitSlop -> TrimDragTarget.END
+                                            distPlayhead <= playheadHitSlop -> TrimDragTarget.PLAYHEAD
+                                            canSlideWindow && startOffset.x in selLeft..selRight -> TrimDragTarget.WINDOW
+                                            else -> TrimDragTarget.PLAYHEAD
+                                        }
+                                    currentTarget = picked
+                                    latestOnDragStart(picked)
+                                    if (picked == TrimDragTarget.PLAYHEAD && (topKnobZone || distPlayhead > playheadHitSlop)) {
+                                        val frac = ((startOffset.x - trackLeft) / trackWidth).coerceIn(0f, 1f)
+                                        rawPlayhead = frac * duration
+                                        latestOnPlayhead(snapTrimMs(rawPlayhead, latestDurationMs))
+                                    }
+                                },
+                                onDragEnd = {
+                                    val finished = currentTarget ?: return@detectHorizontalDragGestures
+                                    currentTarget = null
+                                    latestOnDragEnd(finished)
+                                },
+                                onDragCancel = {
+                                    val finished = currentTarget ?: return@detectHorizontalDragGestures
+                                    currentTarget = null
+                                    latestOnDragEnd(finished)
+                                },
+                                onHorizontalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    val target = currentTarget ?: return@detectHorizontalDragGestures
+                                    val durationLong = latestDurationMs
+                                    val duration = durationLong.toFloat()
+                                    val minSpanLong = minOf(HERO_TRIM_MIN_SPAN_MS, durationLong).coerceAtLeast(1_000L)
+                                    val minSpan = minSpanLong.toFloat()
+                                    val trackWidth = (size.width - handleWidthPx * 2f).coerceAtLeast(1f)
+                                    val deltaMs = (dragAmount / trackWidth) * duration
+                                    when (target) {
+                                        TrimDragTarget.START -> {
+                                            rawStart = (rawStart + deltaMs).coerceIn(0f, (rawEnd - minSpan).coerceAtLeast(0f))
+                                            val maxStart = (latestEndMs - minSpanLong).coerceAtLeast(0L)
+                                            val snapped = snapTrimMs(rawStart, durationLong).coerceIn(0L, maxStart)
+                                            if (snapped != latestStartMs) {
+                                                latestOnRange(snapped, latestEndMs, snapped)
+                                            }
+                                        }
 
-        // Filmstrip base rail.
-        drawRoundRect(
-            color = trackBg,
-            topLeft = Offset(trackLeft, innerTop),
-            size = Size(trackWidth, innerHeight),
-            cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
-        )
+                                        TrimDragTarget.END -> {
+                                            rawEnd = (rawEnd + deltaMs).coerceIn((rawStart + minSpan).coerceAtMost(duration), duration)
+                                            val minEnd = (latestStartMs + minSpanLong).coerceAtMost(durationLong)
+                                            val snapped = snapTrimMs(rawEnd, durationLong).coerceIn(minEnd, durationLong)
+                                            if (snapped != latestEndMs) {
+                                                latestOnRange(latestStartMs, snapped, snapped)
+                                            }
+                                        }
 
-        // Subtle filmstrip frame ticks + cadence bars evoking a video editor timeline.
-        val frameCount = 8
-        for (i in 1 until frameCount) {
-            val x = trackLeft + (trackWidth * i) / frameCount
-            drawLine(
-                color = frameDividerColor,
-                start = Offset(x, innerTop + 3.dp.toPx()),
-                end = Offset(x, innerTop + innerHeight - 3.dp.toPx()),
-                strokeWidth = 1.dp.toPx(),
-            )
+                                        TrimDragTarget.WINDOW -> {
+                                            val span = (rawEnd - rawStart).coerceAtLeast(minSpan)
+                                            val spanLong = (latestEndMs - latestStartMs).coerceAtLeast(minSpanLong)
+                                            rawStart = (rawStart + deltaMs).coerceIn(0f, (duration - span).coerceAtLeast(0f))
+                                            rawEnd = rawStart + span
+                                            val maxStart = (durationLong - spanLong).coerceAtLeast(0L)
+                                            val snappedStart = snapTrimMs(rawStart, durationLong).coerceIn(0L, maxStart)
+                                            val snappedEnd = (snappedStart + spanLong).coerceAtMost(durationLong)
+                                            if (snappedStart != latestStartMs || snappedEnd != latestEndMs) {
+                                                latestOnRange(snappedStart, snappedEnd, snappedStart)
+                                            }
+                                        }
+
+                                        TrimDragTarget.PLAYHEAD -> {
+                                            rawPlayhead = (rawPlayhead + deltaMs).coerceIn(0f, duration)
+                                            val snapped = snapTrimMs(rawPlayhead, durationLong)
+                                            if (snapped != latestPlayheadMs) {
+                                                latestOnPlayhead(snapped)
+                                            }
+                                        }
+                                    }
+                                },
+                            )
+                        },
+            ) {
+                val w = size.width
+                val h = size.height
+                val handleW = 18.dp.toPx()
+                val railTop = 6.dp.toPx()
+                val railBottom = h - 6.dp.toPx()
+                val railHeight = (railBottom - railTop).coerceAtLeast(1f)
+                val borderH = 3.dp.toPx()
+                val innerTop = railTop + borderH
+                val innerHeight = (railHeight - borderH * 2f).coerceAtLeast(1f)
+                val trackLeft = handleW
+                val trackRight = (w - handleW).coerceAtLeast(trackLeft + 1f)
+                val trackWidth = trackRight - trackLeft
+
+                val startFrac = (startMs.toFloat() / safeDurationMs.toFloat()).coerceIn(0f, 1f)
+                val endFrac = (endMs.toFloat() / safeDurationMs.toFloat()).coerceIn(startFrac, 1f)
+                val playheadFrac = (playheadMs.toFloat() / safeDurationMs.toFloat()).coerceIn(0f, 1f)
+                val selLeft = trackLeft + startFrac * trackWidth
+                val selRight = trackLeft + endFrac * trackWidth
+                val playheadX = trackLeft + playheadFrac * trackWidth
+
+                // Filmstrip cell dividers + subtle waveform cadence bars.
+                val frameCount = 10
+                for (i in 1 until frameCount) {
+                    val x = trackLeft + (trackWidth * i) / frameCount
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.16f),
+                        start = Offset(x, innerTop + 2.dp.toPx()),
+                        end = Offset(x, innerTop + innerHeight - 2.dp.toPx()),
+                        strokeWidth = 1.dp.toPx(),
+                    )
+                }
+                val barCount = 48
+                val barWidth = 2.dp.toPx()
+                val stepX = trackWidth / barCount
+                for (i in 0 until barCount) {
+                    val x = trackLeft + stepX * (i + 0.5f) - barWidth * 0.5f
+                    val weight = 0.22f + (((i * 7 + 3) % 11) / 10f) * 0.52f
+                    val barH = innerHeight * weight
+                    val barTop = innerTop + (innerHeight - barH) * 0.5f
+                    val inside = x in selLeft..selRight
+                    drawRoundRect(
+                        color = if (inside) Color.White.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.22f),
+                        topLeft = Offset(x, barTop),
+                        size = Size(barWidth, barH),
+                        cornerRadius = CornerRadius(barWidth * 0.5f, barWidth * 0.5f),
+                    )
+                }
+
+                // Dimmed masks over trimmed-out outer sections.
+                val dimMask = Color.Black.copy(alpha = 0.64f)
+                if (selLeft > trackLeft) {
+                    drawRect(color = dimMask, topLeft = Offset(trackLeft, innerTop), size = Size(selLeft - trackLeft, innerHeight))
+                }
+                if (trackRight > selRight) {
+                    drawRect(color = dimMask, topLeft = Offset(selRight, innerTop), size = Size(trackRight - selRight, innerHeight))
+                }
+
+                // Soft highlight inside selected window.
+                drawRect(
+                    color = Color.White.copy(alpha = if (activeTarget == TrimDragTarget.WINDOW) 0.18f else 0.08f),
+                    topLeft = Offset(selLeft, innerTop),
+                    size = Size((selRight - selLeft).coerceAtLeast(0f), innerHeight),
+                )
+
+                val frameColor = if (activeTarget == TrimDragTarget.WINDOW) EDITOR_HANDLE_ACTIVE_COLOR else EDITOR_HANDLE_COLOR
+                val leftColor =
+                    if (activeTarget == TrimDragTarget.START || activeTarget == TrimDragTarget.WINDOW) {
+                        EDITOR_HANDLE_ACTIVE_COLOR
+                    } else {
+                        EDITOR_HANDLE_COLOR
+                    }
+                val rightColor =
+                    if (activeTarget == TrimDragTarget.END || activeTarget == TrimDragTarget.WINDOW) {
+                        EDITOR_HANDLE_ACTIVE_COLOR
+                    } else {
+                        EDITOR_HANDLE_COLOR
+                    }
+
+                // Top and bottom rails connecting both handles.
+                val selRailWidth = (selRight - selLeft + 2f).coerceAtLeast(0f)
+                drawRect(color = frameColor, topLeft = Offset(selLeft - 1f, railTop), size = Size(selRailWidth, borderH))
+                drawRect(color = frameColor, topLeft = Offset(selLeft - 1f, railBottom - borderH), size = Size(selRailWidth, borderH))
+
+                // CapCut-style outer-rounded start & end bracket handles.
+                val handleRadius = CornerRadius(7.dp.toPx(), 7.dp.toPx())
+                val leftX = selLeft - handleW
+                drawRoundRect(
+                    color = leftColor,
+                    topLeft = Offset(leftX, railTop),
+                    size = Size(handleW, railHeight),
+                    cornerRadius = handleRadius,
+                )
+                drawRect(color = leftColor, topLeft = Offset(leftX + handleW * 0.5f, railTop), size = Size(handleW * 0.5f, railHeight))
+
+                drawRoundRect(
+                    color = rightColor,
+                    topLeft = Offset(selRight, railTop),
+                    size = Size(handleW, railHeight),
+                    cornerRadius = handleRadius,
+                )
+                drawRect(color = rightColor, topLeft = Offset(selRight, railTop), size = Size(handleW * 0.5f, railHeight))
+
+                // Dark inner grip bars on each handle.
+                val gripW = 3.dp.toPx()
+                val gripH = 22.dp.toPx()
+                val gripTop = railTop + (railHeight - gripH) * 0.5f
+                val gripRadius = CornerRadius(gripW * 0.5f, gripW * 0.5f)
+                drawRoundRect(
+                    color = EDITOR_STUDIO_BG,
+                    topLeft = Offset(leftX + (handleW - gripW) * 0.5f, gripTop),
+                    size = Size(gripW, gripH),
+                    cornerRadius = gripRadius,
+                )
+                drawRoundRect(
+                    color = EDITOR_STUDIO_BG,
+                    topLeft = Offset(selRight + (handleW - gripW) * 0.5f, gripTop),
+                    size = Size(gripW, gripH),
+                    cornerRadius = gripRadius,
+                )
+
+                // Live playhead bar with dark halo and top knob.
+                val playheadW = if (activeTarget == TrimDragTarget.PLAYHEAD) 3.5.dp.toPx() else 2.5.dp.toPx()
+                val haloW = playheadW + 2.5.dp.toPx()
+                drawRoundRect(
+                    color = Color.Black.copy(alpha = 0.55f),
+                    topLeft = Offset(playheadX - haloW * 0.5f, 1.dp.toPx()),
+                    size = Size(haloW, h - 2.dp.toPx()),
+                    cornerRadius = CornerRadius(haloW * 0.5f, haloW * 0.5f),
+                )
+                drawRoundRect(
+                    color = EDITOR_PLAYHEAD_COLOR,
+                    topLeft = Offset(playheadX - playheadW * 0.5f, 2.dp.toPx()),
+                    size = Size(playheadW, h - 4.dp.toPx()),
+                    cornerRadius = CornerRadius(playheadW * 0.5f, playheadW * 0.5f),
+                )
+                val knobW = if (activeTarget == TrimDragTarget.PLAYHEAD) 12.dp.toPx() else 9.dp.toPx()
+                val knobH = 6.dp.toPx()
+                drawRoundRect(
+                    color = EDITOR_PLAYHEAD_COLOR,
+                    topLeft = Offset(playheadX - knobW * 0.5f, 0f),
+                    size = Size(knobW, knobH),
+                    cornerRadius = CornerRadius(knobH * 0.5f, knobH * 0.5f),
+                )
+            }
         }
-        val barCount = 36
-        val barWidth = 2.dp.toPx()
-        val stepX = trackWidth / barCount
-        for (i in 0 until barCount) {
-            val x = trackLeft + stepX * (i + 0.5f) - barWidth * 0.5f
-            val weight = 0.25f + (((i * 7 + 3) % 11) / 10f) * 0.55f
-            val barH = innerHeight * weight
-            val barTop = innerTop + (innerHeight - barH) * 0.5f
-            val insideSelection = x in selLeft..selRight
-            drawRoundRect(
-                color = if (insideSelection) activeCadenceColor else cadenceColor,
-                topLeft = Offset(x, barTop),
-                size = Size(barWidth, barH),
-                cornerRadius = CornerRadius(barWidth * 0.5f, barWidth * 0.5f),
-            )
-        }
-
-        // Dimmed masks over trimmed-out outer regions.
-        if (selLeft > trackLeft) {
-            drawRect(
-                color = dimMask,
-                topLeft = Offset(trackLeft, innerTop),
-                size = Size(selLeft - trackLeft, innerHeight),
-            )
-        }
-        if (trackRight > selRight) {
-            drawRect(
-                color = dimMask,
-                topLeft = Offset(selRight, innerTop),
-                size = Size(trackRight - selRight, innerHeight),
-            )
-        }
-
-        // Highlighted active clip range.
-        drawRect(
-            color = selectedTint,
-            topLeft = Offset(selLeft, innerTop),
-            size = Size((selRight - selLeft).coerceAtLeast(0f), innerHeight),
-        )
-
-        val isWindowActive = activeHandle == TrimDragHandle.WINDOW
-        val frameColor = if (isWindowActive) activeAccentColor else accentColor
-        val leftColor = if (activeHandle == TrimDragHandle.START || isWindowActive) activeAccentColor else accentColor
-        val rightColor = if (activeHandle == TrimDragHandle.END || isWindowActive) activeAccentColor else accentColor
-
-        // Top and bottom selection borders joining both outer brackets.
-        val railWidth = (selRight - selLeft + 2f).coerceAtLeast(0f)
-        drawRect(color = frameColor, topLeft = Offset(selLeft - 1f, 0f), size = Size(railWidth, borderH))
-        drawRect(color = frameColor, topLeft = Offset(selLeft - 1f, h - borderH), size = Size(railWidth, borderH))
-
-        // CapCut-style outer-rounded start and end handles with flat inner edges.
-        val handleRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
-        val leftX = selLeft - handleW
-        drawRoundRect(color = leftColor, topLeft = Offset(leftX, 0f), size = Size(handleW, h), cornerRadius = handleRadius)
-        drawRect(color = leftColor, topLeft = Offset(leftX + handleW * 0.5f, 0f), size = Size(handleW * 0.5f, h))
-
-        drawRoundRect(color = rightColor, topLeft = Offset(selRight, 0f), size = Size(handleW, h), cornerRadius = handleRadius)
-        drawRect(color = rightColor, topLeft = Offset(selRight, 0f), size = Size(handleW * 0.5f, h))
-
-        // Vertical grip pills centered inside each handle.
-        val gripW = 3.dp.toPx()
-        val gripH = 20.dp.toPx()
-        val gripTop = (h - gripH) * 0.5f
-        val gripRadius = CornerRadius(gripW * 0.5f, gripW * 0.5f)
-        drawRoundRect(
-            color = gripColor,
-            topLeft = Offset(leftX + (handleW - gripW) * 0.5f, gripTop),
-            size = Size(gripW, gripH),
-            cornerRadius = gripRadius,
-        )
-        drawRoundRect(
-            color = gripColor,
-            topLeft = Offset(selRight + (handleW - gripW) * 0.5f, gripTop),
-            size = Size(gripW, gripH),
-            cornerRadius = gripRadius,
-        )
     }
 }
 
@@ -974,6 +1764,16 @@ private fun snapTrimMs(
     rawMs: Float,
     durationMs: Long,
 ): Long = ((rawMs / HERO_TRIM_STEP_MS).roundToLong() * HERO_TRIM_STEP_MS).coerceIn(0L, durationMs)
+
+private fun formatTrimPrecise(ms: Long): String {
+    val totalTenths = (ms.coerceAtLeast(0L) + 50L) / 100L
+    val tenths = totalTenths % 10L
+    val totalSeconds = totalTenths / 10L
+    val seconds = totalSeconds % 60L
+    val minutes = totalSeconds / 60L
+    val secStr = if (seconds < 10L) "0$seconds" else "$seconds"
+    return "$minutes:$secStr.$tenths"
+}
 
 @Composable
 private fun HeroPickerSectionLabel(text: String) {

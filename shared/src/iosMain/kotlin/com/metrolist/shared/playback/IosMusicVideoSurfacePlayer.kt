@@ -24,6 +24,7 @@ import platform.AVFoundation.automaticallyWaitsToMinimizeStalling
 import platform.AVFoundation.cancelPendingSeeks
 import platform.AVFoundation.currentItem
 import platform.AVFoundation.currentTime
+import platform.AVFoundation.duration
 import platform.AVFoundation.loadedTimeRanges
 import platform.AVFoundation.muted
 import platform.AVFoundation.pause
@@ -88,6 +89,8 @@ internal class IosMusicVideoSurfacePlayer(
         private set
     private var standaloneAudioEnabled = withAudio && !startMuted
     private var audioSyncCooldownStartedAt: TimeMark? = null
+    private var scrubChaseInFlight = false
+    private var scrubPendingTargetMs: Long? = null
     private val watchdog = CanvasPlaybackWatchdog()
     private val watchdogClock = TimeSource.Monotonic.markNow()
     private var failureObserver: Any? = null
@@ -218,7 +221,19 @@ internal class IosMusicVideoSurfacePlayer(
         get() = !closed && didReachEnd
 
     val isStandaloneSeeking: Boolean
-        get() = !closed && standaloneSeekInFlight
+        get() = !closed && (standaloneSeekInFlight || scrubChaseInFlight)
+
+    /** True once the layer has painted at least one frame and the item remains ready, even while scrubbing. */
+    val hasVisibleFrame: Boolean
+        get() = !closed && prepared && layer.readyForDisplay
+
+    fun durationMs(): Long? {
+        if (closed) return null
+        val item = player.currentItem ?: return null
+        val seconds = CMTimeGetSeconds(item.duration)
+        if (!seconds.isFinite() || seconds <= 0.0) return null
+        return (seconds * 1000.0).toLong()
+    }
 
     fun setStandaloneAudioEnabled(enabled: Boolean) {
         val next = withAudio && enabled
@@ -317,6 +332,8 @@ internal class IosMusicVideoSurfacePlayer(
         standaloneTargetMs = targetMs
         pendingStandalonePrepareMs = null
         val gen = ++standaloneSeekGeneration
+        scrubChaseInFlight = false
+        scrubPendingTargetMs = null
         didReachEnd = false
         expectingProgress = playing
         standaloneSeekCompleted = false
@@ -358,6 +375,70 @@ internal class IosMusicVideoSurfacePlayer(
         companion?.seekToTime(target, toleranceBefore = tolerance, toleranceAfter = tolerance) { finished ->
             onSeekFinished(finished)
         }
+    }
+
+    /**
+     * Smooth live-scrubbing seek following Apple QA1820: pauses playback and lets any in-flight
+     * video frame decode finish and present before chasing the latest finger position so frames
+     * update continuously while dragging handles or the timeline playhead.
+     */
+    fun scrubStandaloneTo(positionMs: Long) {
+        if (closed) return
+        val targetMs = positionMs.coerceAtLeast(0L)
+        standaloneTargetMs = targetMs
+        didReachEnd = false
+        expectingProgress = false
+        if (player.rate != 0f) player.pause()
+        audioPlayer?.let { if (it.rate != 0f) it.pause() }
+        if (!prepared) {
+            pendingStandalonePrepareMs = targetMs
+            return
+        }
+        pendingStandalonePrepareMs = null
+        scrubPendingTargetMs = targetMs
+        if (!scrubChaseInFlight) {
+            dispatchNextScrubSeek()
+        }
+    }
+
+    private fun dispatchNextScrubSeek() {
+        if (closed) {
+            scrubChaseInFlight = false
+            scrubPendingTargetMs = null
+            return
+        }
+        val nextMs = scrubPendingTargetMs
+        if (nextMs == null) {
+            scrubChaseInFlight = false
+            return
+        }
+        scrubPendingTargetMs = null
+        scrubChaseInFlight = true
+        val gen = ++standaloneSeekGeneration
+        val target = CMTimeMakeWithSeconds(nextMs / 1000.0, 600)
+        val tolerance = CMTimeMakeWithSeconds(0.05, 600)
+        player.seekToTime(target, toleranceBefore = tolerance, toleranceAfter = tolerance) { _ ->
+            if (closed || gen != standaloneSeekGeneration) return@seekToTime
+            standaloneSeekCompleted = true
+            standaloneSeekCompletedAt = TimeSource.Monotonic.markNow()
+            completedSeekGeneration++
+            if (scrubPendingTargetMs != null) {
+                dispatchNextScrubSeek()
+            } else {
+                scrubChaseInFlight = false
+            }
+        }
+    }
+
+    /** Ends an active scrub gesture, re-aligning video and any companion audio track at [positionMs]. */
+    fun finishStandaloneScrub(
+        positionMs: Long,
+        playing: Boolean,
+    ) {
+        if (closed) return
+        scrubPendingTargetMs = null
+        scrubChaseInFlight = false
+        startStandaloneAt(positionMs, playing = playing)
     }
 
     /** Drives standalone preview play/pause while keeping AVAudioSession active and unmuted. */
@@ -638,6 +719,8 @@ internal class IosMusicVideoSurfacePlayer(
         expectingProgress = false
         standaloneSeekGeneration++
         standaloneSeekInFlight = false
+        scrubChaseInFlight = false
+        scrubPendingTargetMs = null
         cancelPendingSeek()
         userSeekPending = false
         watchdog.reset()
