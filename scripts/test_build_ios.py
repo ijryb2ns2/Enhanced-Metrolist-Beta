@@ -166,6 +166,11 @@ def main():
         spm_args = args_file.read_text().splitlines()
         assert "-clonedSourcePackagesDirPath" in spm_args
         assert spm_args[spm_args.index("-clonedSourcePackagesDirPath") + 1] == "/tmp/spm-cache"
+        assert "DEBUG_INFORMATION_FORMAT=dwarf" not in spm_args
+        dsym_env = dict(env, IOS_SKIP_DSYM="true")
+        dsym_result = subprocess.run(["bash", str(script), "--ipa"], env=dsym_env, capture_output=True, text=True)
+        assert dsym_result.returncode == 77, (dsym_result.stdout, dsym_result.stderr)
+        assert "DEBUG_INFORMATION_FORMAT=dwarf" in args_file.read_text().splitlines()
         (root / "gradle.properties").write_text("appVersion=invalid\n")
         assert subprocess.run(["bash", str(root / "scripts/ios_version.sh")], capture_output=True).returncode != 0
         xcode.unlink()

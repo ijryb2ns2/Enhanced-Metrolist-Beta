@@ -72,6 +72,10 @@ if [[ -n "${IOS_SPM_CACHE_DIR:-}" ]]; then
   fi
   spm_args=(-clonedSourcePackagesDirPath "$spm_dir")
 fi
+dsym_args=()
+if [[ "${IOS_SKIP_DSYM:-}" == "true" ]]; then
+  dsym_args=(DEBUG_INFORMATION_FORMAT=dwarf)
+fi
 
 echo "=================================================="
 echo " Building Metrolist iOS ($configuration - Mode: $mode)"
@@ -89,6 +93,7 @@ if [[ "$mode" == "ipa" ]]; then
     -destination 'generic/platform=iOS' \
     -archivePath "$archive_path" \
     ${spm_args[@]+"${spm_args[@]}"} \
+    ${dsym_args[@]+"${dsym_args[@]}"} \
     CODE_SIGNING_ALLOWED=NO \
     CODE_SIGNING_REQUIRED=NO \
     CODE_SIGN_IDENTITY="" \

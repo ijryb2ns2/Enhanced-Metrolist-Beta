@@ -1,0 +1,256 @@
+version: 2.1
+
+parameters:
+  trigger_now:
+    type: boolean
+    default: false
+    description: "Set true when manually triggering a pipeline to start building immediately without approval."
+  configuration:
+    type: enum
+    default: "Release"
+    enum: ["Release", "Debug"]
+    description: "Release = full optimized smooth IPA (default); Debug = faster iteration IPA."
+  xcode_version:
+    type: string
+    default: "26.6"
+    description: "CircleCI macOS Xcode image version (26.6 = Xcode 26.6 / macOS 26.5.1)."
+  resource_class:
+    type: enum
+    default: "m4pro.medium"
+    enum: ["m4pro.medium", "m4pro.large"]
+    description: "m4pro.medium (6 vCPU, 28 GB RAM, Free plan default) or m4pro.large (paid plans)."
+  skip_dsym:
+    type: boolean
+    default: true
+    description: "Skip external .dSYM extraction (faster build; zero impact on app smoothness, size, or battery)."
+
+jobs:
+  build-ios-ipa:
+    parameters:
+      configuration:
+        type: enum
+        default: "Release"
+        enum: ["Release", "Debug"]
+      xcode_version:
+        type: string
+        default: "26.6"
+      resource_class:
+        type: enum
+        default: "m4pro.medium"
+        enum: ["m4pro.medium", "m4pro.large"]
+      skip_dsym:
+        type: boolean
+        default: true
+    macos:
+      xcode: "<< parameters.xcode_version >>"
+    resource_class: << parameters.resource_class >>
+    environment:
+      SENTRY_IGNORE_ERRORS: "true"
+    steps:
+      - checkout
+
+      - run:
+          name: Initialize git submodules & check environment
+          command: |
+            set -euo pipefail
+            git submodule sync --recursive
+            git submodule update --init --recursive
+            xcodebuild -version
+            xcrun --sdk iphoneos --show-sdk-version
+            echo "Host: $(uname -m), CPUs=$(sysctl -n hw.ncpu), RAM=$(( $(sysctl -n hw.memsize) / 1024 / 1024 / 1024 ))GB"
+            df -h /
+
+      - run:
+          name: Fast pre-flight resource & script validation
+          command: |
+            set -euo pipefail
+            python3 scripts/check_compose_resource_escapes.py
+            bash -n scripts/build_ios.sh
+
+      - restore_cache:
+          name: Restore Temurin JDK 25 cache
+          keys:
+            - jdk25-v1-{{ arch }}
+
+      - run:
+          name: Set up JDK 25 (>= 25.0.5.1)
+          command: |
+            set -euo pipefail
+            check_jdk_min() {
+              local java_bin="$1/bin/java"
+              [ -x "$java_bin" ] || return 1
+              python3 - "$java_bin" <<'PY'
+            import re, subprocess, sys
+            out = subprocess.check_output([sys.argv[1], "-version"], stderr=subprocess.STDOUT, text=True)
+            m = re.search(r'"(\d+(?:\.\d+)*)', out)
+            if not m:
+                sys.exit(1)
+            parts = [int(x) for x in m.group(1).split(".")]
+            while len(parts) < 4:
+                parts.append(0)
+            sys.exit(0 if (parts[0] == 25 and tuple(parts[:4]) >= (25, 0, 5, 1)) else 1)
+            PY
+            }
+
+            JDK_DIR="$HOME/.jdks/temurin-25"
+            JDK25_HOME=""
+            if [ -d "$JDK_DIR/Contents/Home" ] && check_jdk_min "$JDK_DIR/Contents/Home"; then
+              JDK25_HOME="$JDK_DIR/Contents/Home"
+            else
+              SYS_JDK="$(/usr/libexec/java_home -v 25 2>/dev/null || true)"
+              if [ -n "$SYS_JDK" ] && check_jdk_min "$SYS_JDK"; then
+                JDK25_HOME="$SYS_JDK"
+              fi
+            fi
+
+            if [ -z "$JDK25_HOME" ]; then
+              echo "Downloading Temurin JDK 25 for $(uname -m)..."
+              ADOPTIUM_ARCH="aarch64"
+              if [ "$(uname -m)" = "x86_64" ]; then
+                ADOPTIUM_ARCH="x64"
+              fi
+              rm -rf "$JDK_DIR"
+              mkdir -p "$JDK_DIR"
+              curl -fsSL --retry 3 \
+                "https://api.adoptium.net/v3/binary/latest/25/ga/mac/${ADOPTIUM_ARCH}/jdk/hotspot/normal/eclipse" \
+                -o /tmp/temurin25.tar.gz
+              tar -xzf /tmp/temurin25.tar.gz -C "$JDK_DIR" --strip-components=1
+              rm -f /tmp/temurin25.tar.gz
+              JDK25_HOME="$JDK_DIR/Contents/Home"
+            fi
+
+            echo "Using JAVA_HOME=$JDK25_HOME"
+            "$JDK25_HOME/bin/java" -version
+            {
+              echo "export JAVA_HOME=\"$JDK25_HOME\""
+              echo "export PATH=\"$JDK25_HOME/bin:\$PATH\""
+            } >> "$BASH_ENV"
+
+      - save_cache:
+          name: Save Temurin JDK 25 cache
+          key: jdk25-v1-{{ arch }}
+          paths:
+            - ~/.jdks/temurin-25
+
+      - restore_cache:
+          name: Restore Gradle cache
+          keys:
+            - gradle-v1-{{ arch }}-{{ checksum "gradle/wrapper/gradle-wrapper.properties" }}-{{ checksum "gradle/libs.versions.toml" }}-{{ checksum "shared/build.gradle.kts" }}
+            - gradle-v1-{{ arch }}-{{ checksum "gradle/wrapper/gradle-wrapper.properties" }}-{{ checksum "gradle/libs.versions.toml" }}-
+            - gradle-v1-{{ arch }}-
+
+      - restore_cache:
+          name: Restore Kotlin/Native (~/.konan) cache
+          keys:
+            - konan-v1-{{ arch }}-<< parameters.xcode_version >>-{{ checksum "gradle/libs.versions.toml" }}-{{ checksum "gradle.properties" }}
+            - konan-v1-{{ arch }}-<< parameters.xcode_version >>-{{ checksum "gradle/libs.versions.toml" }}-
+            - konan-v1-{{ arch }}-<< parameters.xcode_version >>-
+
+      - restore_cache:
+          name: Restore SwiftPM (sentry-cocoa) cache
+          keys:
+            - spm-v1-{{ arch }}-<< parameters.xcode_version >>-{{ checksum "iosApp/iosApp.xcodeproj/project.pbxproj" }}
+            - spm-v1-{{ arch }}-<< parameters.xcode_version >>-
+
+      - run:
+          name: Build unsigned iOS IPA (<< parameters.configuration >>)
+          no_output_timeout: 45m
+          command: |
+            set -euo pipefail
+            chmod +x gradlew scripts/build_ios.sh scripts/ios_version.sh
+
+            TOTAL_MEM_GB="$(( $(sysctl -n hw.memsize) / 1024 / 1024 / 1024 ))"
+            CPU_COUNT="$(sysctl -n hw.ncpu)"
+            HEAP_GB="$(( TOTAL_MEM_GB * 45 / 100 ))"
+            if [ "$HEAP_GB" -lt 8 ]; then HEAP_GB=8; fi
+            if [ "$HEAP_GB" -gt 16 ]; then HEAP_GB=16; fi
+            WORKERS="$(( CPU_COUNT - 2 ))"
+            if [ "$WORKERS" -lt 2 ]; then WORKERS=2; fi
+            if [ "$WORKERS" -gt 6 ]; then WORKERS=6; fi
+
+            echo "Tuning for ${CPU_COUNT} vCPU / ${TOTAL_MEM_GB}GB RAM: heap=${HEAP_GB}g, workers=${WORKERS}"
+            GRADLE_HOME_DIR="${GRADLE_USER_HOME:-$HOME/.gradle}"
+            mkdir -p "$GRADLE_HOME_DIR"
+            cat > "$GRADLE_HOME_DIR/gradle.properties" <<EOF
+            org.gradle.jvmargs=-Xmx${HEAP_GB}g -XX:MaxMetaspaceSize=1536m -XX:+UseParallelGC -Dfile.encoding=UTF-8
+            org.gradle.workers.max=${WORKERS}
+            org.gradle.parallel=true
+            org.gradle.configuration-cache=false
+            kotlin.native.jvmargs=-Xmx${HEAP_GB}g -XX:+UseParallelGC
+            kotlin.daemon.jvmargs=-Xmx${HEAP_GB}g -XX:+UseParallelGC
+            kotlin.native.binary.enableReleaseBinaryCache=true
+            kotlin.internal.native.enableReleaseBinaryCache=true
+            metrolist.verifyPackaging=false
+            EOF
+
+            export IOS_SPM_CACHE_DIR="$(pwd)/iosApp/.spm-cache"
+            export METROLIST_BUILD_WATERMARK="$(git rev-parse --short HEAD)"
+            mkdir -p "$IOS_SPM_CACHE_DIR"
+
+            if [ "<< parameters.skip_dsym >>" = "true" ]; then
+              export IOS_SKIP_DSYM="true"
+            fi
+
+            if [ "<< parameters.configuration >>" = "Debug" ]; then
+              ./scripts/build_ios.sh --debug-ipa
+            else
+              ./scripts/build_ios.sh --ipa
+            fi
+
+            ls -lh dist/Metrolist.ipa
+            ./gradlew --stop || true
+
+      - save_cache:
+          name: Save SwiftPM cache
+          key: spm-v1-{{ arch }}-<< parameters.xcode_version >>-{{ checksum "iosApp/iosApp.xcodeproj/project.pbxproj" }}
+          paths:
+            - iosApp/.spm-cache
+
+      - save_cache:
+          name: Save Kotlin/Native (~/.konan) cache
+          key: konan-v1-{{ arch }}-<< parameters.xcode_version >>-{{ checksum "gradle/libs.versions.toml" }}-{{ checksum "gradle.properties" }}
+          paths:
+            - ~/.konan
+
+      - run:
+          name: Prune ephemeral Gradle lock files before caching
+          command: |
+            rm -rf ~/.gradle/caches/*/fileHashes/fileHashes.lock ~/.gradle/caches/journal-1/journal-1.lock || true
+            find ~/.gradle/caches -name '*.lock' -delete 2>/dev/null || true
+
+      - save_cache:
+          name: Save Gradle cache
+          key: gradle-v1-{{ arch }}-{{ checksum "gradle/wrapper/gradle-wrapper.properties" }}-{{ checksum "gradle/libs.versions.toml" }}-{{ checksum "shared/build.gradle.kts" }}
+          paths:
+            - ~/.gradle/caches
+            - ~/.gradle/wrapper
+
+      - store_artifacts:
+          path: dist/Metrolist.ipa
+          destination: Metrolist.ipa
+
+workflows:
+  ios-ipa-on-approval:
+    when:
+      not: << pipeline.parameters.trigger_now >>
+    jobs:
+      # Free manual gate so regular git pushes never burn macOS credits until you click Approve.
+      - approve-release-ipa:
+          type: approval
+      - build-ios-ipa:
+          name: build-ios-release-ipa
+          requires:
+            - approve-release-ipa
+          configuration: "Release"
+          xcode_version: << pipeline.parameters.xcode_version >>
+          resource_class: << pipeline.parameters.resource_class >>
+          skip_dsym: << pipeline.parameters.skip_dsym >>
+
+  ios-ipa-manual:
+    when: << pipeline.parameters.trigger_now >>
+    jobs:
+      - build-ios-ipa:
+          configuration: << pipeline.parameters.configuration >>
+          xcode_version: << pipeline.parameters.xcode_version >>
+          resource_class: << pipeline.parameters.resource_class >>
+          skip_dsym: << pipeline.parameters.skip_dsym >>

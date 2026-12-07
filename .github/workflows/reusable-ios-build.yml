@@ -311,6 +311,7 @@ jobs:
         id: build_ipa
         env:
           IOS_SPM_CACHE_DIR: ${{ github.workspace }}/iosApp/.spm-cache
+          IOS_SKIP_DSYM: ${{ !inputs.upload-sentry && 'true' || 'false' }}
           METROLIST_BUILD_WATERMARK: ${{ steps.build_watermark.outputs.sha }}
           ORG_GRADLE_PROJECT_metrolist.verifyPackaging: ${{ inputs.run-verification }}
           LYPRIO_BASE_URL: ${{ secrets.LYPRIO_BASE_URL }}
