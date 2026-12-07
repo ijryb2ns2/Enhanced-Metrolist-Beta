@@ -312,6 +312,8 @@ class MusicPlayer internal constructor(
     private var nowPlayingAnimatedArtwork: Map<String, Any> = emptyMap()
     private var activeAnimatedArtworkIds: Set<String> = emptySet()
     private var animatedArtworkAlbumId: String? = null
+    private var animatedArtworkSongId: String? = null
+    private var animatedArtworkSourceKind: CanvasContentSource? = null
     private var animatedArtworkSettingsKey: List<Any>? = null
     private var didEmitEof = false
     private var pendingEofPlaybackInstanceId: Long? = null
@@ -612,7 +614,7 @@ class MusicPlayer internal constructor(
                     }
                     if (!hasActiveNowPlayingSession) return@collect
                     val song = _currentSong.value ?: return@collect
-                    if (!allowed || !isNowPlayingAnimatedArtworkEnabled()) {
+                    if (!allowed || !isNowPlayingArtworkSourceEnabled()) {
                         clearNowPlayingAnimatedArtwork(updateInfo = true)
                     } else {
                         loadNowPlayingAnimatedArtwork(song, forceReload = true)
@@ -2894,6 +2896,7 @@ class MusicPlayer internal constructor(
             Settings.shared.isCanvasEnabled,
             Settings.shared.enableAnimatedCovers,
             Settings.shared.canvasEnabledSources,
+            Settings.shared.canvasContentOrder,
             Settings.shared.animatedCoverResolution,
             Settings.shared.disableAnimatedArtworkOnMobileData,
         )
@@ -2910,6 +2913,8 @@ class MusicPlayer internal constructor(
         nowPlayingAnimatedArtwork = emptyMap()
         activeAnimatedArtworkIds = emptySet()
         animatedArtworkAlbumId = null
+        animatedArtworkSongId = null
+        animatedArtworkSourceKind = null
         animatedArtworkSettingsKey = null
         IosNowPlayingAnimatedArtworkCache.updateActiveArtworkIds(emptySet())
         if (updateInfo && hadEntries) updateNowPlayingInfo()
@@ -2927,6 +2932,18 @@ class MusicPlayer internal constructor(
 
     private fun isNowPlayingArtworkSourceEnabled(): Boolean = isNowPlayingAnimatedArtworkEnabled() || isNowPlayingCanvasArtworkEnabled()
 
+    private fun orderedNowPlayingArtworkSources(
+        appleEnabled: Boolean,
+        canvasEnabled: Boolean,
+    ): List<CanvasContentSource> =
+        CanvasContentSource.parseOrder(Settings.shared.canvasContentOrder).filter { source ->
+            when (source) {
+                CanvasContentSource.APPLE_MUSIC -> appleEnabled
+                CanvasContentSource.SPOTIFY_CANVAS -> canvasEnabled
+                CanvasContentSource.YOUTUBE_MUSIC_VIDEO -> false
+            }
+        }
+
     private fun loadNowPlayingAnimatedArtwork(
         song: SongItem,
         forceReload: Boolean = false,
@@ -2934,15 +2951,22 @@ class MusicPlayer internal constructor(
         if (!IosNowPlayingAnimatedArtworkBridge.isSupported) return
         val appleEnabled = isNowPlayingAnimatedArtworkEnabled()
         val canvasEnabled = isNowPlayingCanvasArtworkEnabled()
-        if (!appleEnabled && !canvasEnabled) {
+        val orderedSources = orderedNowPlayingArtworkSources(appleEnabled, canvasEnabled)
+        if (orderedSources.isEmpty()) {
             clearNowPlayingAnimatedArtwork(updateInfo = true)
             return
         }
         val settingsKey = nowPlayingAnimatedArtworkSettingsKey()
         val albumId = song.album?.id?.takeIf(String::isNotBlank)
-        if (!forceReload &&
+        // Apple Music covers are album-scoped, whereas Spotify Canvas is per-track.
+        val canReuseAlbumArtwork =
             albumId != null &&
-            albumId == animatedArtworkAlbumId &&
+                albumId == animatedArtworkAlbumId &&
+                animatedArtworkSourceKind == CanvasContentSource.APPLE_MUSIC &&
+                orderedSources.firstOrNull() == CanvasContentSource.APPLE_MUSIC
+        val canReuseSongArtwork = song.id == animatedArtworkSongId
+        if (!forceReload &&
+            (canReuseSongArtwork || canReuseAlbumArtwork) &&
             animatedArtworkSettingsKey == settingsKey &&
             nowPlayingAnimatedArtwork.isNotEmpty()
         ) {
@@ -2961,8 +2985,7 @@ class MusicPlayer internal constructor(
                     resolveNowPlayingArtworkSource(
                         song = song,
                         artist = artist,
-                        appleEnabled = appleEnabled,
-                        canvasEnabled = canvasEnabled,
+                        orderedSources = orderedSources,
                     )
                 if (!hasActiveNowPlayingSession || _currentSong.value?.id != song.id) return@launch
                 if (source == null) {
@@ -2980,6 +3003,8 @@ class MusicPlayer internal constructor(
                 }
                 if (newActiveIds == activeAnimatedArtworkIds && nowPlayingAnimatedArtwork.isNotEmpty()) {
                     animatedArtworkAlbumId = albumId
+                    animatedArtworkSongId = song.id
+                    animatedArtworkSourceKind = source.source
                     return@launch
                 }
                 // Preload Retina preview images AND pre-download local MP4 video files in parallel
@@ -3072,6 +3097,8 @@ class MusicPlayer internal constructor(
                 }
                 activeAnimatedArtworkIds = readyActiveIds
                 animatedArtworkAlbumId = albumId
+                animatedArtworkSongId = song.id
+                animatedArtworkSourceKind = source.source
                 IosNowPlayingAnimatedArtworkCache.updateActiveArtworkIds(readyActiveIds)
                 nowPlayingAnimatedArtwork = entries
                 updateNowPlayingInfo()
@@ -3079,73 +3106,85 @@ class MusicPlayer internal constructor(
     }
 
     /**
-     * Lock Screen motion artwork source: Apple Music first, and a Spotify Canvas whenever Apple has
-     * nothing for the track (or the Apple source is switched off while Canvas is on). Both go out at
-     * the top available quality; the Canvas master is a single vertical MP4 that SpringBoard's
-     * artwork host center-crops to the 1x1 and 3x4 slots.
+     * Lock Screen motion artwork source, tried in the user's configured [Settings.canvasContentOrder]
+     * across enabled Apple Music and Spotify Canvas sources. Both go out at the top available
+     * quality; the Canvas master is a single vertical MP4 that SpringBoard's artwork host
+     * center-crops to the 1x1 and 3x4 slots.
      */
     private suspend fun resolveNowPlayingArtworkSource(
         song: SongItem,
         artist: String,
-        appleEnabled: Boolean,
-        canvasEnabled: Boolean,
+        orderedSources: List<CanvasContentSource>,
     ): NowPlayingArtworkSource? {
-        if (appleEnabled) {
-            val result =
-                try {
-                    withContext(Dispatchers.IO) {
-                        animatedArtworkService.fetchAnimatedCover(
-                            title = song.title,
-                            artist = artist,
-                            album = song.album?.name,
-                            explicit = song.artworkExplicitness,
-                            // The lock screen is the showcase surface: always take the top
-                            // variant even when the player square honors a lower setting.
-                            resolution = AnimatedCoverResolution.ORIGINAL,
+        for (candidate in orderedSources) {
+            when (candidate) {
+                CanvasContentSource.APPLE_MUSIC -> {
+                    val result =
+                        try {
+                            withContext(Dispatchers.IO) {
+                                animatedArtworkService.fetchAnimatedCover(
+                                    title = song.title,
+                                    artist = artist,
+                                    album = song.album?.name,
+                                    explicit = song.artworkExplicitness,
+                                    // The lock screen is the showcase surface: always take the top
+                                    // variant even when the player square honors a lower setting.
+                                    resolution = AnimatedCoverResolution.ORIGINAL,
+                                )
+                            }
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (_: Exception) {
+                            null
+                        }
+                    if (result != null) {
+                        return NowPlayingArtworkSource(
+                            source = CanvasContentSource.APPLE_MUSIC,
+                            squareUrl = result.url.takeUnless { result.squareIsTallFallback },
+                            tallUrl = result.tallUrl,
+                            previewImageUrl = result.previewImageUrl,
+                            tallPreviewImageUrl = result.tallPreviewImageUrl,
                         )
                     }
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (_: Exception) {
-                    null
                 }
-            if (result != null) {
-                return NowPlayingArtworkSource(
-                    squareUrl = result.url.takeUnless { result.squareIsTallFallback },
-                    tallUrl = result.tallUrl,
-                    previewImageUrl = result.previewImageUrl,
-                    tallPreviewImageUrl = result.tallPreviewImageUrl,
-                )
+
+                CanvasContentSource.SPOTIFY_CANVAS -> {
+                    val canvasUrl =
+                        try {
+                            withContext(Dispatchers.IO) {
+                                SpotifyCanvasResolver.resolve(
+                                    title = song.title,
+                                    artist = artist,
+                                    album = song.album?.name,
+                                    durationMs = song.duration?.takeIf { it > 0 }?.times(1000L),
+                                    primaryArtist = song.artists.firstOrNull()?.name,
+                                )
+                            }
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (_: Exception) {
+                            null
+                        }
+                    if (!canvasUrl.isNullOrBlank()) {
+                        Logger.d("IosMusicPlayer", "Lock Screen artwork resolved via Spotify Canvas")
+                        return NowPlayingArtworkSource(
+                            source = CanvasContentSource.SPOTIFY_CANVAS,
+                            squareUrl = canvasUrl,
+                            tallUrl = canvasUrl,
+                            previewImageUrl = null,
+                            tallPreviewImageUrl = null,
+                        )
+                    }
+                }
+
+                CanvasContentSource.YOUTUBE_MUSIC_VIDEO -> Unit
             }
         }
-        if (!canvasEnabled) return null
-        val canvasUrl =
-            try {
-                withContext(Dispatchers.IO) {
-                    SpotifyCanvasResolver.resolve(
-                        title = song.title,
-                        artist = artist,
-                        album = song.album?.name,
-                        durationMs = song.duration?.takeIf { it > 0 }?.times(1000L),
-                        primaryArtist = song.artists.firstOrNull()?.name,
-                    )
-                }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                null
-            }
-        if (canvasUrl.isNullOrBlank()) return null
-        Logger.d("IosMusicPlayer", "Lock Screen artwork falls back to Spotify Canvas")
-        return NowPlayingArtworkSource(
-            squareUrl = canvasUrl,
-            tallUrl = canvasUrl,
-            previewImageUrl = null,
-            tallPreviewImageUrl = null,
-        )
+        return null
     }
 
     private class NowPlayingArtworkSource(
+        val source: CanvasContentSource,
         val squareUrl: String?,
         val tallUrl: String?,
         val previewImageUrl: String?,

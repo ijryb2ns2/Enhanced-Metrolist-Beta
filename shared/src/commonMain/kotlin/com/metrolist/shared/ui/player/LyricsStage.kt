@@ -15,17 +15,22 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -68,6 +73,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -88,6 +94,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -96,17 +103,21 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.text.style.TextMotion
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -149,9 +160,21 @@ import com.metrolist.shared.ui.components.CrossfadeArtwork
 import com.metrolist.shared.ui.components.FloatingVocalControlPill
 import com.metrolist.shared.ui.components.PlayerPrimaryControls
 import com.metrolist.shared.ui.components.cyclingGlowEdge
+import com.metrolist.shared.ui.components.lyrics.LYRICS_FORCED_SCROLL_MS
+import com.metrolist.shared.ui.components.lyrics.LyPlusScrollEasing
+import com.metrolist.shared.ui.components.lyrics.LyricsItemFlip
+import com.metrolist.shared.ui.components.lyrics.LyricsScrollShifter
+import com.metrolist.shared.ui.components.lyrics.LyricsScrollStagger
 import com.metrolist.shared.ui.components.lyrics.LyricsThreeDotsIndicator
+import com.metrolist.shared.ui.components.lyrics.SPRING_ZETA_DEFAULT
+import com.metrolist.shared.ui.components.lyrics.SPRING_ZETA_TIGHT_GAP
 import com.metrolist.shared.ui.components.lyrics.mergeBackgroundLyricsEntries
 import com.metrolist.shared.ui.components.lyrics.rememberCaptionLyricsPositionState
+import com.metrolist.shared.ui.components.lyrics.resolveDynamicSpringZeta
+import com.metrolist.shared.ui.components.lyrics.words.LyricsAnimationStyle
+import com.metrolist.shared.ui.components.lyrics.words.WordLevelLyrics
+import com.metrolist.shared.ui.components.lyrics.words.isJoiningScript
+import com.metrolist.shared.ui.components.lyrics.words.isRtlText
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.utils.LocalAppDeviceType
 import com.metrolist.shared.ui.utils.fadingEdge
@@ -166,10 +189,15 @@ import kotlin.math.min
 import kotlin.random.Random
 
 private const val STAGE_PAUSED_POSITION_POLL_MS = 250L
-private const val STAGE_POSITION_PUBLISH_INTERVAL_MS = 33L
+private const val STAGE_POSITION_PUBLISH_INTERVAL_MS = 16L
 private const val STAGE_INTRO_DOTS_MIN_MS = 1_500L
 private const val STAGE_INTERLUDE_DOTS_MIN_MS = 4_000L
 private const val STAGE_MANUAL_SCROLL_RESUME_MS = 3_500L
+private const val STAGE_SCROLL_LOOK_AHEAD_MS = 260L
+private const val STAGE_HIGHLIGHT_LOOK_AHEAD_MS = 100L
+private const val STAGE_STAGGER_DELAY_RATIO = 0.11f
+private const val STAGE_GAP_SPRING_WINDOW_MS = 2_500L
+private const val STAGE_UNLIT_WORD_ALPHA = 0.36f
 
 /**
  * Full-screen lyric stage: the current line fills the screen as a stack of large words that
@@ -220,8 +248,8 @@ internal fun LyricsStageScreen(
     LaunchedEffect(songId, isPlaying, isBuffering, isCasting, positionActive) {
         if (!positionActive) return@LaunchedEffect
         if (isPlaying && !isBuffering && !isCasting) {
-            // 30Hz is indistinguishable for word lighting but halves the invalidation chain
-            // that made the stage feel janky; big jumps (seeks) publish immediately.
+            // 60Hz keeps Apple Music word-wipe sweeps and elastic dot progress smooth while
+            // derivedStateOf isolates line-level recompositions to actual line changes.
             var published = stagePositionMs.longValue
             while (true) {
                 withFrameNanos { }
@@ -1118,10 +1146,36 @@ private fun buildSplitLyricsRows(
     }
 }
 
+private fun resolveSplitRowAtPosition(
+    rows: List<SplitLyricsRow>,
+    lineRows: List<SplitLyricsRow.Line>,
+    posMs: Long,
+): Triple<Int, Int, Int> {
+    val activeDotIndex =
+        rows.indexOfFirst { row ->
+            row is SplitLyricsRow.Dots && posMs >= row.gapStartMs && posMs < row.gapEndMs
+        }
+    if (activeDotIndex >= 0) {
+        val dot = rows[activeDotIndex] as SplitLyricsRow.Dots
+        return Triple(-1, dot.beforeLineIndex, activeDotIndex)
+    }
+    val firstStart = lineRows.first().entry.time
+    if (posMs < firstStart) {
+        return Triple(-1, 0, 0)
+    }
+    var current = 0
+    for (i in lineRows.indices) {
+        if (lineRows[i].entry.time <= posMs) current = i else break
+    }
+    val rowIndex = rows.indexOfFirst { it is SplitLyricsRow.Line && it.lineIndex == current }.coerceAtLeast(0)
+    return Triple(current, current, rowIndex)
+}
+
 /**
  * Apple Music-style split lyrics pane: strictly pure white heavy typography, three breathing dots
- * for intros and instrumental breaks, crisp pure white active line, and translucent softly blurred
- * unreached/passed lines that clear smoothly while manually scrolling.
+ * for intros and instrumental breaks, staggered damped-spring wave scrolling via [LyricsScrollShifter],
+ * scale-based active focus (zero font-size relayout snaps), liquid word-by-word wipe via
+ * [WordLevelLyrics], and softly blurred resting lines that clear smoothly while manually scrolling.
  */
 @Composable
 private fun StageSplitLyrics(
@@ -1137,9 +1191,17 @@ private fun StageSplitLyrics(
     val hasTiming = remember(lyrics) { LyricsUtils.hasPlaybackTiming(lyrics) }
     val rows = remember(lyrics, hasTiming) { buildSplitLyricsRows(lyrics, hasTiming) }
     val lineRows = remember(rows) { rows.filterIsInstance<SplitLyricsRow.Line>() }
+    val linesBefore = remember(rows.size) { IntArray(rows.size + 1) { it } }
     val listState = rememberLazyListState()
+    val scrollShifter = remember(songId) { LyricsScrollShifter() }
+    LaunchedEffect(scrollShifter) { scrollShifter.runClock() }
+    val textMeasurer = rememberTextMeasurer()
+    val bodyStyle = MaterialTheme.typography.bodyLarge
     val isDragged by listState.interactionSource.collectIsDraggedAsState()
+    val isPlayingNow by rememberUpdatedState(isPlaying)
     var manualScrolling by remember(songId) { mutableStateOf(false) }
+    var hasInitialSnap by remember(songId) { mutableStateOf(false) }
+    var lastScrolledRowIndex by remember(songId) { mutableIntStateOf(-1) }
     LaunchedEffect(isDragged) {
         if (isDragged) {
             manualScrolling = true
@@ -1149,256 +1211,464 @@ private fun StageSplitLyrics(
         }
     }
     val nativeBlurAvailable = remember { supportsNativeBlur() }
-    val playbackState by remember(rows, lineRows, hasTiming, positionState) {
+    val highlightState by remember(rows, lineRows, hasTiming, positionState) {
         derivedStateOf {
             if (!hasTiming || lineRows.isEmpty()) {
                 Triple(-1, -1, 0)
             } else {
-                val pos = positionState.value
-                val activeDotIndex =
-                    rows.indexOfFirst { row ->
-                        row is SplitLyricsRow.Dots && pos >= row.gapStartMs && pos < row.gapEndMs
-                    }
-                if (activeDotIndex >= 0) {
-                    val dot = rows[activeDotIndex] as SplitLyricsRow.Dots
-                    Triple(-1, dot.beforeLineIndex, activeDotIndex)
-                } else {
-                    val firstStart = lineRows.first().entry.time
-                    if (pos < firstStart) {
-                        Triple(-1, 0, 0)
-                    } else {
-                        var current = 0
-                        for (i in lineRows.indices) {
-                            if (lineRows[i].entry.time <= pos) current = i else break
-                        }
-                        val rowIndex = rows.indexOfFirst { it is SplitLyricsRow.Line && it.lineIndex == current }.coerceAtLeast(0)
-                        Triple(current, current, rowIndex)
-                    }
-                }
+                val lead = if (isPlayingNow) STAGE_HIGHLIGHT_LOOK_AHEAD_MS else 0L
+                resolveSplitRowAtPosition(rows, lineRows, positionState.value + lead)
             }
         }
     }
-    val (activeLineIndex, anchorLineIndex, targetRowIndex) = playbackState
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val density = LocalDensity.current
-        val topPad = (maxHeight * 0.14f).coerceIn(28.dp, 110.dp)
-        val topAnchorPx = with(density) { (maxHeight * 0.10f).roundToPx() }
-        val bottomPad = (maxHeight * 0.52f).coerceAtLeast(140.dp)
-        LaunchedEffect(songId, rows) {
-            if (rows.isNotEmpty()) {
-                manualScrolling = false
-                listState.scrollToItem(targetRowIndex.coerceIn(0, rows.lastIndex), -topAnchorPx)
+    val scrollTargetRowIndex by remember(rows, lineRows, hasTiming, positionState) {
+        derivedStateOf {
+            if (!hasTiming || lineRows.isEmpty()) {
+                0
+            } else {
+                val lead = if (isPlayingNow) STAGE_SCROLL_LOOK_AHEAD_MS else 0L
+                resolveSplitRowAtPosition(rows, lineRows, positionState.value + lead).third
             }
         }
-        LaunchedEffect(targetRowIndex, manualScrolling, hasTiming) {
-            if (!hasTiming || manualScrolling || rows.isEmpty()) return@LaunchedEffect
-            val clamped = targetRowIndex.coerceIn(0, rows.lastIndex)
-            runCatching {
-                listState.animateScrollToItem(clamped, -topAnchorPx)
+    }
+    val (activeLineIndex, anchorLineIndex, _) = highlightState
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val density = LocalDensity.current
+        val viewportHeightPx = with(density) { maxHeight.toPx() }
+        val topPad = (maxHeight * 0.14f).coerceIn(28.dp, 110.dp)
+        val topAnchorPx = with(density) { (maxHeight * 0.10f).roundToPx() }
+        val bottomPad = (maxHeight * 0.62f).coerceAtLeast(180.dp)
+        val hasRows = rows.isNotEmpty()
+        LaunchedEffect(songId, hasRows) {
+            if (hasRows) {
+                val initialRow = scrollTargetRowIndex.coerceIn(0, rows.lastIndex)
+                manualScrolling = false
+                scrollShifter.suppress(0L)
+                listState.scrollToItem(initialRow, -topAnchorPx)
+                lastScrolledRowIndex = initialRow
+                hasInitialSnap = true
             }
+        }
+        LaunchedEffect(scrollTargetRowIndex, manualScrolling, isDragged, hasTiming, hasInitialSnap, rows.size) {
+            if (!hasInitialSnap || !hasTiming || manualScrolling || isDragged || rows.isEmpty()) {
+                return@LaunchedEffect
+            }
+            val clamped = scrollTargetRowIndex.coerceIn(0, rows.lastIndex)
+            val visibleItems = listState.layoutInfo.visibleItemsInfo
+            val targetInfo = visibleItems.firstOrNull { it.index == clamped }
+            val previousRow = lastScrolledRowIndex
+            val isFarJump = targetInfo == null || (previousRow >= 0 && abs(clamped - previousRow) > 5)
+            runCatching {
+                if (targetInfo != null) {
+                    val deltaPx = (targetInfo.offset - topAnchorPx).toFloat()
+                    if (abs(deltaPx) > 1f) {
+                        val scrollingDown =
+                            if (previousRow >= 0 && clamped != previousRow) {
+                                clamped > previousRow
+                            } else {
+                                deltaPx >= 0f
+                            }
+                        val gapT =
+                            (rows.getOrNull(clamped) as? SplitLyricsRow.Line)
+                                ?.takeIf { it.lineIndex > 0 }
+                                ?.let { line ->
+                                    val prevEnd = lineRows[line.lineIndex - 1].endMs
+                                    val gap = (line.entry.time - prevEnd).coerceIn(0L, STAGE_GAP_SPRING_WINDOW_MS)
+                                    gap.toFloat() / STAGE_GAP_SPRING_WINDOW_MS.toFloat()
+                                }
+                        val durationMs =
+                            if (isFarJump) {
+                                400L
+                            } else if (gapT != null) {
+                                (420L + (gapT * 120f).toLong()).coerceIn(420L, 540L)
+                            } else {
+                                460L
+                            }
+                        val zeta =
+                            if (isFarJump || abs(deltaPx) > viewportHeightPx * 0.5f) {
+                                SPRING_ZETA_TIGHT_GAP
+                            } else if (gapT != null) {
+                                resolveDynamicSpringZeta(gapT)
+                            } else {
+                                SPRING_ZETA_DEFAULT
+                            }
+                        val firstVis = visibleItems.firstOrNull { it.offset + it.size > 0 }?.index ?: clamped
+                        val lastVis = visibleItems.lastOrNull { it.offset < viewportHeightPx }?.index ?: clamped
+                        val refIndex =
+                            when {
+                                isFarJump -> clamped
+                                scrollingDown -> maxOf(firstVis, clamped - 3)
+                                else -> minOf(lastVis, clamped + 3)
+                            }
+                        val stagger =
+                            LyricsScrollStagger(
+                                scrollingDown = scrollingDown,
+                                referenceIndex = refIndex,
+                                staggerAfterIndex = refIndex,
+                                durationMs = durationMs,
+                                delayIncrementMs = if (isFarJump) 34f else durationMs * STAGE_STAGGER_DELAY_RATIO,
+                                linesBefore = linesBefore,
+                                zeta = zeta,
+                                maxSteps = if (isFarJump) 6 else 10,
+                            )
+                        scrollShifter.clearSuppression()
+                        scrollShifter.arm(stagger)
+                        listState.scrollBy(deltaPx)
+                        scrollShifter.commitStaged()
+                    }
+                } else {
+                    val movingDown = previousRow < 0 || clamped >= previousRow
+                    scrollShifter.suppress(LYRICS_FORCED_SCROLL_MS.toLong())
+                    listState.scrollToItem(clamped, -topAnchorPx)
+                    withFrameNanos { }
+                    val leadPx = (if (movingDown) 1f else -1f) * (viewportHeightPx * 0.28f)
+                    val rewound = listState.scrollBy(-leadPx)
+                    if (abs(rewound) > 1f) {
+                        listState.animateScrollBy(
+                            -rewound,
+                            tween(durationMillis = LYRICS_FORCED_SCROLL_MS, easing = LyPlusScrollEasing),
+                        )
+                    }
+                }
+            }
+            lastScrolledRowIndex = clamped
         }
         LazyColumn(
             state = listState,
-            contentPadding = PaddingValues(top = topPad, bottom = bottomPad, start = 8.dp, end = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(22.dp),
+            contentPadding = PaddingValues(top = topPad, bottom = bottomPad, start = 14.dp, end = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp),
             modifier =
                 Modifier
                     .fillMaxSize()
-                    .fadingEdge(top = 40.dp, bottom = 96.dp),
+                    .fadingEdge(top = 48.dp, bottom = 108.dp),
         ) {
-            itemsIndexed(rows, key = { _, row -> row.key }) { _, row ->
-                when (row) {
-                    is SplitLyricsRow.Dots -> {
-                        val pos = positionState.value
-                        val inGap = pos >= row.gapStartMs && pos < row.gapEndMs
-                        val dotsAlpha by animateFloatAsState(
-                            targetValue =
-                                when {
-                                    inGap -> 1f
-                                    row.isIntro && activeLineIndex <= 0 -> 0.34f
-                                    else -> 0f
-                                },
-                            animationSpec = tween(durationMillis = 280),
-                            label = "SplitDotsAlpha",
-                        )
-                        if (inGap || dotsAlpha > 0.02f) {
-                            Box(
-                                modifier =
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 4.dp, bottom = 2.dp)
-                                        .graphicsLayer { alpha = dotsAlpha },
-                                contentAlignment = Alignment.CenterStart,
-                            ) {
-                                LyricsThreeDotsIndicator(
-                                    progress = {
-                                        val span = (row.gapEndMs - row.gapStartMs).coerceAtLeast(1L)
-                                        ((positionState.value - row.gapStartMs).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+            itemsIndexed(rows, key = { _, row -> row.key }) { rowIndex, row ->
+                val flip = remember(row.key) { LyricsItemFlip() }
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .onPlaced { coordinates ->
+                                val itemTop = coordinates.positionInParent().y
+                                if (manualScrolling || isDragged || !hasTiming) {
+                                    scrollShifter.onPlacedWhileScrolling(
+                                        flip = flip,
+                                        index = rowIndex,
+                                        top = itemTop,
+                                    )
+                                } else {
+                                    scrollShifter.onPlaced(
+                                        flip = flip,
+                                        index = rowIndex,
+                                        top = itemTop,
+                                        enabled = true,
+                                    )
+                                }
+                            }.graphicsLayer {
+                                translationY = scrollShifter.translationFor(flip)
+                            },
+                ) {
+                    when (row) {
+                        is SplitLyricsRow.Dots -> {
+                            val inGap by remember(row.gapStartMs, row.gapEndMs, positionState) {
+                                derivedStateOf {
+                                    val pos = positionState.value
+                                    pos >= row.gapStartMs && pos < row.gapEndMs
+                                }
+                            }
+                            val showDots = inGap || (row.isIntro && activeLineIndex <= 0)
+                            val dotsAlpha by animateFloatAsState(
+                                targetValue =
+                                    when {
+                                        inGap -> 1f
+                                        row.isIntro && activeLineIndex <= 0 -> 0.34f
+                                        else -> 0f
                                     },
-                                    isPlaying = isPlaying && inGap,
-                                    color = Color.White,
-                                    dotSize = 12.dp,
-                                    dotSpacing = 10.dp,
-                                )
+                                animationSpec = tween(durationMillis = 440, easing = LyPlusScrollEasing),
+                                label = "SplitDotsAlpha",
+                            )
+                            val dotsScale by animateFloatAsState(
+                                targetValue = if (inGap) 1f else 0.86f,
+                                animationSpec = spring(dampingRatio = 0.76f, stiffness = 230f),
+                                label = "SplitDotsScale",
+                            )
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = showDots,
+                                enter =
+                                    expandVertically(
+                                        animationSpec = tween(durationMillis = 440, easing = LyPlusScrollEasing),
+                                        expandFrom = Alignment.Top,
+                                    ) + fadeIn(tween(durationMillis = 380, easing = LyPlusScrollEasing)),
+                                exit =
+                                    shrinkVertically(
+                                        animationSpec = tween(durationMillis = 380, easing = LyPlusScrollEasing),
+                                        shrinkTowards = Alignment.Top,
+                                    ) + fadeOut(tween(durationMillis = 260, easing = LyPlusScrollEasing)),
+                            ) {
+                                Box(
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 4.dp, bottom = 2.dp)
+                                            .graphicsLayer {
+                                                alpha = dotsAlpha
+                                                scaleX = dotsScale
+                                                scaleY = dotsScale
+                                                transformOrigin = TransformOrigin(0f, 0.5f)
+                                            },
+                                    contentAlignment = Alignment.CenterStart,
+                                ) {
+                                    LyricsThreeDotsIndicator(
+                                        progress = {
+                                            val span = (row.gapEndMs - row.gapStartMs).coerceAtLeast(1L)
+                                            ((positionState.value - row.gapStartMs).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+                                        },
+                                        isPlaying = isPlaying && inGap,
+                                        color = Color.White,
+                                        dotSize = 12.dp,
+                                        dotSpacing = 10.dp,
+                                    )
+                                }
                             }
                         }
-                    }
 
-                    is SplitLyricsRow.Line -> {
-                        val isActive = hasTiming && row.lineIndex == activeLineIndex
-                        val distance =
-                            when {
-                                !hasTiming -> 0
-                                isActive -> 0
-                                anchorLineIndex >= 0 -> abs(row.lineIndex - anchorLineIndex).coerceAtLeast(1)
-                                else -> 1
-                            }
-                        val inGapPreview = hasTiming && activeLineIndex < 0 && row.lineIndex == anchorLineIndex
-                        val targetAlpha =
-                            when {
-                                !hasTiming -> 0.94f
-                                isActive -> 1f
-                                manualScrolling -> 0.64f
-                                inGapPreview -> 0.48f
-                                distance == 1 -> 0.40f
-                                distance == 2 -> 0.31f
-                                distance == 3 -> 0.23f
-                                else -> 0.16f
-                            }
-                        val targetBlur =
-                            when {
-                                !nativeBlurAvailable || !hasTiming || isActive || manualScrolling -> 0.dp
-                                inGapPreview -> 1.0.dp
-                                distance == 1 -> 1.6.dp
-                                distance == 2 -> 2.9.dp
-                                distance == 3 -> 4.2.dp
-                                else -> 5.4.dp
-                            }
-                        val lineAlpha by animateFloatAsState(
-                            targetValue = targetAlpha,
-                            animationSpec = tween(durationMillis = 280),
-                            label = "SplitLineAlpha",
-                        )
-                        val lineBlur by animateDpAsState(
-                            targetValue = targetBlur,
-                            animationSpec = tween(durationMillis = 320),
-                            label = "SplitLineBlur",
-                        )
-                        val blurModifier =
-                            if (lineBlur > 0.1.dp) {
-                                Modifier.blur(lineBlur, BlurredEdgeTreatment.Unbounded)
-                            } else {
-                                Modifier
-                            }
-                        Column(
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .then(
-                                        if (canSeek && hasTiming) {
-                                            Modifier.clickable(
-                                                interactionSource = remember { MutableInteractionSource() },
-                                                indication = null,
-                                            ) {
-                                                manualScrolling = false
-                                                onSeek(row.entry.time)
-                                            }
-                                        } else {
-                                            Modifier
-                                        },
-                                    ).then(blurModifier),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            horizontalAlignment = Alignment.Start,
-                        ) {
-                            if (isActive && row.hasRealWordTiming) {
-                                val timedWords =
-                                    remember(row.entry.words) {
+                        is SplitLyricsRow.Line -> {
+                            val isActive = hasTiming && row.lineIndex == activeLineIndex
+                            val isActiveNow by rememberUpdatedState(isActive)
+                            val distance =
+                                when {
+                                    !hasTiming -> 0
+                                    isActive -> 0
+                                    anchorLineIndex >= 0 -> abs(row.lineIndex - anchorLineIndex).coerceAtLeast(1)
+                                    else -> 1
+                                }
+                            val inGapPreview = hasTiming && activeLineIndex < 0 && row.lineIndex == anchorLineIndex
+                            val targetAlpha =
+                                when {
+                                    !hasTiming -> 0.94f
+                                    isActive -> 1f
+                                    manualScrolling -> 0.64f
+                                    inGapPreview -> 0.48f
+                                    distance == 1 -> 0.40f
+                                    distance == 2 -> 0.31f
+                                    distance == 3 -> 0.23f
+                                    else -> 0.16f
+                                }
+                            val targetScale =
+                                when {
+                                    !hasTiming || isActive -> 1f
+                                    manualScrolling -> 0.94f
+                                    inGapPreview -> 0.94f
+                                    distance == 1 -> 0.93f
+                                    distance == 2 -> 0.89f
+                                    distance == 3 -> 0.86f
+                                    else -> 0.83f
+                                }
+                            val targetBlur =
+                                when {
+                                    !nativeBlurAvailable || !hasTiming || isActive || manualScrolling -> 0.dp
+                                    inGapPreview -> 0.9.dp
+                                    distance == 1 -> 1.5.dp
+                                    distance == 2 -> 2.8.dp
+                                    distance == 3 -> 4.1.dp
+                                    else -> 5.4.dp
+                                }
+                            val lineAlphaState =
+                                animateFloatAsState(
+                                    targetValue = targetAlpha,
+                                    animationSpec = tween(durationMillis = 480, easing = LyPlusScrollEasing),
+                                    label = "SplitLineAlpha",
+                                )
+                            val lineScale by animateFloatAsState(
+                                targetValue = targetScale,
+                                animationSpec = spring(dampingRatio = 0.74f, stiffness = 195f),
+                                label = "SplitLineScale",
+                            )
+                            val activeLift by animateDpAsState(
+                                targetValue = if (isActive) (-1.5).dp else 0.dp,
+                                animationSpec = spring(dampingRatio = 0.74f, stiffness = 195f),
+                                label = "SplitLineLift",
+                            )
+                            val lineBlur by animateDpAsState(
+                                targetValue = targetBlur,
+                                animationSpec = tween(durationMillis = 540, easing = LyPlusScrollEasing),
+                                label = "SplitLineBlur",
+                            )
+                            val isRtl = remember(row.entry.text) { isRtlText(row.entry.text) }
+                            val hasJoining = remember(row.entry.text) { isJoiningScript(row.entry.text) }
+                            val visualAlignment = if (isRtl) TextAlign.Right else TextAlign.Left
+                            val pivotX = if (isRtl) 1f else 0f
+                            val mainStyle =
+                                remember(isRtl, hasJoining, visualAlignment, bodyStyle) {
+                                    TextStyle(
+                                        fontSize = 36.sp,
+                                        lineHeight = 43.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        letterSpacing = if (hasJoining) 0.sp else (-0.6).sp,
+                                        textAlign = visualAlignment,
+                                        textDirection = if (isRtl) TextDirection.ContentOrRtl else TextDirection.ContentOrLtr,
+                                        fontFamily = bodyStyle.fontFamily,
+                                        localeList = bodyStyle.localeList,
+                                        fontFeatureSettings = "liga 0",
+                                        textMotion = TextMotion.Animated,
+                                        lineHeightStyle =
+                                            LineHeightStyle(
+                                                alignment = LineHeightStyle.Alignment.Center,
+                                                trim = LineHeightStyle.Trim.Both,
+                                            ),
+                                    )
+                                }
+                            val timedWords =
+                                remember(row.hasRealWordTiming, row.entry.words) {
+                                    if (!row.hasRealWordTiming) {
+                                        emptyList()
+                                    } else {
                                         row.entry.words
                                             ?.filter { !it.isBackground && !it.isLineTimed && it.endTime > it.startTime }
                                             .orEmpty()
                                     }
-                                val position = positionState.value
-                                val annotated =
-                                    buildAnnotatedString {
-                                        timedWords.forEachIndexed { idx, word ->
-                                            val startMs = (word.startTime * 1000.0).toLong()
-                                            val wordColor =
-                                                if (position >= startMs) Color.White else Color.White.copy(alpha = 0.45f)
-                                            withStyle(
-                                                SpanStyle(
-                                                    color = wordColor,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                ),
-                                            ) {
-                                                append(word.text)
-                                                if (word.hasTrailingSpace && idx < timedWords.lastIndex && !word.text.endsWith(' ')) {
-                                                    append(" ")
+                                }
+                            val useWordWipe = hasTiming && timedWords.isNotEmpty()
+                            val blurModifier =
+                                if (lineBlur > 0.1.dp) {
+                                    Modifier.blur(lineBlur, BlurredEdgeTreatment.Unbounded)
+                                } else {
+                                    Modifier
+                                }
+                            Column(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .then(
+                                            if (canSeek && hasTiming) {
+                                                Modifier.clickable(
+                                                    interactionSource = remember { MutableInteractionSource() },
+                                                    indication = null,
+                                                ) {
+                                                    manualScrolling = false
+                                                    onSeek(row.entry.time)
                                                 }
+                                            } else {
+                                                Modifier
+                                            },
+                                        ).graphicsLayer {
+                                            scaleX = lineScale
+                                            scaleY = lineScale
+                                            transformOrigin = TransformOrigin(pivotX, 0.5f)
+                                            translationY = activeLift.toPx()
+                                        }.then(blurModifier),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalAlignment = if (isRtl) Alignment.End else Alignment.Start,
+                            ) {
+                                if (useWordWipe) {
+                                    val lineColorProvider: () -> Color =
+                                        remember(lineAlphaState) {
+                                            {
+                                                val a = if (isActiveNow) STAGE_UNLIT_WORD_ALPHA else lineAlphaState.value
+                                                Color.White.copy(alpha = a)
                                             }
                                         }
-                                    }
-                                Text(
-                                    text = annotated,
-                                    style =
-                                        TextStyle(
-                                            fontSize = 36.sp,
-                                            lineHeight = 43.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            letterSpacing = (-0.6).sp,
-                                            shadow = textShadow,
-                                        ),
-                                )
-                            } else {
-                                Text(
-                                    text = row.entry.text,
-                                    style =
-                                        TextStyle(
-                                            fontSize = if (isActive) 36.sp else 33.sp,
-                                            lineHeight = if (isActive) 43.sp else 40.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            letterSpacing = if (isActive) (-0.6).sp else (-0.5).sp,
-                                            shadow = if (isActive) textShadow else null,
-                                        ),
-                                    color = Color.White.copy(alpha = lineAlpha),
-                                )
-                            }
-                            if (row.backgroundLine != null) {
-                                val bgBlur =
-                                    if (nativeBlurAvailable && isActive && !manualScrolling) {
-                                        Modifier.blur(1.1.dp, BlurredEdgeTreatment.Unbounded)
-                                    } else {
-                                        Modifier
-                                    }
-                                Text(
-                                    text = row.backgroundLine,
-                                    style =
-                                        TextStyle(
-                                            fontSize = 21.sp,
-                                            lineHeight = 27.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = (-0.3).sp,
-                                        ),
-                                    color = Color.White.copy(alpha = if (isActive) 0.46f else (lineAlpha * 0.88f)),
-                                    modifier = bgBlur,
-                                )
-                            }
-                            val translation =
-                                if (showTranslations) {
-                                    row.entry.translatedText?.takeIf { it.isNotBlank() }
+                                    WordLevelLyrics(
+                                        mainText = row.entry.text,
+                                        words = timedWords,
+                                        isActiveLine = isActive,
+                                        positionProvider = { positionState.value },
+                                        adjustedEndTimeMs = row.endMs,
+                                        lyricStyle = mainStyle,
+                                        lineColor = lineColorProvider,
+                                        expressiveAccent = Color.White,
+                                        isBackground = false,
+                                        focusedAlpha = { STAGE_UNLIT_WORD_ALPHA },
+                                        alignment = visualAlignment,
+                                        textMeasurer = textMeasurer,
+                                        isPlaying = isPlaying,
+                                        animationStyle = LyricsAnimationStyle.APPLE,
+                                        showSyllableRomanization = false,
+                                        prewarmMasks = isActive || distance <= 1,
+                                    )
                                 } else {
-                                    null
+                                    val plainStyle =
+                                        remember(mainStyle, textShadow) {
+                                            mainStyle.copy(shadow = textShadow)
+                                        }
+                                    Box(
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .graphicsLayer {
+                                                    alpha = lineAlphaState.value
+                                                    compositingStrategy =
+                                                        if (hasJoining) {
+                                                            CompositingStrategy.Offscreen
+                                                        } else {
+                                                            CompositingStrategy.Auto
+                                                        }
+                                                },
+                                    ) {
+                                        Text(
+                                            text = row.entry.text,
+                                            style = plainStyle,
+                                            color = Color.White,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
                                 }
-                            if (translation != null) {
-                                Text(
-                                    text = translation,
-                                    style =
-                                        TextStyle(
-                                            fontSize = 19.sp,
-                                            lineHeight = 25.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                        ),
-                                    color = Color.White.copy(alpha = if (isActive) 0.76f else (lineAlpha * 0.82f)),
-                                )
+                                if (row.backgroundLine != null) {
+                                    val bgBlurDp by animateDpAsState(
+                                        targetValue = if (nativeBlurAvailable && isActive && !manualScrolling) 1.1.dp else 0.dp,
+                                        animationSpec = tween(durationMillis = 480, easing = LyPlusScrollEasing),
+                                        label = "SplitBgBlur",
+                                    )
+                                    val bgAlpha by animateFloatAsState(
+                                        targetValue = if (isActive) 0.46f else (targetAlpha * 0.88f),
+                                        animationSpec = tween(durationMillis = 480, easing = LyPlusScrollEasing),
+                                        label = "SplitBgAlpha",
+                                    )
+                                    val bgBlur =
+                                        if (bgBlurDp > 0.1.dp) {
+                                            Modifier.blur(bgBlurDp, BlurredEdgeTreatment.Unbounded)
+                                        } else {
+                                            Modifier
+                                        }
+                                    Text(
+                                        text = row.backgroundLine,
+                                        style =
+                                            TextStyle(
+                                                fontSize = 21.sp,
+                                                lineHeight = 27.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                letterSpacing = (-0.3).sp,
+                                                textMotion = TextMotion.Animated,
+                                            ),
+                                        color = Color.White,
+                                        modifier = bgBlur.graphicsLayer { alpha = bgAlpha },
+                                    )
+                                }
+                                val translation =
+                                    if (showTranslations) {
+                                        row.entry.translatedText?.takeIf { it.isNotBlank() }
+                                    } else {
+                                        null
+                                    }
+                                if (translation != null) {
+                                    val translationAlpha by animateFloatAsState(
+                                        targetValue = if (isActive) 0.76f else (targetAlpha * 0.82f),
+                                        animationSpec = tween(durationMillis = 480, easing = LyPlusScrollEasing),
+                                        label = "SplitTranslationAlpha",
+                                    )
+                                    Text(
+                                        text = translation,
+                                        style =
+                                            TextStyle(
+                                                fontSize = 19.sp,
+                                                lineHeight = 25.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                textMotion = TextMotion.Animated,
+                                            ),
+                                        color = Color.White,
+                                        modifier = Modifier.graphicsLayer { alpha = translationAlpha },
+                                    )
+                                }
                             }
                         }
                     }
