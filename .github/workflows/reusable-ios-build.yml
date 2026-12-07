@@ -38,6 +38,15 @@ on:
         required: false
         default: false
         type: boolean
+      runner:
+        description: GitHub-hosted macOS runner label
+        required: false
+        default: macos-26
+        type: string
+    outputs:
+      failure_kind:
+        description: Classifies package-ios failures as code or infra so callers only fallback on infra issues
+        value: ${{ jobs.package-ios.outputs.failure_kind }}
     secrets:
       SENTRY_AUTH_TOKEN:
         required: false
@@ -56,7 +65,7 @@ jobs:
   build-ios:
     name: Validate iOS
     if: inputs.run-verification
-    runs-on: blacksmith-6vcpu-macos-latest
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 45
     env:
       LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
@@ -158,8 +167,10 @@ jobs:
   package-ios:
     name: Package iOS IPA
     if: inputs.build-ipa || inputs.upload-artifact || inputs.staging-release-tag != ''
-    runs-on: blacksmith-6vcpu-macos-latest
-    timeout-minutes: 45
+    runs-on: ${{ inputs.runner || 'macos-26' }}
+    timeout-minutes: 60
+    outputs:
+      failure_kind: ${{ steps.classify.outputs.failure_kind }}
     env:
       LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
       LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
@@ -167,6 +178,34 @@ jobs:
         -Dorg.gradle.jvmargs="-XX:MaxRAMPercentage=60.0 -XX:+UseParallelGC -Dkotlin.daemon.jvm.options=-XX:MaxRAMPercentage=60.0"
       ORG_GRADLE_PROJECT_org.gradle.workers.max: "2"
     steps:
+      - name: Select Xcode 26+ (iOS 26 SDK)
+        id: select_xcode
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls -d /Applications/Xcode*.app || true
+          BEST_XCODE=""
+          BEST_SDK=0
+          for app in /Applications/Xcode*.app; do
+            [ -d "$app/Contents/Developer" ] || continue
+            sdk_ver="$(DEVELOPER_DIR="$app/Contents/Developer" xcrun --sdk iphoneos --show-sdk-version 2>/dev/null || echo "0")"
+            sdk_major="${sdk_ver%%.*}"
+            echo "Found $app -> iOS SDK $sdk_ver"
+            if [[ "$sdk_major" =~ ^[0-9]+$ ]] && [ "$sdk_major" -gt "$BEST_SDK" ]; then
+              BEST_SDK="$sdk_major"
+              BEST_XCODE="$app"
+            fi
+          done
+          if [ -z "$BEST_XCODE" ] || [ "$BEST_SDK" -lt 26 ]; then
+            echo "ERROR: No Xcode with iOS 26+ SDK found (best was iOS $BEST_SDK)." >&2
+            exit 1
+          fi
+          sudo xcode-select -s "$BEST_XCODE/Contents/Developer"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          echo "Host: $(uname -m), CPUs=$(sysctl -n hw.ncpu), RAM=$(( $(sysctl -n hw.memsize) / 1024 / 1024 / 1024 ))GB"
+          df -h /
+
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -180,6 +219,21 @@ jobs:
           persist-configuration-cache: 'false'
           cache-read-only: ${{ inputs.cache-read-only }}
           cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+
+      - name: Tune Gradle memory for runner size
+        shell: bash
+        run: |
+          set -euo pipefail
+          TOTAL_MEM_GB="$(( $(sysctl -n hw.memsize) / 1024 / 1024 / 1024 ))"
+          if [ "$TOTAL_MEM_GB" -le 9 ]; then
+            echo "Compact ${TOTAL_MEM_GB}GB runner detected; configuring 5500m G1GC heap for Kotlin/Native linking."
+            echo 'GRADLE_OPTS=-Dorg.gradle.jvmargs="-Xmx5500m -XX:MaxMetaspaceSize=768m -XX:+UseG1GC -XX:+G1PeriodicGCInvokesConcurrent -Dkotlin.daemon.jvm.options=-Xmx5500m"' >> "$GITHUB_ENV"
+          elif [ "$TOTAL_MEM_GB" -ge 12 ]; then
+            HEAP_GB="$(( TOTAL_MEM_GB * 65 / 100 ))"
+            if [ "$HEAP_GB" -gt 12 ]; then HEAP_GB=12; fi
+            echo "${TOTAL_MEM_GB}GB runner detected; configuring ${HEAP_GB}g ParallelGC heap."
+            echo "GRADLE_OPTS=-Dorg.gradle.jvmargs=\"-Xmx${HEAP_GB}g -XX:MaxMetaspaceSize=1536m -XX:+UseParallelGC -Dkotlin.daemon.jvm.options=-Xmx${HEAP_GB}g\"" >> "$GITHUB_ENV"
+          fi
 
       - name: Fingerprint Kotlin Native toolchain
         id: native-toolchain
@@ -219,7 +273,13 @@ jobs:
           test -n "$LYPRIO_BASE_URL" || { echo "LYPRIO_BASE_URL is required for tester releases" >&2; exit 1; }
           test -n "$LYPRIO_HMAC_KEY" || { echo "LYPRIO_HMAC_KEY is required for tester releases" >&2; exit 1; }
 
+      - name: Stamp build watermark
+        if: inputs.upload-artifact && inputs.staging-release-tag == ''
+        shell: bash
+        run: python3 scripts/write_build_watermark.py
+
       - name: Compile iOS release framework
+        id: compile_framework
         env:
           CONFIGURATION: Release
           ORG_GRADLE_PROJECT_metrolist.verifyPackaging: ${{ inputs.run-verification }}
@@ -228,12 +288,25 @@ jobs:
         run: ./gradlew :shared:linkReleaseFrameworkIosArm64 --no-configuration-cache
 
       - name: Build iOS IPA
+        id: build_ipa
         env:
           ORG_GRADLE_PROJECT_metrolist.verifyPackaging: ${{ inputs.run-verification }}
           LYPRIO_BASE_URL: ${{ secrets.LYPRIO_BASE_URL }}
           LYPRIO_HMAC_KEY: ${{ secrets.LYPRIO_HMAC_KEY }}
         run: |
           ./scripts/build_ios.sh --ipa
+          ls -lh dist/Metrolist.ipa
+
+      - name: Classify failure type
+        id: classify
+        if: failure()
+        shell: bash
+        run: |
+          if [ "${{ steps.compile_framework.outcome }}" = "failure" ] || [ "${{ steps.build_ipa.outcome }}" = "failure" ]; then
+            echo "failure_kind=code" >> "$GITHUB_OUTPUT"
+          else
+            echo "failure_kind=infra" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Upload iOS debug symbols to Sentry
         if: inputs.upload-sentry
@@ -280,7 +353,7 @@ jobs:
           name: ${{ inputs.artifact-name }}
           path: dist/Metrolist.ipa
           if-no-files-found: error
-          retention-days: 4
+          retention-days: 14
 
       - name: Upload iOS IPA to staging release
         if: inputs.staging-release-tag != ''
