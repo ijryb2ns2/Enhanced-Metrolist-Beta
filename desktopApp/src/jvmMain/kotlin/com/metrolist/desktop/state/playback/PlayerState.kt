@@ -51,6 +51,7 @@ import com.metrolist.shared.generated.resources.playback_error_track_not_found
 import com.metrolist.shared.generated.resources.playback_error_track_unavailable
 import com.metrolist.shared.generated.resources.playback_error_unable_to_play_link
 import com.metrolist.shared.generated.resources.sponsorblock_skipped
+import com.metrolist.shared.generated.resources.sponsorblock_skipped_music_offtopic
 import com.metrolist.shared.model.AlbumTiny
 import com.metrolist.shared.model.ArtistTiny
 import com.metrolist.shared.model.MUSIC_VIDEO_TYPE_LIVE
@@ -1349,13 +1350,23 @@ object PlayerState {
                 duration = player.duration,
                 isPlaying = player.isPlaying,
                 enabled = snapshotFlow { Settings.shared.sponsorBlockEnabled },
+                musicOfftopicEnabled = snapshotFlow { Settings.shared.sponsorBlockMusicOfftopicEnabled },
                 canSeek = {
-                    Settings.shared.sponsorBlockEnabled && !castManager.state.value.isConnected &&
+                    (Settings.shared.sponsorBlockEnabled || Settings.shared.sponsorBlockMusicOfftopicEnabled) &&
+                        !castManager.state.value.isConnected &&
                         !isListenTogetherGuest() && !deviceConnect.isFollowing
                 },
                 seekTo = { seekToPosition(it, userAction = false) },
                 onSkipped = {
-                    scope.launch { AppState.snackbarHostState.showSnackbar(getString(Res.string.sponsorblock_skipped)) }
+                    scope.launch {
+                        val msg =
+                            if (player.currentSong.value?.isPodcast == true) {
+                                Res.string.sponsorblock_skipped
+                            } else {
+                                Res.string.sponsorblock_skipped_music_offtopic
+                            }
+                        AppState.snackbarHostState.showSnackbar(getString(msg))
+                    }
                 },
             )
         }

@@ -1,5 +1,10 @@
 package com.metrolist.shared.playback
 
+import com.metrolist.shared.model.SongItem
+import com.metrolist.shared.model.canSwitchToAudioTrack
+import com.metrolist.shared.model.isLive
+import com.metrolist.shared.model.isLiveType
+
 internal fun iosPlaybackSampleIntervalMs(uiObserving: Boolean): Long = if (uiObserving) 100L else 1_000L
 
 internal fun nextIosPlaybackBoundaryMs(
@@ -28,12 +33,44 @@ internal const val AUTOMIX_DEFAULT_MIN_START_BUFFER_MS = 3_500L
 internal const val AUTOMIX_DEFAULT_STALL_GRACE_MS = 1_800L
 internal const val AUTOMIX_DEFAULT_FORCED_START_REMAINING_MS = 2_500L
 internal const val AUTOMIX_LOOKAHEAD_WARM_DELAY_MS = 1_500L
+internal const val AUTO_AUDIO_SWITCH_TIMEOUT_MS = 2_500L
 internal const val IOS_PENDING_SEEK_TIMEOUT_MS = 2_500L
 private const val AUTOMIX_RANGE_START_TOLERANCE_MS = 250L
 private const val CROSSFADE_PRE_RESOLVE_MIN_POS_MS = 3_000L
 private const val CROSSFADE_PRE_RESOLVE_TAIL_MS = 45_000L
 private const val STANDARD_PRE_RESOLVE_MIN_POS_MS = 15_000L
 private const val STANDARD_PRE_RESOLVE_TAIL_MS = 30_000L
+
+internal fun shouldAutoSwitchVideoToAudio(
+    song: SongItem,
+    preferAudioOverVideo: Boolean,
+    isVideoModeActive: Boolean,
+    isVideoModeTarget: Boolean,
+    guestLocked: Boolean,
+    inListenTogether: Boolean,
+    isRemoteFollowing: Boolean,
+    startPositionMs: Long? = null,
+): Boolean =
+    preferAudioOverVideo &&
+        !isVideoModeActive &&
+        !isVideoModeTarget &&
+        !guestLocked &&
+        !inListenTogether &&
+        !isRemoteFollowing &&
+        (startPositionMs == null || startPositionMs <= 0L) &&
+        song.canSwitchToAudioTrack &&
+        !song.isLive &&
+        !isLiveType(song.musicVideoType)
+
+internal fun SongItem.withAudioSwitchContextFrom(source: SongItem): SongItem =
+    copy(
+        queueSourceTitle = source.queueSourceTitle ?: queueSourceTitle,
+        playlistSetVideoId = source.playlistSetVideoId,
+        playlistAddedOrder = source.playlistAddedOrder,
+        playlistLocalMappingId = source.playlistLocalMappingId,
+        playlistOccurrenceId = source.playlistOccurrenceId,
+        originalQueueItemId = source.originalQueueItemId ?: source.id,
+    )
 
 internal fun shouldStartPreResolvingNextTrack(
     positionMs: Long,

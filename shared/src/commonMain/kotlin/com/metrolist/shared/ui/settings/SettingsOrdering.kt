@@ -80,6 +80,7 @@ internal fun List<SettingsGroupRegistration>.prioritized(page: SettingsPageId): 
                         "seekDuration",
                         "playbackSpeed",
                         "sponsorBlockEnabled",
+                        "sponsorBlockMusicOfftopicEnabled",
                         "skipSilence",
                         "skipSilenceInstant",
                         "autoSkipOnError",
@@ -94,6 +95,7 @@ internal fun List<SettingsGroupRegistration>.prioritized(page: SettingsPageId): 
                     listOf(
                         "autoLoadMore",
                         "audioQueueExcludeVideos",
+                        "preferAudioOverVideoTrack",
                         "classicRecommendations",
                         "autoDownloadOnLike",
                         "autoDownloadSavedCollections",

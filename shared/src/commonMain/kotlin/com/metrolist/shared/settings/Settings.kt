@@ -204,6 +204,7 @@ import com.metrolist.shared.constants.PlaylistEditLockKey
 import com.metrolist.shared.constants.PlaylistPickerSortDirectionKey
 import com.metrolist.shared.constants.PlaylistPickerSortKey
 import com.metrolist.shared.constants.PlaylistSongSortingsKey
+import com.metrolist.shared.constants.PreferAudioOverVideoTrackKey
 import com.metrolist.shared.constants.PreferWordSyncedLyricsKey
 import com.metrolist.shared.constants.PromptContinuePlaybackKey
 import com.metrolist.shared.constants.QueuedYouTubeHistoryJsonKey
@@ -238,6 +239,7 @@ import com.metrolist.shared.constants.SongShareLinkKey
 import com.metrolist.shared.constants.SpeedDialArtworkRefreshTimesKey
 import com.metrolist.shared.constants.SpeedDialSurprisePinnedKey
 import com.metrolist.shared.constants.SponsorBlockEnabledKey
+import com.metrolist.shared.constants.SponsorBlockMusicOfftopicEnabledKey
 import com.metrolist.shared.constants.SupportPromptDismissedKey
 import com.metrolist.shared.constants.SupportPromptLaunchThresholdKey
 import com.metrolist.shared.constants.SupportPromptLaunchesKey
@@ -558,6 +560,7 @@ class Settings(
     var autoMixEffect by preference(AutoMixEffectKey, "NONE")
     var autoMixOverridesJson by preference(AutoMixOverridesJsonKey, "")
     var sponsorBlockEnabled by preference(SponsorBlockEnabledKey, false)
+    var sponsorBlockMusicOfftopicEnabled by preference(SponsorBlockMusicOfftopicEnabledKey, false)
     var skipSilence by preference(false)
     var skipSilenceInstant by preference(false)
     var keepPausedOnSongChange by preference(KeepPausedOnSongChangeKey, false)
@@ -699,6 +702,7 @@ class Settings(
     var aiAssistantShowNavTab by preference(AiAssistantShowNavTabKey, true)
     var aiAssistantUseAppleModel by preference(AiAssistantUseAppleModelKey, true)
     var audioQueueExcludeVideos by preference(AudioQueueExcludeVideosKey, true)
+    var preferAudioOverVideoTrack by preference(PreferAudioOverVideoTrackKey, true)
     var speedDialArtworkRefreshTimes by blobPreference(SpeedDialArtworkRefreshTimesKey)
     var speedDialSurprisePinned by preference(SpeedDialSurprisePinnedKey, false)
 

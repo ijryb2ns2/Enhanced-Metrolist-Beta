@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 
 suspend fun observeSponsorBlockSkipping(
     currentSong: StateFlow<SongItem?>,
@@ -17,15 +18,18 @@ suspend fun observeSponsorBlockSkipping(
     seekTo: (Long) -> Unit,
     onSkipped: () -> Unit,
     client: SponsorBlockClient = SponsorBlockClient.shared,
+    musicOfftopicEnabled: Flow<Boolean> = flowOf(false),
 ) {
-    combine(currentSong, enabled) { song, active -> song to active }
-        .distinctUntilChanged()
-        .collectLatest { (song, active) ->
-            val segments = client.segments(song, active)
+    combine(currentSong, enabled, musicOfftopicEnabled) { song, podcastsActive, musicActive ->
+        Triple(song, podcastsActive, musicActive)
+    }.distinctUntilChanged()
+        .collectLatest { (song, podcastsActive, musicActive) ->
+            val segments = client.segments(song, podcastsEnabled = podcastsActive, musicOfftopicEnabled = musicActive)
             if (segments.isEmpty()) return@collectLatest
             var pendingTarget: Long? = null
             combine(currentPosition, isPlaying) { position, playing -> position to playing }.collect { (position, playing) ->
-                if (currentSong.value != song || !canSkipPodcastSegments(currentSong.value, active)) return@collect
+                val liveSong = currentSong.value
+                if (liveSong != song || activeSponsorBlockCategories(liveSong, podcastsActive, musicActive).isEmpty()) return@collect
                 val target = segments.skipTarget(position, duration.value)
                 if (target == null) pendingTarget = null
                 if (playing && canSeek() && target != null && target != pendingTarget) {

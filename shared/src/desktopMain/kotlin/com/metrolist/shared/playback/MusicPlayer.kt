@@ -23,7 +23,7 @@ import com.metrolist.shared.playback.ffmpeg.isAudioOutputUnavailable
 import com.metrolist.shared.playback.playbackFailureCategoryFromSabr
 import com.metrolist.shared.playback.sponsorblock.SponsorBlockClient
 import com.metrolist.shared.playback.sponsorblock.SponsorBlockSegment
-import com.metrolist.shared.playback.sponsorblock.canSkipPodcastSegments
+import com.metrolist.shared.playback.sponsorblock.activeSponsorBlockCategories
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.state.GlobalYouTube
 import com.metrolist.shared.state.GlobalYouTubeRepository
@@ -272,19 +272,23 @@ class MusicPlayer(
         }
 
         scope.launch {
-            combine(currentSong, snapshotFlow { settings.sponsorBlockEnabled }) { song, enabled -> song to enabled }
-                .collectLatest { (song, enabled) ->
-                    val segments =
-                        if (canSkipPodcastSegments(song, enabled)) {
-                            SponsorBlockClient.shared.segments(song, enabled)
-                        } else {
-                            emptyList()
-                        }
-                    synchronized(playerLock) {
-                        sponsorBlockSampling = song?.id to segments
-                        sampleChanges.trySend(Unit)
+            combine(
+                currentSong,
+                snapshotFlow { settings.sponsorBlockEnabled to settings.sponsorBlockMusicOfftopicEnabled },
+            ) { song, flags ->
+                Triple(song, flags.first, flags.second)
+            }.collectLatest { (song, podcastsEnabled, musicOfftopicEnabled) ->
+                val segments =
+                    if (activeSponsorBlockCategories(song, podcastsEnabled, musicOfftopicEnabled).isNotEmpty()) {
+                        SponsorBlockClient.shared.segments(song, podcastsEnabled, musicOfftopicEnabled)
+                    } else {
+                        emptyList()
                     }
+                synchronized(playerLock) {
+                    sponsorBlockSampling = song?.id to segments
+                    sampleChanges.trySend(Unit)
                 }
+            }
         }
         scope.launch {
             var lastPlaying = false

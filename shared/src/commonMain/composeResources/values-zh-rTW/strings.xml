@@ -590,7 +590,10 @@
     <string name="metroeq_frequency_value">%1$s 赫茲</string>
     <string name="sponsorblock_podcasts">SponsorBlock（播客）</string>
     <string name="sponsorblock_podcasts_description">僅在播客單集中略過贊助、自我推廣及互動請求片段。 (https://sponsor.ajay.app)</string>
+    <string name="sponsorblock_music_offtopic">SponsorBlock（MV 非音樂片段）</string>
+    <string name="sponsorblock_music_offtopic_description">使用 music_offtopic 類別自動略過 MV 與歌曲中的非音樂片頭、片尾、劇情與空白段落。 (https://sponsor.ajay.app)</string>
     <string name="sponsorblock_skipped">已略過推廣片段</string>
+    <string name="sponsorblock_skipped_music_offtopic">已略過非音樂片段</string>
     <string name="episode_played">已播放</string>
     <string name="lastfm_service_error">暫時無法登入 Last.fm。請稍後再試。</string>
     <string name="settings_appearance_overview">主題、字型與播放器外觀</string>
@@ -895,6 +898,8 @@
     <string name="ai_assistant_plays_count">播放 %1$d 次</string>
     <string name="audio_queue_exclude_videos">純音訊自動佇列排除影片版</string>
     <string name="audio_queue_exclude_videos_desc">當你選擇純音訊版歌曲播放時，自動載入的電台與相關待播佇列不會混入 MV 或影片版（選播影片版時不受影響）</string>
+    <string name="prefer_audio_over_video_track">純聽歌時自動切換為官方純音源</string>
+    <string name="prefer_audio_over_video_track_desc">在純音訊播放模式下，自動將 MV 替換為對應的官方純音源版，避免片頭雜音與歌詞不同步</string>
     <string name="lyrics_stage">歌詞舞台</string>
     <string name="lyrics_stage_desc">開啟歌詞時，以大字逐字點亮的方式顯示在整個播放器上</string>
     <string name="lyrics_stage_motion_background">動態封面背景</string>

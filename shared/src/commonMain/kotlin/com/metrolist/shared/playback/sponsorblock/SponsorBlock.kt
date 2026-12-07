@@ -3,6 +3,7 @@ package com.metrolist.shared.playback.sponsorblock
 import com.metrolist.shared.deviceconnect.DeviceCrypto
 import com.metrolist.shared.model.MusicVideoType
 import com.metrolist.shared.model.SongItem
+import com.metrolist.shared.model.isLive
 import com.metrolist.shared.model.parseMusicVideoType
 import com.metrolist.shared.network.ExpectedHttpFailureStatusCodes
 import com.metrolist.shared.network.createHttpClient
@@ -27,13 +28,35 @@ import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 internal val sponsorBlockCategories = setOf("sponsor", "selfpromo", "interaction")
+internal val sponsorBlockMusicCategories = setOf("music_offtopic")
+
+private fun isEligibleSponsorBlockSong(song: SongItem?): Boolean =
+    song != null && !song.isLocal && !song.isUploaded && !song.id.startsWith("local_") && !song.isLive
 
 internal fun canSkipPodcastSegments(
     song: SongItem?,
     enabled: Boolean,
 ): Boolean =
-    enabled && song != null && !song.isLocal && !song.isUploaded && !song.id.startsWith("local_") &&
-        parseMusicVideoType(song.musicVideoType) == MusicVideoType.PODCAST_EPISODE
+    enabled && isEligibleSponsorBlockSong(song) &&
+        parseMusicVideoType(song?.musicVideoType) == MusicVideoType.PODCAST_EPISODE
+
+internal fun canSkipMusicOfftopicSegments(
+    song: SongItem?,
+    enabled: Boolean,
+): Boolean =
+    enabled && isEligibleSponsorBlockSong(song) &&
+        parseMusicVideoType(song?.musicVideoType) != MusicVideoType.PODCAST_EPISODE
+
+internal fun activeSponsorBlockCategories(
+    song: SongItem?,
+    podcastsEnabled: Boolean,
+    musicOfftopicEnabled: Boolean,
+): Set<String> =
+    when {
+        canSkipPodcastSegments(song, podcastsEnabled) -> sponsorBlockCategories
+        canSkipMusicOfftopicSegments(song, musicOfftopicEnabled) -> sponsorBlockMusicCategories
+        else -> emptySet()
+    }
 
 internal data class SponsorBlockSegment(
     val startMs: Long,
@@ -43,7 +66,9 @@ internal data class SponsorBlockSegment(
 internal fun parseSponsorBlockSegments(
     body: String,
     videoId: String,
+    allowedCategories: Set<String> = sponsorBlockCategories,
 ): List<SponsorBlockSegment> {
+    if (allowedCategories.isEmpty()) return emptyList()
     val videos = Json.parseToJsonElement(body) as? JsonArray ?: return emptyList()
     val video = videos.filterIsInstance<JsonObject>().firstOrNull { (it["videoID"] as? JsonPrimitive)?.contentOrNull == videoId }
     val segments = video?.get("segments") as? JsonArray ?: return emptyList()
@@ -51,7 +76,7 @@ internal fun parseSponsorBlockSegments(
         segments
             .mapNotNull { element ->
                 val segment = element as? JsonObject ?: return@mapNotNull null
-                if ((segment["category"] as? JsonPrimitive)?.contentOrNull !in sponsorBlockCategories ||
+                if ((segment["category"] as? JsonPrimitive)?.contentOrNull !in allowedCategories ||
                     (segment["actionType"] as? JsonPrimitive)?.contentOrNull != "skip"
                 ) {
                     return@mapNotNull null
@@ -85,25 +110,38 @@ internal fun List<SponsorBlockSegment>.skipTarget(
 class SponsorBlockClient internal constructor(
     private val httpClient: HttpClient,
 ) {
+    private data class CacheKey(
+        val videoId: String,
+        val categories: Set<String>,
+    )
+
     private data class CachedSegments(
         val segments: List<SponsorBlockSegment>,
         val fetchedAt: TimeMark,
     )
 
-    private val cache = mutableMapOf<String, CachedSegments>()
+    private val cache = mutableMapOf<CacheKey, CachedSegments>()
     private val mutex = Mutex()
 
     internal suspend fun segments(
         song: SongItem?,
         enabled: Boolean,
+    ): List<SponsorBlockSegment> = segments(song, podcastsEnabled = enabled, musicOfftopicEnabled = false)
+
+    internal suspend fun segments(
+        song: SongItem?,
+        podcastsEnabled: Boolean,
+        musicOfftopicEnabled: Boolean,
     ): List<SponsorBlockSegment> {
-        if (!canSkipPodcastSegments(song, enabled)) return emptyList()
+        val categories = activeSponsorBlockCategories(song, podcastsEnabled, musicOfftopicEnabled)
+        if (categories.isEmpty()) return emptyList()
         val videoId = requireNotNull(song).id
+        val cacheKey = CacheKey(videoId, categories)
         return mutex.withLock {
-            cache[videoId]?.let {
+            cache[cacheKey]?.let {
                 val lifetime = if (it.segments.isEmpty()) 5.minutes else 1.hours
                 if (it.fetchedAt.elapsedNow() < lifetime) return@withLock it.segments
-                cache.remove(videoId)
+                cache.remove(cacheKey)
             }
             val segments =
                 try {
@@ -114,18 +152,22 @@ class SponsorBlockClient internal constructor(
                     val response =
                         httpClient.get("https://sponsor.ajay.app/api/skipSegments/$prefix") {
                             attributes.put(ExpectedHttpFailureStatusCodes, setOf(HttpStatusCode.NotFound.value))
-                            sponsorBlockCategories.forEach { parameter("category", it) }
+                            categories.forEach { parameter("category", it) }
                             parameter("actionType", "skip")
                             timeout { requestTimeoutMillis = 5_000 }
                         }
-                    if (response.status == HttpStatusCode.OK) parseSponsorBlockSegments(response.bodyAsText(), videoId) else emptyList()
+                    if (response.status == HttpStatusCode.OK) {
+                        parseSponsorBlockSegments(response.bodyAsText(), videoId, categories)
+                    } else {
+                        emptyList()
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
                     emptyList()
                 }
             if (cache.size >= 64) cache.remove(cache.keys.first())
-            cache[videoId] = CachedSegments(segments, TimeSource.Monotonic.markNow())
+            cache[cacheKey] = CachedSegments(segments, TimeSource.Monotonic.markNow())
             segments
         }
     }

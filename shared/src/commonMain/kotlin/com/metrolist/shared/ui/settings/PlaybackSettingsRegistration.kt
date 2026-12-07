@@ -102,14 +102,18 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                 settings.audioQuality = it
                 host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
             }
-            if (host.platform != SettingsPlatform.IOS) {
-                switch(
-                    id = "sponsorBlockEnabled",
-                    title = stringResource(Res.string.sponsorblock_podcasts),
-                    description = stringResource(Res.string.sponsorblock_podcasts_description),
-                    checked = settings.sponsorBlockEnabled,
-                ) { settings.sponsorBlockEnabled = it }
-            }
+            switch(
+                id = "sponsorBlockEnabled",
+                title = stringResource(Res.string.sponsorblock_podcasts),
+                description = stringResource(Res.string.sponsorblock_podcasts_description),
+                checked = settings.sponsorBlockEnabled,
+            ) { settings.sponsorBlockEnabled = it }
+            switch(
+                id = "sponsorBlockMusicOfftopicEnabled",
+                title = stringResource(Res.string.sponsorblock_music_offtopic),
+                description = stringResource(Res.string.sponsorblock_music_offtopic_description),
+                checked = settings.sponsorBlockMusicOfftopicEnabled,
+            ) { settings.sponsorBlockMusicOfftopicEnabled = it }
             switch(
                 id = "skipSilence",
                 title = stringResource(Res.string.skip_silence),
@@ -513,6 +517,14 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                 description = stringResource(Res.string.audio_queue_exclude_videos_desc),
                 checked = settings.audioQueueExcludeVideos,
             ) { settings.audioQueueExcludeVideos = it }
+            if (host.platform == SettingsPlatform.IOS) {
+                switch(
+                    id = "preferAudioOverVideoTrack",
+                    title = stringResource(Res.string.prefer_audio_over_video_track),
+                    description = stringResource(Res.string.prefer_audio_over_video_track_desc),
+                    checked = settings.preferAudioOverVideoTrack,
+                ) { settings.preferAudioOverVideoTrack = it }
+            }
             switch(
                 id = "classicRecommendations",
                 title = stringResource(Res.string.classic_recommendations),

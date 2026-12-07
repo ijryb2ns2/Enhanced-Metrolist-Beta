@@ -173,6 +173,19 @@ class MusicQueue {
         return previous
     }
 
+    fun replaceAt(
+        index: Int,
+        expectedSongId: String,
+        song: SongItem,
+    ): SongItem? {
+        val entry = displayedEntries.getOrNull(index) ?: return null
+        if (entry.song.id != expectedSongId) return null
+        val previous = entry.song
+        entry.song = song
+        publishItems()
+        return previous
+    }
+
     fun skipTo(index: Int): SongItem? {
         val song = _items.value.getOrNull(index) ?: return null
         _currentIndex.value = index
