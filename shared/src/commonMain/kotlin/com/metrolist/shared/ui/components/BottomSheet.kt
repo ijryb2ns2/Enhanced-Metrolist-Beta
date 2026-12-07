@@ -480,7 +480,9 @@ class BottomSheetState(
     private var onDismissComplete: (() -> Unit)? = null
     internal var isDragging by mutableStateOf(false)
 
-    val isSettledExpanded by derivedStateOf { value == expandedBound && !isDragging && !animatable.isRunning }
+    val isSettledExpanded by derivedStateOf {
+        abs(value.value - expandedBound.value) <= 0.5f && !isDragging && !animatable.isRunning
+    }
 
     internal val acceptsInput by derivedStateOf { bottomSheetAcceptsInput(targetAnchor, isSettledExpanded, isDragging) }
 

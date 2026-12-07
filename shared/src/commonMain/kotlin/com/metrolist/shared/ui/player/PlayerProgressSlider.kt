@@ -90,6 +90,9 @@ internal fun PlayerProgressSlider(
     val playbackSpeed by viewModel.playbackSpeed.collectWhilePlayerActive(positionActive)
     val interpolationSpeed = if (isCasting) 1f else playbackSpeed
     val isPlaybackLoading by viewModel.isPlaybackLoading.collectWhilePlayerActive(positionActive)
+    val isAutoMixTransitioning by
+        LocalPlayerSession.current?.isAutoMixTransitioning?.collectAsState()
+            ?: remember { mutableStateOf(false) }
     val isProgressAnimating = active && isPlaying && !isPlaybackLoading && !isLive
     val latestPosition by rememberUpdatedState(currentPosition)
     val latestSpeed by rememberUpdatedState(interpolationSpeed)
@@ -101,17 +104,25 @@ internal fun PlayerProgressSlider(
             duration,
             interpolationSpeed,
             isProgressAnimating,
+            isAutoMixTransitioning,
             currentPosition.takeUnless { isProgressAnimating },
         ) {
-            value = currentPosition
+            val seededPosition =
+                (positionMs ?: viewModel.currentPositionMs().takeIf { positionActive && !isCasting } ?: currentPosition)
+                    .coerceAtLeast(0L)
+            value = seededPosition
             if (isProgressAnimating) {
-                var sampledPosition = currentPosition
+                var lastFlowSample = currentPosition
+                var sampledPosition = seededPosition
                 var sampleFrameNanos = 0L
                 while (true) {
                     withFrameNanos { frameNanos ->
                         val newSample = latestPosition
-                        if (newSample != sampledPosition || sampleFrameNanos == 0L) {
-                            sampledPosition = newSample
+                        if (newSample != lastFlowSample || sampleFrameNanos == 0L) {
+                            if (newSample != lastFlowSample) {
+                                lastFlowSample = newSample
+                                sampledPosition = newSample
+                            }
                             sampleFrameNanos = frameNanos
                         }
                         value =

@@ -27,7 +27,13 @@ internal const val AUTOMIX_DEFAULT_PRE_CUE_LEAD_MS = 20_000L
 internal const val AUTOMIX_DEFAULT_MIN_START_BUFFER_MS = 3_500L
 internal const val AUTOMIX_DEFAULT_STALL_GRACE_MS = 1_800L
 internal const val AUTOMIX_DEFAULT_FORCED_START_REMAINING_MS = 2_500L
+internal const val IOS_PENDING_SEEK_TIMEOUT_MS = 2_500L
 private const val AUTOMIX_RANGE_START_TOLERANCE_MS = 250L
+
+internal fun isPendingSeekTimedOut(
+    elapsedMs: Long,
+    timeoutMs: Long = IOS_PENDING_SEEK_TIMEOUT_MS,
+): Boolean = elapsedMs >= timeoutMs.coerceAtLeast(1L)
 
 internal fun shouldPreCueIncomingAutoMix(
     positionMs: Long,

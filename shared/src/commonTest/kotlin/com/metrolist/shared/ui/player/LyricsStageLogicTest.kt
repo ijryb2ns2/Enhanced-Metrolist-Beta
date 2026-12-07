@@ -197,4 +197,76 @@ class LyricsStageLogicTest {
         assertEquals(1.50f, quantizeLyricsBlurPx(1.60f))
         assertEquals(3.00f, quantizeLyricsBlurPx(2.85f))
     }
+
+    @Test
+    fun shouldShowStageLyricsLoadingKeepsSpinnerDuringRetryAndReconnect() {
+        assertTrue(shouldShowStageLyricsLoading(true, false, false, false, false))
+        assertTrue(shouldShowStageLyricsLoading(true, false, false, false, true))
+        assertTrue(shouldShowStageLyricsLoading(false, true, false, false, false))
+        assertTrue(shouldShowStageLyricsLoading(false, false, true, false, false))
+        assertTrue(shouldShowStageLyricsLoading(false, false, false, true, false))
+        // Existing lyrics stay visible while track buffers/reconnects.
+        assertFalse(shouldShowStageLyricsLoading(false, true, true, true, true))
+        // Truly settled empty track displays not-found + retry without collapsing the stage.
+        assertFalse(shouldShowStageLyricsLoading(false, false, false, false, false))
+    }
+
+    @Test
+    fun buildAndResolveSplitLyricsRowsNeverSticksOnDotsForUnsortedOrOverlappingLines() {
+        val entries =
+            listOf(
+                LyricsEntry(time = 18_000L, text = "Later duet line", endTime = 22_000L),
+                LyricsEntry(time = 8_000L, text = "First opening line", endTime = 11_000L),
+                LyricsEntry(time = 12_000L, text = "Second verse line", endTime = 15_000L),
+            )
+        val rows = buildSplitLyricsRows(entries, hasTiming = true)
+        val lineRows = rows.filterIsInstance<SplitLyricsRow.Line>()
+        assertEquals(listOf(8_000L, 12_000L, 18_000L), lineRows.map { it.entry.time })
+        // Intro dots appear before 8_000ms.
+        assertEquals(-1, resolveSplitRowAtPosition(rows, lineRows, posMs = 3_000L).first)
+        // At 9_500ms, active line must be the 8_000ms opening line, not stuck on intro dots.
+        assertEquals(0, resolveSplitRowAtPosition(rows, lineRows, posMs = 9_500L).first)
+        // At 13_000ms, advances smoothly to the 12_000ms line without early break.
+        assertEquals(1, resolveSplitRowAtPosition(rows, lineRows, posMs = 13_000L).first)
+        // Genuine instrumental break (>3s gap: 15_000..18_000) shows dots when no line is singing.
+        assertEquals(2, resolveSplitRowAtPosition(rows, lineRows, posMs = 19_000L).first)
+    }
+
+    @Test
+    fun resolveSplitRowPrefersActiveSingingLineOverOverlappingDotsRow() {
+        val line0 =
+            SplitLyricsRow.Line(
+                key = "l0",
+                entry = LyricsEntry(time = 10_000L, text = "Holding note", endTime = 16_000L),
+                lineIndex = 0,
+                endMs = 16_000L,
+                hasRealWordTiming = true,
+                backgroundLine = null,
+            )
+        val overlapDots =
+            SplitLyricsRow.Dots(
+                key = "dots",
+                gapStartMs = 12_000L,
+                gapEndMs = 18_000L,
+                isIntro = false,
+                beforeLineIndex = 1,
+            )
+        val line1 =
+            SplitLyricsRow.Line(
+                key = "l1",
+                entry = LyricsEntry(time = 18_500L, text = "Next phrase", endTime = 22_000L),
+                lineIndex = 1,
+                endMs = 22_000L,
+                hasRealWordTiming = true,
+                backgroundLine = null,
+            )
+        val rows = listOf(line0, overlapDots, line1)
+        val lineRows = listOf(line0, line1)
+        // Still singing at 14_000ms -> stays on line 0 instead of sticking on dots.
+        assertEquals(0, resolveSplitRowAtPosition(rows, lineRows, posMs = 14_000L).first)
+        // Truly in instrumental break at 17_000ms -> shows dots before line 1.
+        val gap = resolveSplitRowAtPosition(rows, lineRows, posMs = 17_000L)
+        assertEquals(-1, gap.first)
+        assertEquals(1, gap.second)
+    }
 }

@@ -1267,8 +1267,9 @@ fun PlayerScreen(
     val shouldFetchLyrics = playerContentState.isActive && (uiState.isLyricsVisible || uiState.isSubtitleActive)
     val shouldLoadLyrics = shouldFetchLyrics || (playerContentState.isActive && (Settings.shared.showLyricsOnPlayer || canvasMinimalUi))
 
+    val authoritativeSong = uiState.currentSong ?: currentSong
     LaunchedEffect(
-        currentSong?.id,
+        authoritativeSong?.id,
         shouldLoadLyrics,
         shouldFetchLyrics,
         Settings.shared.lyricsProviderOrder,
@@ -1276,8 +1277,8 @@ fun PlayerScreen(
         Settings.shared.lyricsYoutubeCaptionsEnabled,
         Settings.shared.preferWordSyncedLyrics,
     ) {
-        if (shouldLoadLyrics && currentSong != null) {
-            viewModel.loadLyrics(currentSong)
+        if (shouldLoadLyrics && authoritativeSong != null) {
+            viewModel.loadLyrics(authoritativeSong)
         }
     }
 
@@ -1468,17 +1469,9 @@ fun PlayerScreen(
                 derivedStateOf { !useLandscapeLayout && queueSheetState.progress > 0.2f }
             }
             val landscapeQueueVisible = useLandscapeLayout && !queueSheetState.isCollapsed && !queueSheetState.isDismissed
-            // Tracks without lyrics used to park the player on a ghost page (artwork column plus an
-            // empty lyrics panel). Once the fetch settles empty, collapse the lyrics panel so the
-            // switch lands on the backdrop layout instead.
-            LaunchedEffect(uiState.isLyricsVisible, uiState.isLyricsLoading, uiState.lyrics.isEmpty(), currentSong?.id) {
-                if (uiState.isLyricsVisible && !uiState.isLyricsLoading && uiState.lyrics.isEmpty()) {
-                    delay(1200)
-                    if (uiState.isLyricsVisible && !uiState.isLyricsLoading && uiState.lyrics.isEmpty()) {
-                        viewModel.setLyricsVisible(false)
-                    }
-                }
-            }
+            // Keep the expanded lyrics stage open while a track reloads/retries or when lyrics are
+            // unavailable so the user can wait or retry in place instead of being ejected back to
+            // the collapsed player view.
             val controlsBesideArtwork = useLandscapeLayout && !useTabletLayout && !landscapeQueueVisible
             val playerMenuActions =
                 if (!isTv) {
@@ -1958,19 +1951,31 @@ fun PlayerScreen(
                             val renderStageCover =
                                 stageCanvasLayer != null && canvasLayers.shouldRender(stageCanvasLayer, playerContentState)
                             val stageCoverReady = renderStageCover && stageCanvasLayer?.key in canvasLayers.ready
+                            val stageSong = uiState.currentSong ?: currentSong
+                            val stageDisplaySong =
+                                if (stageSong != null && stageSong.id != displaySong?.id) {
+                                    stageSong
+                                } else {
+                                    displaySong ?: stageSong
+                                }
+                            val stageDuration =
+                                uiState.duration.takeIf { it > 0L }
+                                    ?: stageSong?.duration?.takeIf { it > 0L }
+                                    ?: duration
                             Box(Modifier.fillMaxSize()) {
                                 LyricsStageScreen(
                                     viewModel = viewModel,
                                     lyrics = uiState.lyrics,
-                                    backdropUrl = currentSong?.displayThumbnail,
+                                    backdropUrl = stageSong?.displayThumbnail ?: currentSong?.displayThumbnail,
                                     timingOffsetMs = uiState.lyricsOffsetMs,
                                     isLoading = uiState.isLyricsLoading,
                                     isPlaying = isPlaying,
-                                    duration = duration,
-                                    songId = currentSong?.id,
+                                    duration = stageDuration,
+                                    songId = stageSong?.id,
                                     isLive = uiState.isLive,
                                     isCasting = castState.isConnected,
                                     isBuffering = castState.isBuffering,
+                                    isReconnecting = isReconnecting,
                                     canControlPlayback = !isListenTogetherGuest,
                                     accentColor = MaterialTheme.colorScheme.primary,
                                     playPauseFocusRequester = playPauseFocusRequester,
@@ -1988,7 +1993,7 @@ fun PlayerScreen(
                                     videoModeActive = isVideoModeActive,
                                     onOpenQueue = { viewModel.setQueueVisible(true, keepLyricsVisible = true) },
                                     onNavigateToArtist = onNavigateToArtist,
-                                    displaySong = displaySong,
+                                    displaySong = stageDisplaySong,
                                     crossfadeNextArtworkUrl = crossfadeNextArtworkUrl,
                                     artworkCrossfadeProgress = artworkCrossfadeProgress,
                                     onOpenCast = openCastDialog,

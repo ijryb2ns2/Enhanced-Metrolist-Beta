@@ -258,9 +258,44 @@ class MusicPlayer internal constructor(
     private var loadedRanges = emptyList<Pair<Long, Long>>()
     private var uiObserving = false
     private var isPositionSeekPending = false
+    private var positionSeekPendingMark: TimeSource.Monotonic.ValueTimeMark? = null
+    private var reloadSeekPendingMark: TimeSource.Monotonic.ValueTimeMark? = null
     private var volumeObservation: IosKeyValueObservation? = null
     private var stopAfterSongFade = false
     internal val sleepTimerProgress = MutableSharedFlow<Pair<Long, Long>>(replay = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    private fun beginPositionSeek() {
+        isPositionSeekPending = true
+        positionSeekPendingMark = TimeSource.Monotonic.markNow()
+    }
+
+    private fun clearPositionSeek() {
+        isPositionSeekPending = false
+        positionSeekPendingMark = null
+    }
+
+    private fun beginReloadSeek() {
+        isResourceReloadSeekPending = true
+        reloadSeekPendingMark = TimeSource.Monotonic.markNow()
+    }
+
+    private fun clearReloadSeek() {
+        isResourceReloadSeekPending = false
+        reloadSeekPendingMark = null
+    }
+
+    private fun expireStalePendingSeeks() {
+        val posMark = positionSeekPendingMark
+        if (isPositionSeekPending && posMark != null && isPendingSeekTimedOut(posMark.elapsedNow().inWholeMilliseconds)) {
+            Logger.w("IosMusicPlayer", "Cleared stale pending position seek after timeout")
+            clearPositionSeek()
+        }
+        val reloadMark = reloadSeekPendingMark
+        if (isResourceReloadSeekPending && reloadMark != null && isPendingSeekTimedOut(reloadMark.elapsedNow().inWholeMilliseconds)) {
+            Logger.w("IosMusicPlayer", "Cleared stale pending reload seek after timeout")
+            clearReloadSeek()
+        }
+    }
 
     internal fun setUiObserving(observing: Boolean) {
         uiObserving = observing
@@ -276,6 +311,7 @@ class MusicPlayer internal constructor(
     internal fun currentPositionMs(): Long = nativePositionMs().coerceAtMost(_duration.value.takeIf { it > 0L } ?: Long.MAX_VALUE)
 
     private fun nativePositionMs(): Long {
+        expireStalePendingSeeks()
         if (isResourceReloadSeekPending || isPositionSeekPending || player.currentItem == null) {
             return _currentPosition.value
         }
@@ -670,6 +706,7 @@ class MusicPlayer internal constructor(
                                 }
                         }
                         _bufferedPosition.value = loadedPlaybackBufferEndMs(currentMs, durationMs, loadedRanges)
+                        expireStalePendingSeeks()
                         if (currentSec != null && !isResourceReloadSeekPending && !isPositionSeekPending) {
                             // The dual-deck AutoMix audition is pure listening: the visible position,
                             // lyrics, progress bar and play history stay frozen where the user left
@@ -901,7 +938,8 @@ class MusicPlayer internal constructor(
             silenceMapPlaybackInstanceId = null
             silenceIntervals = emptyList()
             resourceReloadGeneration++
-            isResourceReloadSeekPending = false
+            clearReloadSeek()
+            clearPositionSeek()
             resourceReloadFallback = null
             if (reusablePrepared != null) {
                 reusablePrepared.closeObservations()
@@ -937,7 +975,8 @@ class MusicPlayer internal constructor(
                 }
             }
             cleanupItemObservers()
-            isResourceReloadSeekPending = false
+            clearReloadSeek()
+            clearPositionSeek()
         }
         readinessFlow.value = PlaybackReadiness.BUFFERING
         _currentPlaybackResource.value = resource
@@ -988,16 +1027,20 @@ class MusicPlayer internal constructor(
             player.automaticallyWaitsToMinimizeStalling = true
             playerItem.preferredForwardBufferDuration = 0.0
             preparedPlayback = null
-            val generation = resourceReloadGeneration
-            isPositionSeekPending = true
-            player.seekToTime(
-                CMTimeMakeWithSeconds(0.0, 600),
-                toleranceBefore = CMTimeMakeWithSeconds(0.0, 600),
-                toleranceAfter = CMTimeMakeWithSeconds(0.0, 600),
-            ) {
-                if (generation == resourceReloadGeneration) {
-                    isPositionSeekPending = false
-                    sampleChanges.trySend(Unit)
+            if (positionMs <= 0L) {
+                val generation = resourceReloadGeneration
+                beginPositionSeek()
+                player.seekToTime(
+                    CMTimeMakeWithSeconds(0.0, 600),
+                    toleranceBefore = CMTimeMakeWithSeconds(0.0, 600),
+                    toleranceAfter = CMTimeMakeWithSeconds(0.0, 600),
+                ) {
+                    scope.launch(Dispatchers.Main.immediate) {
+                        if (generation == resourceReloadGeneration) {
+                            clearPositionSeek()
+                            sampleChanges.trySend(Unit)
+                        }
+                    }
                 }
             }
         } else {
@@ -1061,19 +1104,22 @@ class MusicPlayer internal constructor(
         if (preservePlaybackInstance || positionMs > 0L) {
             val generation = ++resourceReloadGeneration
             val instanceId = playbackInstanceId
+            clearPositionSeek()
             if (positionMs > 0L) {
-                isResourceReloadSeekPending = true
+                beginReloadSeek()
                 player.pause()
                 val targetTime = CMTimeMakeWithSeconds(positionMs.toDouble() / 1000.0, 600)
                 val zeroCMTime = CMTimeMakeWithSeconds(0.0, 600)
                 player.seekToTime(targetTime, toleranceBefore = zeroCMTime, toleranceAfter = zeroCMTime) {
-                    if (generation == resourceReloadGeneration) {
-                        isResourceReloadSeekPending = false
-                        sampleChanges.trySend(Unit)
-                        if (wantsPlayback && playbackInstanceId == instanceId && audioProcessingReady) {
-                            configureAudioSession()
-                            player.play()
-                            if (_playbackSpeed.value != 1f) player.rate = _playbackSpeed.value
+                    scope.launch(Dispatchers.Main.immediate) {
+                        if (generation == resourceReloadGeneration) {
+                            clearReloadSeek()
+                            sampleChanges.trySend(Unit)
+                            if (wantsPlayback && playbackInstanceId == instanceId && audioProcessingReady) {
+                                configureAudioSession()
+                                player.play()
+                                if (_playbackSpeed.value != 1f) player.rate = _playbackSpeed.value
+                            }
                         }
                     }
                 }
@@ -1226,7 +1272,8 @@ class MusicPlayer internal constructor(
                         activeAutoMixPlan = null
                         activePitchAvailability.value = prepared.pitchAvailability
                         resourceReloadGeneration++
-                        isResourceReloadSeekPending = false
+                        clearReloadSeek()
+                        clearPositionSeek()
                         resourceReloadFallback = null
                         _currentPosition.value = targetMs
                         _currentPlaybackResource.value = resource
@@ -1386,7 +1433,8 @@ class MusicPlayer internal constructor(
         silenceMapPlaybackInstanceId = null
         silenceIntervals = emptyList()
         resourceReloadGeneration++
-        isResourceReloadSeekPending = false
+        clearReloadSeek()
+        clearPositionSeek()
         resourceReloadFallback = null
         finishPlaybackReporting()
         cleanupItemObservers()
@@ -1415,7 +1463,7 @@ class MusicPlayer internal constructor(
         val resumeAfterReloadSeek = isResourceReloadSeekPending && wantsPlayback
         val seekGeneration = ++resourceReloadGeneration
         val seekPlaybackInstanceId = playbackInstanceId
-        isResourceReloadSeekPending = false
+        clearReloadSeek()
         didEmitEof = false
         pendingEofPlaybackInstanceId = null
         playbackReporter.onSeek(
@@ -1424,7 +1472,7 @@ class MusicPlayer internal constructor(
             toPositionMs = position,
             continuePlaying = wantsPlayback,
         )
-        isPositionSeekPending = true
+        beginPositionSeek()
         val seconds = position.toDouble() / 1000.0
         val targetTime = CMTimeMakeWithSeconds(seconds, 600)
         val zeroCMTime = CMTimeMakeWithSeconds(0.0, 600)
@@ -1433,15 +1481,17 @@ class MusicPlayer internal constructor(
             toleranceBefore = zeroCMTime,
             toleranceAfter = zeroCMTime,
         ) { _ ->
-            if (seekGeneration == resourceReloadGeneration && seekPlaybackInstanceId == playbackInstanceId) {
-                isPositionSeekPending = false
-                sampleChanges.trySend(Unit)
-                if (resumeAfterReloadSeek && wantsPlayback) {
-                    configureAudioSession()
-                    player.play()
-                }
-                if (wantsPlayback && _playbackSpeed.value != 1f) {
-                    player.rate = _playbackSpeed.value
+            scope.launch(Dispatchers.Main.immediate) {
+                if (seekGeneration == resourceReloadGeneration && seekPlaybackInstanceId == playbackInstanceId) {
+                    clearPositionSeek()
+                    sampleChanges.trySend(Unit)
+                    if (resumeAfterReloadSeek && wantsPlayback) {
+                        configureAudioSession()
+                        player.play()
+                    }
+                    if (wantsPlayback && _playbackSpeed.value != 1f) {
+                        player.rate = _playbackSpeed.value
+                    }
                 }
             }
         }
@@ -1860,10 +1910,10 @@ class MusicPlayer internal constructor(
 
         val seekGeneration = ++resourceReloadGeneration
         val seekPlaybackInstanceId = playbackInstanceId
-        isResourceReloadSeekPending = false
+        clearReloadSeek()
         didEmitEof = false
         pendingEofPlaybackInstanceId = null
-        isPositionSeekPending = true
+        beginPositionSeek()
         val targetTime = CMTimeMakeWithSeconds(leadInMs.toDouble() / 1000.0, 600)
         val zeroCMTime = CMTimeMakeWithSeconds(0.0, 600)
         configureAudioSession()
@@ -1879,7 +1929,7 @@ class MusicPlayer internal constructor(
         fun launchIfBothCued() {
             if (!deckAReady || !deckBReady) return
             if (seekGeneration != resourceReloadGeneration || seekPlaybackInstanceId != playbackInstanceId) return
-            isPositionSeekPending = false
+            clearPositionSeek()
             if (isAutoMixPreviewActive && preparedPlayback === prepared) {
                 previewIncomingCued = true
                 _autoMixPreviewProgress.value = 0f
@@ -2412,15 +2462,26 @@ class MusicPlayer internal constructor(
                 (CMTimeGetSeconds(prepared.item.duration).takeIf { it.isFinite() && it > 0.0 }?.times(1000))?.toLong() ?: 0L,
             )
         _bufferedPosition.value = _duration.value
+        loadedRangesDirty = true
         publishedDurationMs = -1L
         didEmitEof = false
         pendingEofPlaybackInstanceId = null
         _loadError.value = null
         wasPlayingBeforeInterruption = false
+        silenceAnalysisJob?.cancel()
+        silenceAnalysisJob = null
+        silenceMapSongId = null
+        silenceMapPlaybackInstanceId = null
+        silenceIntervals = emptyList()
+        lastSilenceSkipEndMs = 0L
+        invalidateAutoMixPlanCache()
+        _autoMixWindow.value = null
         resourceReloadGeneration++
-        isResourceReloadSeekPending = false
+        clearReloadSeek()
+        clearPositionSeek()
         resourceReloadFallback = null
         observePlayerItem(prepared.item)
+        updatePlaybackObservation()
         val needsStart =
             !incomingWasPlaying ||
                 (
@@ -2433,6 +2494,7 @@ class MusicPlayer internal constructor(
             if (_playbackSpeed.value != 1f) player.rate = _playbackSpeed.value
         }
         _isPlaying.value = wantsPlayback
+        sampleChanges.trySend(Unit)
         startSilenceAnalysis(transitionedSong, prepared.resource)
         applyPlaybackVolume()
         loadNowPlayingArtwork(transitionedSong)
@@ -2506,11 +2568,13 @@ class MusicPlayer internal constructor(
         val target = CMTimeMakeWithSeconds(silence.endMs.toDouble() / 1000.0, 600)
         val zero = CMTimeMakeWithSeconds(0.0, 600)
         val generation = ++resourceReloadGeneration
-        isPositionSeekPending = true
+        beginPositionSeek()
         player.seekToTime(target, toleranceBefore = zero, toleranceAfter = zero) {
-            if (generation == resourceReloadGeneration) {
-                isPositionSeekPending = false
-                sampleChanges.trySend(Unit)
+            scope.launch(Dispatchers.Main.immediate) {
+                if (generation == resourceReloadGeneration) {
+                    clearPositionSeek()
+                    sampleChanges.trySend(Unit)
+                }
             }
         }
         _currentPosition.value = silence.endMs
@@ -2640,7 +2704,8 @@ class MusicPlayer internal constructor(
         silenceAnalysisJob?.cancel()
         silenceAnalysisJob = null
         resourceReloadGeneration++
-        isResourceReloadSeekPending = false
+        clearReloadSeek()
+        clearPositionSeek()
         resourceReloadFallback = null
         finishPlaybackReporting()
         cleanupItemObservers()
@@ -2687,23 +2752,26 @@ class MusicPlayer internal constructor(
         pendingEofPlaybackInstanceId = null
         val instanceId = playbackInstanceId
         val generation = ++resourceReloadGeneration
+        clearPositionSeek()
         if (positionMs > 0L) {
-            isResourceReloadSeekPending = true
+            beginReloadSeek()
             val targetTime = CMTimeMakeWithSeconds(positionMs.toDouble() / 1000.0, 600)
             val zeroCMTime = CMTimeMakeWithSeconds(0.0, 600)
             player.seekToTime(targetTime, toleranceBefore = zeroCMTime, toleranceAfter = zeroCMTime) {
-                if (generation == resourceReloadGeneration) {
-                    isResourceReloadSeekPending = false
-                    sampleChanges.trySend(Unit)
-                    if (wantsPlayback && playbackInstanceId == instanceId) {
-                        configureAudioSession()
-                        player.play()
-                        if (_playbackSpeed.value != 1f) player.rate = _playbackSpeed.value
+                scope.launch(Dispatchers.Main.immediate) {
+                    if (generation == resourceReloadGeneration) {
+                        clearReloadSeek()
+                        sampleChanges.trySend(Unit)
+                        if (wantsPlayback && playbackInstanceId == instanceId) {
+                            configureAudioSession()
+                            player.play()
+                            if (_playbackSpeed.value != 1f) player.rate = _playbackSpeed.value
+                        }
                     }
                 }
             }
         } else {
-            isResourceReloadSeekPending = false
+            clearReloadSeek()
             if (wantsPlayback) {
                 configureAudioSession()
                 player.play()
@@ -2813,6 +2881,8 @@ class MusicPlayer internal constructor(
                     .take(4)
                     .joinToString(prefix = "playback-failed", separator = "") { " ${it.domain}:${it.code}" }
             readinessFlow.value = PlaybackReadiness.FAILED
+            clearReloadSeek()
+            clearPositionSeek()
             cancelPreparedPlayback()
             player.pause()
             wantsPlayback = false
@@ -3350,7 +3420,7 @@ class MusicPlayer internal constructor(
     private fun cleanupItemObservers() {
         playbackObservation?.close()
         playbackObservation = null
-        isPositionSeekPending = false
+        clearPositionSeek()
         loadedRangesDirty = true
         loadedRanges = emptyList()
         itemStateObserverTokens.forEach { NSNotificationCenter.defaultCenter.removeObserver(it) }

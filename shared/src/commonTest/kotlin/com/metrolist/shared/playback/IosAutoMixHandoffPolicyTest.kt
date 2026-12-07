@@ -83,4 +83,12 @@ class IosAutoMixHandoffPolicyTest {
         // Near EOF (<= 2.5s left), keep already-audible incoming deck alive instead of restarting from 0:00.
         assertFalse(shouldAbortStalledCrossfade(stallElapsedMs = 3_000L, remainingOutgoingMs = 2_000L))
     }
+
+    @Test
+    fun isPendingSeekTimedOutPreventsIndefinitePositionFreeze() {
+        assertFalse(isPendingSeekTimedOut(elapsedMs = 0L))
+        assertFalse(isPendingSeekTimedOut(elapsedMs = IOS_PENDING_SEEK_TIMEOUT_MS - 1L))
+        assertTrue(isPendingSeekTimedOut(elapsedMs = IOS_PENDING_SEEK_TIMEOUT_MS))
+        assertTrue(isPendingSeekTimedOut(elapsedMs = IOS_PENDING_SEEK_TIMEOUT_MS + 1_000L))
+    }
 }

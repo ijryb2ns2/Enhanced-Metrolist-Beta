@@ -157,6 +157,7 @@ import com.metrolist.shared.generated.resources.queue
 import com.metrolist.shared.generated.resources.repeat_mode_all
 import com.metrolist.shared.generated.resources.repeat_mode_off
 import com.metrolist.shared.generated.resources.repeat_mode_one
+import com.metrolist.shared.generated.resources.retry
 import com.metrolist.shared.generated.resources.settings
 import com.metrolist.shared.generated.resources.shuffle
 import com.metrolist.shared.generated.resources.skip_back_15
@@ -275,6 +276,14 @@ internal fun isStagePositionSeekJump(
         currentMs - previousMs > STAGE_SEEK_FORWARD_SNAP_MS
 }
 
+internal fun shouldShowStageLyricsLoading(
+    isLoading: Boolean,
+    isPlaybackLoading: Boolean,
+    isReconnecting: Boolean,
+    isBuffering: Boolean,
+    hasLyrics: Boolean,
+): Boolean = isLoading || (!hasLyrics && (isPlaybackLoading || isReconnecting || isBuffering))
+
 /**
  * Full-screen lyric stage: the current line fills the screen as a stack of large words that
  * light up one by one, with a small cover and auto-hiding controls.
@@ -297,6 +306,7 @@ internal fun LyricsStageScreen(
     onClose: () -> Unit,
     onHideLyrics: () -> Unit,
     onShowPlayerMenu: () -> Unit,
+    isReconnecting: Boolean = false,
     onToggleVideo: (() -> Unit)? = null,
     videoModeActive: Boolean = false,
     onOpenQueue: () -> Unit = {},
@@ -367,10 +377,17 @@ internal fun LyricsStageScreen(
     // paused - keeps track switches and seeks to 0:00 immediate without settling.
     val positionActive = LocalPlayerPositionActive.current
     val stagePositionMs = remember(trackKey) { mutableLongStateOf(viewModel.currentPositionMs().coerceAtLeast(0L)) }
-    LaunchedEffect(trackKey, isPlaying, isBuffering, isCasting, positionActive) {
-        if (!positionActive) return@LaunchedEffect
+    LaunchedEffect(trackKey, songId, isPlaying, isBuffering, isCasting, positionActive, lyrics.isNotEmpty()) {
         val initial = viewModel.currentPositionMs().coerceAtLeast(0L)
         stagePositionMs.longValue = initial
+        if (!positionActive) {
+            // Stay synchronized with low-frequency player emissions even if sheet settle flags flicker
+            // (e.g. mid-drag near the floating vocal slider or after a resize).
+            viewModel.currentPosition.collect {
+                stagePositionMs.longValue = viewModel.currentPositionMs().coerceAtLeast(0L)
+            }
+            return@LaunchedEffect
+        }
         if (isPlaying && !isBuffering && !isCasting) {
             // 60Hz keeps Apple Music word-wipe sweeps and elastic dot progress smooth while
             // derivedStateOf isolates line-level recompositions to actual line changes.
@@ -390,9 +407,27 @@ internal fun LyricsStageScreen(
                         stagePositionMs.longValue = viewModel.currentPositionMs().coerceAtLeast(0L)
                     }
                 }
+                var lastPolled = initial
                 while (true) {
                     delay(STAGE_PAUSED_POSITION_POLL_MS)
-                    stagePositionMs.longValue = viewModel.currentPositionMs().coerceAtLeast(0L)
+                    val live = viewModel.currentPositionMs().coerceAtLeast(0L)
+                    stagePositionMs.longValue = live
+                    // Self-heal if native playback is actively advancing while isPlaying/isBuffering
+                    // briefly lags behind (e.g. post-AutoMix recovery or Karaoke audio reconfiguration).
+                    if (!isCasting && live - lastPolled in 1L..STAGE_SEEK_FORWARD_SNAP_MS) {
+                        var published = live
+                        repeat(6) {
+                            withFrameNanos { }
+                            val framePos = viewModel.currentPositionMs().coerceAtLeast(0L)
+                            if (shouldPublishStagePosition(published, framePos)) {
+                                published = framePos
+                                stagePositionMs.longValue = framePos
+                            }
+                        }
+                        lastPolled = published
+                    } else {
+                        lastPolled = live
+                    }
                 }
             }
         }
@@ -732,21 +767,45 @@ internal fun LyricsStageScreen(
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
+                        val showPortraitLoading =
+                            shouldShowStageLyricsLoading(
+                                isLoading = isLoading,
+                                isPlaybackLoading = isPlaybackLoading,
+                                isReconnecting = isReconnecting,
+                                isBuffering = isBuffering,
+                                hasLyrics = lyrics.isNotEmpty(),
+                            )
                         when {
-                            isLoading -> {
+                            showPortraitLoading -> {
                                 LoadingIndicator(color = stageTextColor)
                             }
 
                             lyrics.isEmpty() -> {
-                                Text(
-                                    text = stringResource(Res.string.lyrics_not_found),
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = stageTextColor.copy(alpha = 0.7f),
-                                )
+                                val retrySong = displaySong ?: stageUiState.currentSong
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(Res.string.lyrics_not_found),
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = stageTextColor.copy(alpha = 0.7f),
+                                    )
+                                    if (retrySong != null) {
+                                        StagePillButton(
+                                            label = stringResource(Res.string.retry),
+                                            onClick = { viewModel.loadLyrics(retrySong, skipCache = true) },
+                                            height = 38.dp,
+                                        )
+                                    }
+                                }
                             }
 
                             else -> {
-                                val firstSingableTime = remember(lyrics) { lyrics.firstOrNull(::stageIsSingable)?.time ?: 0L }
+                                val firstSingableTime =
+                                    remember(lyrics) {
+                                        lyrics.asSequence().filter(::stageIsSingable).minOfOrNull { it.time } ?: 0L
+                                    }
                                 val inIntro =
                                     firstSingableTime >= STAGE_INTRO_DOTS_MIN_MS &&
                                         positionState.value < firstSingableTime
@@ -1280,20 +1339,41 @@ internal fun LyricsStageScreen(
                                                 },
                                         contentAlignment = Alignment.CenterStart,
                                     ) {
+                                        val showSplitLoading =
+                                            shouldShowStageLyricsLoading(
+                                                isLoading = isLoading,
+                                                isPlaybackLoading = isPlaybackLoading,
+                                                isReconnecting = isReconnecting,
+                                                isBuffering = isBuffering,
+                                                hasLyrics = lyrics.isNotEmpty(),
+                                            )
                                         when {
-                                            isLoading -> {
+                                            showSplitLoading -> {
                                                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                                     LoadingIndicator(color = Color.White)
                                                 }
                                             }
 
                                             lyrics.isEmpty() -> {
+                                                val retrySong = displaySong ?: stageUiState.currentSong
                                                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                                    Text(
-                                                        text = stringResource(Res.string.lyrics_not_found),
-                                                        style = MaterialTheme.typography.titleLarge,
-                                                        color = Color.White.copy(alpha = 0.7f),
-                                                    )
+                                                    Column(
+                                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                                                    ) {
+                                                        Text(
+                                                            text = stringResource(Res.string.lyrics_not_found),
+                                                            style = MaterialTheme.typography.titleLarge,
+                                                            color = Color.White.copy(alpha = 0.7f),
+                                                        )
+                                                        if (retrySong != null) {
+                                                            StagePillButton(
+                                                                label = stringResource(Res.string.retry),
+                                                                onClick = { viewModel.loadLyrics(retrySong, skipCache = true) },
+                                                                height = 38.dp,
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                             }
 
@@ -1493,9 +1573,9 @@ internal fun buildSplitLyricsRows(
 ): List<SplitLyricsRow> {
     val merged = mergeBackgroundLyricsEntries(lyrics)
     val singable =
-        merged.filter { entry ->
-            !entry.isBackground && entry.text.isNotBlank()
-        }
+        merged
+            .filter { entry -> !entry.isBackground && entry.text.isNotBlank() }
+            .let { list -> if (hasTiming) list.sortedBy(LyricsEntry::time) else list }
     if (singable.isEmpty()) return emptyList()
     return buildList {
         val first = singable.first()
@@ -1513,20 +1593,27 @@ internal fun buildSplitLyricsRows(
         var lastEndMs: Long? = null
         singable.forEachIndexed { idx, entry ->
             val next = singable.getOrNull(idx + 1)
+            val computedEndMs = LyricsUtils.getLineEndTime(entry, next, LyricsUtils.FINAL_DYNAMIC_LINE_DURATION_MS)
             val endMs =
-                entry.endTime?.takeIf { it > entry.time }
-                    ?: LyricsUtils.getLineEndTime(entry, next, LyricsUtils.FINAL_DYNAMIC_LINE_DURATION_MS)
+                maxOf(
+                    entry.endTime?.takeIf { it > entry.time } ?: 0L,
+                    computedEndMs,
+                ).coerceAtLeast(entry.time + 1L)
             val prevEnd = lastEndMs
             if (hasTiming && prevEnd != null && entry.time - prevEnd >= STAGE_INTERLUDE_DOTS_MIN_MS) {
-                add(
-                    SplitLyricsRow.Dots(
-                        key = "gap_dots_$idx",
-                        gapStartMs = prevEnd + 250L,
-                        gapEndMs = (entry.time - 200L).coerceAtLeast(prevEnd + 300L),
-                        isIntro = false,
-                        beforeLineIndex = idx,
-                    ),
-                )
+                val gapStartMs = prevEnd + 250L
+                val gapEndMs = (entry.time - 200L).coerceAtLeast(prevEnd + 300L)
+                if (gapEndMs - gapStartMs >= 500L) {
+                    add(
+                        SplitLyricsRow.Dots(
+                            key = "gap_dots_$idx",
+                            gapStartMs = gapStartMs,
+                            gapEndMs = gapEndMs,
+                            isIntro = false,
+                            beforeLineIndex = idx,
+                        ),
+                    )
+                }
             }
             val realWords =
                 entry.words
@@ -1556,6 +1643,17 @@ internal fun resolveSplitRowAtPosition(
     lineRows: List<SplitLyricsRow.Line>,
     posMs: Long,
 ): Triple<Int, Int, Int> {
+    if (lineRows.isEmpty()) return Triple(-1, 0, 0)
+    // Prefer an actively singing line over any overlapping instrumental-dots gap so duet or
+    // slightly overlapping word-synced karaoke entries can never trap the highlight on dots.
+    val activeLine =
+        lineRows.lastOrNull { line ->
+            posMs >= line.entry.time && posMs < line.endMs
+        }
+    if (activeLine != null) {
+        val rowIndex = rows.indexOfFirst { it is SplitLyricsRow.Line && it.lineIndex == activeLine.lineIndex }.coerceAtLeast(0)
+        return Triple(activeLine.lineIndex, activeLine.lineIndex, rowIndex)
+    }
     val activeDotIndex =
         rows.indexOfFirst { row ->
             row is SplitLyricsRow.Dots && posMs >= row.gapStartMs && posMs < row.gapEndMs
@@ -1564,13 +1662,17 @@ internal fun resolveSplitRowAtPosition(
         val dot = rows[activeDotIndex] as SplitLyricsRow.Dots
         return Triple(-1, dot.beforeLineIndex, activeDotIndex)
     }
-    val firstStart = lineRows.first().entry.time
+    val firstStart = lineRows.minOf { it.entry.time }
     if (posMs < firstStart) {
         return Triple(-1, 0, 0)
     }
-    var current = 0
-    for (i in lineRows.indices) {
-        if (lineRows[i].entry.time <= posMs) current = i else break
+    var current = lineRows.first().lineIndex
+    var currentTime = Long.MIN_VALUE
+    for (line in lineRows) {
+        if (line.entry.time <= posMs && line.entry.time >= currentTime) {
+            current = line.lineIndex
+            currentTime = line.entry.time
+        }
     }
     val rowIndex = rows.indexOfFirst { it is SplitLyricsRow.Line && it.lineIndex == current }.coerceAtLeast(0)
     return Triple(current, current, rowIndex)
@@ -1660,8 +1762,9 @@ private fun StageSplitLyrics(
         val topPad = (maxHeight * 0.14f).coerceIn(28.dp, 110.dp)
         val topAnchorPx = with(density) { (maxHeight * 0.10f).roundToPx() }
         val bottomPad = (maxHeight * 0.62f).coerceAtLeast(180.dp)
-        LaunchedEffect(songId, lyricsStructureKey) {
-            if (rows.isNotEmpty()) {
+        val hasViewportHeight = maxHeight > 0.dp
+        LaunchedEffect(songId, lyricsStructureKey, hasViewportHeight, topAnchorPx) {
+            if (rows.isNotEmpty() && hasViewportHeight) {
                 val initialRow = scrollTargetRowIndex.coerceIn(0, rows.lastIndex)
                 manualScrolling = false
                 scrollShifter.suppress(0L)

@@ -336,7 +336,12 @@ class PlayerViewModel(
                     rawLyrics = if (isNewSong) prefetched?.rawLyrics else _uiState.value.rawLyrics,
                     rawLyricsProvider = if (isNewSong) prefetched?.rawProvider else _uiState.value.rawLyricsProvider,
                     lyricsUserSelected = if (isNewSong) prefetched?.isUserSelected == true else _uiState.value.lyricsUserSelected,
-                    isLyricsLoading = if (isNewSong) false else _uiState.value.isLyricsLoading,
+                    isLyricsLoading =
+                        if (isNewSong) {
+                            song != null && prefetched == null && _uiState.value.isLyricsVisible
+                        } else {
+                            _uiState.value.isLyricsLoading
+                        },
                     lyricsProvider = if (isNewSong) prefetched?.providerLabel else _uiState.value.lyricsProvider,
                     lyricsQueryTitle = if (isNewSong) null else _uiState.value.lyricsQueryTitle,
                     lyricsQueryArtist = if (isNewSong) null else _uiState.value.lyricsQueryArtist,
