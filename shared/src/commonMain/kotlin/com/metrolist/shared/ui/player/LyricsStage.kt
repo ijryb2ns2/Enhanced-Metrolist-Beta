@@ -76,6 +76,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -136,6 +137,7 @@ import com.metrolist.shared.generated.resources.lyrics
 import com.metrolist.shared.generated.resources.lyrics_not_found
 import com.metrolist.shared.generated.resources.lyrics_show_translations
 import com.metrolist.shared.generated.resources.lyrics_stage_style
+import com.metrolist.shared.generated.resources.mixing
 import com.metrolist.shared.generated.resources.more
 import com.metrolist.shared.generated.resources.next
 import com.metrolist.shared.generated.resources.ok
@@ -185,7 +187,9 @@ import com.metrolist.shared.ui.utils.fadingEdge
 import com.metrolist.shared.ui.utils.supportsNativeBlur
 import com.metrolist.shared.utils.formatDuration
 import com.metrolist.shared.viewmodels.PlayerViewModel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -194,6 +198,9 @@ import kotlin.random.Random
 
 private const val STAGE_PAUSED_POSITION_POLL_MS = 250L
 private const val STAGE_POSITION_PUBLISH_INTERVAL_MS = 16L
+private const val STAGE_BACKWARD_JUMP_THRESHOLD_MS = 80L
+private const val STAGE_SEEK_BACKWARD_SNAP_MS = 500L
+private const val STAGE_SEEK_FORWARD_SNAP_MS = 2_000L
 private const val STAGE_INTRO_DOTS_MIN_MS = 1_500L
 private const val STAGE_INTERLUDE_DOTS_MIN_MS = 4_000L
 private const val STAGE_MANUAL_SCROLL_RESUME_MS = 3_500L
@@ -202,6 +209,24 @@ private const val STAGE_HIGHLIGHT_LOOK_AHEAD_MS = 100L
 private const val STAGE_STAGGER_DELAY_RATIO = 0.11f
 private const val STAGE_GAP_SPRING_WINDOW_MS = 2_500L
 private const val STAGE_UNLIT_WORD_ALPHA = 0.36f
+
+internal fun shouldPublishStagePosition(
+    publishedMs: Long,
+    liveMs: Long,
+): Boolean {
+    if (liveMs == 0L && publishedMs > 0L) return true
+    if (liveMs < publishedMs - STAGE_BACKWARD_JUMP_THRESHOLD_MS) return true
+    return liveMs - publishedMs >= STAGE_POSITION_PUBLISH_INTERVAL_MS
+}
+
+internal fun isStagePositionSeekJump(
+    previousMs: Long,
+    currentMs: Long,
+): Boolean {
+    if (currentMs == 0L && previousMs > 0L) return true
+    return previousMs - currentMs > STAGE_SEEK_BACKWARD_SNAP_MS ||
+        currentMs - previousMs > STAGE_SEEK_FORWARD_SNAP_MS
+}
 
 /**
  * Full-screen lyric stage: the current line fills the screen as a stack of large words that
@@ -243,35 +268,53 @@ internal fun LyricsStageScreen(
     modifier: Modifier = Modifier,
 ) {
     val isTv = LocalIsTv.current
+    val stageUiState by viewModel.uiState.collectWhilePlayerActive()
+    val playerSession = LocalPlayerSession.current
+    val isAutoMixing by
+        playerSession?.isAutoMixTransitioning?.collectWhilePlayerActive() ?: remember { mutableStateOf(false) }
+    val trackKey =
+        remember(songId, stageUiState.currentQueueIndex) {
+            viewModel.currentTrackKey() ?: songId
+        }
     val isPlaybackLoading by viewModel.isPlaybackLoading.collectWhilePlayerActive()
     // Live-reader clock: the shared caption clock can settle into a passive branch after a
     // pause/resume race (stale isPlaying) and the words freeze until the next track. Reading
-    // the player every frame while it plays - and polling while paused - cannot settle.
+    // the player every frame while it plays - and syncing with currentPosition + polling while
+    // paused - keeps track switches and seeks to 0:00 immediate without settling.
     val positionActive = LocalPlayerPositionActive.current
-    val stagePositionMs = remember(songId) { mutableLongStateOf(viewModel.currentPositionMs().coerceAtLeast(0L)) }
-    LaunchedEffect(songId, isPlaying, isBuffering, isCasting, positionActive) {
+    val stagePositionMs = remember(trackKey) { mutableLongStateOf(viewModel.currentPositionMs().coerceAtLeast(0L)) }
+    LaunchedEffect(trackKey, isPlaying, isBuffering, isCasting, positionActive) {
         if (!positionActive) return@LaunchedEffect
+        val initial = viewModel.currentPositionMs().coerceAtLeast(0L)
+        stagePositionMs.longValue = initial
         if (isPlaying && !isBuffering && !isCasting) {
             // 60Hz keeps Apple Music word-wipe sweeps and elastic dot progress smooth while
             // derivedStateOf isolates line-level recompositions to actual line changes.
-            var published = stagePositionMs.longValue
+            var published = initial
             while (true) {
                 withFrameNanos { }
                 val live = viewModel.currentPositionMs().coerceAtLeast(0L)
-                if (live - published >= STAGE_POSITION_PUBLISH_INTERVAL_MS || kotlin.math.abs(live - published) > 400L) {
+                if (shouldPublishStagePosition(published, live)) {
                     published = live
                     stagePositionMs.longValue = live
                 }
             }
         } else {
-            while (true) {
-                stagePositionMs.longValue = viewModel.currentPositionMs().coerceAtLeast(0L)
-                delay(STAGE_PAUSED_POSITION_POLL_MS)
+            coroutineScope {
+                launch {
+                    viewModel.currentPosition.collect {
+                        stagePositionMs.longValue = viewModel.currentPositionMs().coerceAtLeast(0L)
+                    }
+                }
+                while (true) {
+                    delay(STAGE_PAUSED_POSITION_POLL_MS)
+                    stagePositionMs.longValue = viewModel.currentPositionMs().coerceAtLeast(0L)
+                }
             }
         }
     }
     val positionState =
-        remember(timingOffsetMs) {
+        remember(stagePositionMs, timingOffsetMs) {
             derivedStateOf { LyricsUtils.lyricsPositionForOffset(stagePositionMs.longValue, timingOffsetMs) }
         }
     var controlsVisible by remember { mutableStateOf(true) }
@@ -370,7 +413,6 @@ internal fun LyricsStageScreen(
                 maxWidth > maxHeight &&
                 maxWidth >= 600.dp &&
                 maxHeight >= 320.dp
-        val stageUiState by viewModel.uiState.collectWhilePlayerActive()
         val showTranslations = Settings.shared.lyricsShowTranslations
         val hasTranslations =
             remember(lyrics) {
@@ -645,6 +687,7 @@ internal fun LyricsStageScreen(
                     onOpenQueue = onOpenQueue,
                     onShowPlayerMenu = onShowPlayerMenu,
                     onShowAutoMixEditor = onShowAutoMixEditor,
+                    isAutoMixing = isAutoMixing,
                     onExitStage = onHideLyrics,
                 )
             }
@@ -842,7 +885,31 @@ internal fun LyricsStageScreen(
                                         color = splitText.copy(alpha = 0.8f),
                                     )
                                     Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                                        if (Settings.shared.audioQuality == "HIGH") {
+                                        if (isAutoMixing) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                modifier =
+                                                    Modifier
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .background(splitText.copy(alpha = 0.22f))
+                                                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = MetrolistIcons.Outlined.AutoAwesome,
+                                                    contentDescription = null,
+                                                    tint = splitText.copy(alpha = 0.92f),
+                                                    modifier = Modifier.size(11.dp),
+                                                )
+                                                Text(
+                                                    text = stringResource(Res.string.mixing),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    letterSpacing = 0.4.sp,
+                                                    color = splitText.copy(alpha = 0.92f),
+                                                )
+                                            }
+                                        } else if (Settings.shared.audioQuality == "HIGH") {
                                             Box(
                                                 modifier =
                                                     Modifier
@@ -936,6 +1003,15 @@ internal fun LyricsStageScreen(
                                         viewModel.setQueueVisible(!stageUiState.isQueueVisible, keepLyricsVisible = true)
                                     },
                                 )
+                                if (onShowAutoMixEditor != null && Settings.shared.autoMixEnabled) {
+                                    StageAccentCircle(
+                                        icon = MetrolistIcons.Outlined.AutoAwesome,
+                                        contentDescription = stringResource(Res.string.automix),
+                                        containerColor = Color.White.copy(alpha = if (isAutoMixing) 0.30f else 0.16f),
+                                        contentColor = Color.White,
+                                        onClick = onShowAutoMixEditor,
+                                    )
+                                }
                             }
                         }
                         // Right pane: Apple Music lyrics underneath; Queue + Autoplay overlay covers directly in place.
@@ -998,7 +1074,8 @@ internal fun LyricsStageScreen(
                                                 lyrics = lyrics,
                                                 positionState = positionState,
                                                 isPlaying = isPlaying,
-                                                songId = songId,
+                                                isPlaybackLoading = isPlaybackLoading,
+                                                songId = trackKey,
                                                 textShadow = splitShadow,
                                                 showTranslations = splitShowTranslations,
                                                 canSeek = canControlPlayback && !isLive,
@@ -1110,7 +1187,7 @@ private fun StageVolumeBar(
     }
 }
 
-private sealed interface SplitLyricsRow {
+internal sealed interface SplitLyricsRow {
     val key: String
 
     data class Dots(
@@ -1131,7 +1208,25 @@ private sealed interface SplitLyricsRow {
     ) : SplitLyricsRow
 }
 
-private fun buildSplitLyricsRows(
+internal fun splitLyricsStructureKey(rows: List<SplitLyricsRow>): List<Any?> {
+    var firstLine: SplitLyricsRow.Line? = null
+    var lastLine: SplitLyricsRow.Line? = null
+    for (row in rows) {
+        if (row is SplitLyricsRow.Line) {
+            if (firstLine == null) firstLine = row
+            lastLine = row
+        }
+    }
+    return listOf(
+        rows.size,
+        firstLine?.entry?.time,
+        firstLine?.entry?.text,
+        lastLine?.entry?.time,
+        lastLine?.entry?.text,
+    )
+}
+
+internal fun buildSplitLyricsRows(
     lyrics: List<LyricsEntry>,
     hasTiming: Boolean,
 ): List<SplitLyricsRow> {
@@ -1195,7 +1290,7 @@ private fun buildSplitLyricsRows(
     }
 }
 
-private fun resolveSplitRowAtPosition(
+internal fun resolveSplitRowAtPosition(
     rows: List<SplitLyricsRow>,
     lineRows: List<SplitLyricsRow.Line>,
     posMs: Long,
@@ -1231,6 +1326,7 @@ private fun StageSplitLyrics(
     lyrics: List<LyricsEntry>,
     positionState: State<Long>,
     isPlaying: Boolean,
+    isPlaybackLoading: Boolean,
     songId: String?,
     textShadow: Shadow?,
     showTranslations: Boolean,
@@ -1240,6 +1336,7 @@ private fun StageSplitLyrics(
     val hasTiming = remember(lyrics) { LyricsUtils.hasPlaybackTiming(lyrics) }
     val rows = remember(lyrics, hasTiming) { buildSplitLyricsRows(lyrics, hasTiming) }
     val lineRows = remember(rows) { rows.filterIsInstance<SplitLyricsRow.Line>() }
+    val lyricsStructureKey = remember(rows) { splitLyricsStructureKey(rows) }
     val linesBefore = remember(rows.size) { IntArray(rows.size + 1) { it } }
     val listState = rememberLazyListState()
     val scrollShifter = remember(songId) { LyricsScrollShifter() }
@@ -1248,9 +1345,21 @@ private fun StageSplitLyrics(
     val bodyStyle = MaterialTheme.typography.bodyLarge
     val isDragged by listState.interactionSource.collectIsDraggedAsState()
     val isPlayingNow by rememberUpdatedState(isPlaying)
+    val isPlaybackLoadingNow by rememberUpdatedState(isPlaybackLoading)
     var manualScrolling by remember(songId) { mutableStateOf(false) }
     var hasInitialSnap by remember(songId) { mutableStateOf(false) }
     var lastScrolledRowIndex by remember(songId) { mutableIntStateOf(-1) }
+    var seekSnapTick by remember(songId) { mutableIntStateOf(0) }
+    LaunchedEffect(songId, positionState) {
+        var previousPos = positionState.value
+        snapshotFlow { positionState.value }.collect { currentPos ->
+            if (isStagePositionSeekJump(previousPos, currentPos)) {
+                manualScrolling = false
+                seekSnapTick++
+            }
+            previousPos = currentPos
+        }
+    }
     LaunchedEffect(isDragged) {
         if (isDragged) {
             manualScrolling = true
@@ -1265,8 +1374,9 @@ private fun StageSplitLyrics(
             if (!hasTiming || lineRows.isEmpty()) {
                 Triple(-1, -1, 0)
             } else {
-                val lead = if (isPlayingNow) STAGE_HIGHLIGHT_LOOK_AHEAD_MS else 0L
-                resolveSplitRowAtPosition(rows, lineRows, positionState.value + lead)
+                val pos = positionState.value
+                val lead = if (isPlayingNow && !isPlaybackLoadingNow && pos > 0L) STAGE_HIGHLIGHT_LOOK_AHEAD_MS else 0L
+                resolveSplitRowAtPosition(rows, lineRows, pos + lead)
             }
         }
     }
@@ -1275,8 +1385,9 @@ private fun StageSplitLyrics(
             if (!hasTiming || lineRows.isEmpty()) {
                 0
             } else {
-                val lead = if (isPlayingNow) STAGE_SCROLL_LOOK_AHEAD_MS else 0L
-                resolveSplitRowAtPosition(rows, lineRows, positionState.value + lead).third
+                val pos = positionState.value
+                val lead = if (isPlayingNow && !isPlaybackLoadingNow && pos > 0L) STAGE_SCROLL_LOOK_AHEAD_MS else 0L
+                resolveSplitRowAtPosition(rows, lineRows, pos + lead).third
             }
         }
     }
@@ -1287,29 +1398,29 @@ private fun StageSplitLyrics(
         val topPad = (maxHeight * 0.14f).coerceIn(28.dp, 110.dp)
         val topAnchorPx = with(density) { (maxHeight * 0.10f).roundToPx() }
         val bottomPad = (maxHeight * 0.62f).coerceAtLeast(180.dp)
-        val hasRows = rows.isNotEmpty()
-        LaunchedEffect(songId, hasRows) {
-            if (hasRows) {
+        LaunchedEffect(songId, lyricsStructureKey) {
+            if (rows.isNotEmpty()) {
                 val initialRow = scrollTargetRowIndex.coerceIn(0, rows.lastIndex)
                 manualScrolling = false
                 scrollShifter.suppress(0L)
-                listState.scrollToItem(initialRow, -topAnchorPx)
+                listState.scrollToItem(initialRow, if (initialRow == 0) 0 else -topAnchorPx)
                 lastScrolledRowIndex = initialRow
                 hasInitialSnap = true
             }
         }
-        LaunchedEffect(scrollTargetRowIndex, manualScrolling, isDragged, hasTiming, hasInitialSnap, rows.size) {
+        LaunchedEffect(scrollTargetRowIndex, seekSnapTick, manualScrolling, isDragged, hasTiming, hasInitialSnap, rows.size) {
             if (!hasInitialSnap || !hasTiming || manualScrolling || isDragged || rows.isEmpty()) {
                 return@LaunchedEffect
             }
             val clamped = scrollTargetRowIndex.coerceIn(0, rows.lastIndex)
+            val anchorOffset = if (clamped == 0) 0 else topAnchorPx
             val visibleItems = listState.layoutInfo.visibleItemsInfo
             val targetInfo = visibleItems.firstOrNull { it.index == clamped }
             val previousRow = lastScrolledRowIndex
             val isFarJump = targetInfo == null || (previousRow >= 0 && abs(clamped - previousRow) > 5)
             runCatching {
                 if (targetInfo != null) {
-                    val deltaPx = (targetInfo.offset - topAnchorPx).toFloat()
+                    val deltaPx = (targetInfo.offset - anchorOffset).toFloat()
                     if (abs(deltaPx) > 1f) {
                         val scrollingDown =
                             if (previousRow >= 0 && clamped != previousRow) {
@@ -1368,7 +1479,7 @@ private fun StageSplitLyrics(
                 } else {
                     val movingDown = previousRow < 0 || clamped >= previousRow
                     scrollShifter.suppress(LYRICS_FORCED_SCROLL_MS.toLong())
-                    listState.scrollToItem(clamped, -topAnchorPx)
+                    listState.scrollToItem(clamped, if (clamped == 0) 0 else -topAnchorPx)
                     withFrameNanos { }
                     val leadPx = (if (movingDown) 1f else -1f) * (viewportHeightPx * 0.28f)
                     val rewound = listState.scrollBy(-leadPx)
@@ -1391,8 +1502,9 @@ private fun StageSplitLyrics(
                     .fillMaxSize()
                     .fadingEdge(top = 48.dp, bottom = 108.dp),
         ) {
-            itemsIndexed(rows, key = { _, row -> row.key }) { rowIndex, row ->
-                val flip = remember(row.key) { LyricsItemFlip() }
+            itemsIndexed(rows, key = { _, row -> "${songId.orEmpty()}_${row.key}" }) { rowIndex, row ->
+                val itemKey = "${songId.orEmpty()}_${row.key}"
+                val flip = remember(itemKey) { LyricsItemFlip() }
                 Box(
                     modifier =
                         Modifier
@@ -1992,6 +2104,7 @@ private fun StageControlCluster(
     onOpenQueue: () -> Unit,
     onShowPlayerMenu: () -> Unit,
     onShowAutoMixEditor: (() -> Unit)?,
+    isAutoMixing: Boolean = false,
     onExitStage: () -> Unit,
 ) {
     val onLight = LocalStageOnLight.current
@@ -2058,6 +2171,16 @@ private fun StageControlCluster(
                 iconSize = glyph,
                 onClick = onOpenQueue,
             )
+            if (onShowAutoMixEditor != null && Settings.shared.autoMixEnabled) {
+                StageCircleButton(
+                    icon = MetrolistIcons.Outlined.AutoAwesome,
+                    contentDescription = stringResource(Res.string.automix),
+                    size = circle,
+                    iconSize = glyph,
+                    active = isAutoMixing,
+                    onClick = onShowAutoMixEditor,
+                )
+            }
             StageCircleButton(
                 icon = MetrolistIcons.Default.Close,
                 contentDescription = stringResource(Res.string.close),
