@@ -371,6 +371,46 @@ internal fun LyricsStageScreen(
                 maxWidth >= 600.dp &&
                 maxHeight >= 320.dp
         val stageUiState by viewModel.uiState.collectWhilePlayerActive()
+        val showTranslations = Settings.shared.lyricsShowTranslations
+        val hasTranslations =
+            remember(lyrics) {
+                lyrics.any { !it.translatedText.isNullOrBlank() || !it.backgroundTranslatedText.isNullOrBlank() }
+            }
+        val isTranslating =
+            stageUiState.lyricsTranslationProgress.lines.isNotEmpty() ||
+                stageUiState.lyricsTranslationProgress.backgroundLines.isNotEmpty()
+        val translateButtonActive =
+            if (Settings.shared.lyricsAiTranslationEnabled) {
+                (showTranslations && hasTranslations) || isTranslating
+            } else {
+                showTranslations
+            }
+        val translationSettingsKey =
+            listOf(
+                Settings.shared.lyricsAiTranslationEnabled,
+                Settings.shared.lyricsAiProvider,
+                Settings.shared.lyricsAiTargetLanguage,
+                Settings.shared.lyricsAiTranslationMode,
+                Settings.shared.lyricsAiActivationMode,
+                Settings.shared.lyricsAiModel,
+            )
+        LaunchedEffect(songId, lyrics.isNotEmpty(), translationSettingsKey) {
+            if (lyrics.isNotEmpty()) {
+                viewModel.refreshLyricsTranslationIfSettingsChanged()
+            }
+        }
+        val onToggleTranslations: () -> Unit = {
+            if (!isTranslating) {
+                if (Settings.shared.lyricsShowTranslations && hasTranslations) {
+                    Settings.shared.lyricsShowTranslations = false
+                } else if (Settings.shared.lyricsAiTranslationEnabled && !hasTranslations && lyrics.isNotEmpty()) {
+                    Settings.shared.lyricsShowTranslations = true
+                    viewModel.setManualLyricsTranslation(true)
+                } else {
+                    Settings.shared.lyricsShowTranslations = !Settings.shared.lyricsShowTranslations
+                }
+            }
+        }
         CompositionLocalProvider(LocalStageOnLight provides false) {
             if (backdropUrl.isNullOrBlank()) {
                 AlbumColorWashBackground(colors = emptyList(), modifier = Modifier.fillMaxSize())
@@ -561,6 +601,7 @@ internal fun LyricsStageScreen(
                                 maxWidth = stageWidth,
                                 maxHeight = (stageHeight - if (inIntro) 60.dp else 24.dp).coerceAtLeast(96.dp),
                                 textShadow = textShadow,
+                                showTranslations = showTranslations,
                             )
                         }
                     }
@@ -597,6 +638,9 @@ internal fun LyricsStageScreen(
                     compact = compactControls,
                     playPauseFocusRequester = playPauseFocusRequester,
                     videoModeActive = videoModeActive,
+                    translateActive = translateButtonActive,
+                    isTranslating = isTranslating,
+                    onToggleTranslations = onToggleTranslations,
                     onToggleVideo = onToggleVideo,
                     onOpenQueue = onOpenQueue,
                     onShowPlayerMenu = onShowPlayerMenu,
@@ -917,8 +961,9 @@ internal fun LyricsStageScreen(
                                             contentDescription = stringResource(Res.string.lyrics_show_translations),
                                             size = 38.dp,
                                             iconSize = 18.dp,
-                                            active = splitShowTranslations,
-                                            onClick = { Settings.shared.lyricsShowTranslations = !splitShowTranslations },
+                                            active = translateButtonActive,
+                                            isLoading = isTranslating,
+                                            onClick = onToggleTranslations,
                                         )
                                         Spacer(modifier = Modifier.width(8.dp))
                                         StageCircleButton(
@@ -1940,6 +1985,9 @@ private fun StageControlCluster(
     compact: Boolean,
     playPauseFocusRequester: FocusRequester,
     videoModeActive: Boolean,
+    translateActive: Boolean,
+    isTranslating: Boolean,
+    onToggleTranslations: () -> Unit,
     onToggleVideo: (() -> Unit)?,
     onOpenQueue: () -> Unit,
     onShowPlayerMenu: () -> Unit,
@@ -1947,7 +1995,6 @@ private fun StageControlCluster(
     onExitStage: () -> Unit,
 ) {
     val onLight = LocalStageOnLight.current
-    val showTranslations = Settings.shared.lyricsShowTranslations
     val circle = if (compact) 40.dp else 48.dp
     val glyph = if (compact) 18.dp else 22.dp
     val playSize = if (compact) 52.dp else 62.dp
@@ -2000,8 +2047,9 @@ private fun StageControlCluster(
                 contentDescription = stringResource(Res.string.lyrics_show_translations),
                 size = circle,
                 iconSize = glyph,
-                active = showTranslations,
-                onClick = { Settings.shared.lyricsShowTranslations = !showTranslations },
+                active = translateActive,
+                isLoading = isTranslating,
+                onClick = onToggleTranslations,
             )
             StageCircleButton(
                 icon = MetrolistIcons.AutoMirrored.Rounded.QueueMusic,
@@ -2032,6 +2080,7 @@ private fun StageCircleButton(
     iconSize: Dp = 22.dp,
     active: Boolean = false,
     enabled: Boolean = true,
+    isLoading: Boolean = false,
     overlayText: String? = null,
     iconModifier: Modifier = Modifier,
 ) {
@@ -2049,15 +2098,22 @@ private fun StageCircleButton(
                     } else {
                         Color.White.copy(alpha = if (active) 0.24f else 0.10f)
                     },
-                ).clickable(enabled = enabled, onClick = onClick),
+                ).clickable(enabled = enabled && !isLoading, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            modifier = iconModifier.size(iconSize),
-            tint = resolvedTint.copy(alpha = if (enabled) 1f else 0.4f),
-        )
+        if (isLoading) {
+            LoadingIndicator(
+                color = resolvedTint,
+                modifier = Modifier.size(iconSize),
+            )
+        } else {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                modifier = iconModifier.size(iconSize),
+                tint = resolvedTint.copy(alpha = if (enabled) 1f else 0.4f),
+            )
+        }
         if (overlayText != null) {
             Text(
                 text = overlayText,

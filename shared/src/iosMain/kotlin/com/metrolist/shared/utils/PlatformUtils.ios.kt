@@ -98,15 +98,26 @@ actual fun tryOpenUrl(
     }
 }
 
-actual fun getSystemLanguage(): String =
-    (NSLocale.preferredLanguages.firstOrNull() as? String)
-        ?.substringBefore('-')
-        ?.substringBefore('_')
-        ?.takeIf { it.isNotBlank() }
-        ?: NSLocale.currentLocale.localeIdentifier
-            .substringBefore('_')
-            .substringBefore('-')
-            .takeIf { it.isNotBlank() }
+actual fun getSystemLanguage(): String {
+    val preferred = (NSLocale.preferredLanguages.firstOrNull() as? String)?.trim().orEmpty()
+    if (preferred.isNotBlank()) {
+        val normalized = preferred.replace('_', '-')
+        val lower = normalized.lowercase()
+        if (lower.startsWith("zh")) {
+            return when {
+                lower.contains("hant") || lower.endsWith("-tw") || lower.endsWith("-hk") || lower.endsWith("-mo") -> "zh-TW"
+                lower.contains("hans") || lower.endsWith("-cn") || lower.endsWith("-sg") -> "zh-CN"
+                else -> "zh"
+            }
+        }
+        val primary = normalized.substringBefore('-')
+        if (primary.isNotBlank()) return primary
+    }
+    return NSLocale.currentLocale.localeIdentifier
+        .substringBefore('_')
+        .substringBefore('-')
+        .takeIf { it.isNotBlank() }
         ?: NSLocale.systemLocale.localeIdentifier
             .substringBefore('_')
             .substringBefore('-')
+}

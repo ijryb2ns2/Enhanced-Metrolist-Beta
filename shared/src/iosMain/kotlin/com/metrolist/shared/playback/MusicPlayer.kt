@@ -3019,7 +3019,7 @@ class MusicPlayer internal constructor(
                                         val squareDeferred =
                                             source.previewImageUrl?.takeIf { squareUrl != null }?.let { url ->
                                                 async(Dispatchers.IO) {
-                                                    runCatching { preloadIosAnimatedArtworkPreviewImage(url, 1536, 1536) }.getOrNull()
+                                                    runCatching { preloadIosAnimatedArtworkPreviewImage(url, 2048, 2048) }.getOrNull()
                                                 }
                                             }
                                         val tallDeferred =
@@ -3034,7 +3034,7 @@ class MusicPlayer internal constructor(
                             }
                         val videosDeferred =
                             async {
-                                withTimeoutOrNull(18_000L) {
+                                withTimeoutOrNull(30_000L) {
                                     coroutineScope {
                                         val squareVideoDeferred =
                                             if (squareId != null && squareUrl != null) {

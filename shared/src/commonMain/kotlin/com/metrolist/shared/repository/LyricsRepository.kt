@@ -1343,6 +1343,7 @@ class LyricsRepository(
             onTranslationFailure(failure)
         }
         val detectPerLine = translationStyle != "Romanized"
+        var detectionSucceeded = false
         val needed =
             when {
                 skipLanguageDetection -> {
@@ -1356,10 +1357,17 @@ class LyricsRepository(
                                 lines = sourceLines,
                                 targetLanguage = targetLanguage,
                             )
+                    }.onSuccess {
+                        detectionSucceeded = true
                     }.getOrElse { error ->
                         if (error is CancellationException) throw error
-                        failed("detection", error)
-                        return null
+                        PlaybackEventLog.warn(
+                            PlaybackEventKind.OTHER,
+                            "Glyphmind language detection unavailable; falling back to translating all lines.",
+                            videoId = videoId,
+                            details = mapOf("errorType" to error::class.simpleName.orEmpty()),
+                        )
+                        sourceLines.map(String::isNotBlank)
                     }
                 }
 
@@ -1371,10 +1379,17 @@ class LyricsRepository(
                                     lines = sourceLines,
                                     targetLanguage = targetLanguage,
                                 )
+                        }.onSuccess {
+                            detectionSucceeded = true
                         }.getOrElse { error ->
                             if (error is CancellationException) throw error
-                            failed("detection", error)
-                            return null
+                            PlaybackEventLog.warn(
+                                PlaybackEventKind.OTHER,
+                                "Glyphmind language detection unavailable; falling back to translating all lines.",
+                                videoId = videoId,
+                                details = mapOf("errorType" to error::class.simpleName.orEmpty()),
+                            )
+                            true
                         }
                     sourceLines.map { shouldTranslate && it.isNotBlank() }
                 }
@@ -1401,7 +1416,7 @@ class LyricsRepository(
                         deepLApiKey = Settings.shared.lyricsDeepLApiKey,
                         deepLFormality = Settings.shared.lyricsDeepLFormality,
                         wordsPerLine = selected.map { sourceWordsPerLine[it] },
-                        preserveTargetLanguage = !skipLanguageDetection,
+                        preserveTargetLanguage = !skipLanguageDetection && detectionSucceeded,
                     )
             }.getOrElse { error ->
                 if (error is CancellationException) throw error

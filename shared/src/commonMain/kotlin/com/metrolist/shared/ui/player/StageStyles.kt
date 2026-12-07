@@ -243,81 +243,162 @@ internal fun StageStyleContent(
     maxWidth: Dp,
     maxHeight: Dp,
     textShadow: Shadow?,
+    showTranslations: Boolean = false,
 ) {
     val mainIndex by remember(lyrics, positionState) {
         derivedStateOf { stageMainIndex(lyrics, positionState.value) }
     }
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        if (style == StageStyle.NATIVE_DESIGN) {
-            StageNativeThread(lyrics, mainIndex, positionState, textColor, accentColor, onAccentColor, maxWidth, maxHeight, textShadow)
+    val activeTranslation =
+        if (showTranslations) {
+            lyrics.getOrNull(mainIndex)?.translatedText?.takeIf { it.isNotBlank() }
         } else {
-            AnimatedContent(
-                targetState = mainIndex,
-                transitionSpec = {
-                    val forward = targetState >= initialState
-                    val enterShift: (Int) -> Int = { if (forward) it / 7 else -it / 7 }
-                    val exitShift: (Int) -> Int = { if (forward) -it / 9 else it / 9 }
-                    val enter =
-                        fadeIn(tween(durationMillis = 360, easing = StageEase)) +
-                            slideInVertically(animationSpec = StageLineSpringOffset, initialOffsetY = enterShift) +
-                            scaleIn(initialScale = 0.94f, animationSpec = spring(dampingRatio = 0.78f, stiffness = 210f))
-                    val exit =
-                        fadeOut(tween(durationMillis = 260, easing = StageEase)) +
-                            slideOutVertically(
-                                animationSpec = tween(durationMillis = 320, easing = StageEase),
-                                targetOffsetY = exitShift,
-                            ) +
-                            scaleOut(targetScale = 0.96f, animationSpec = tween(durationMillis = 300, easing = StageEase))
-                    enter.togetherWith(exit).using(SizeTransform(clip = false))
-                },
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.fillMaxSize(),
-                label = "StageLineFlow",
-            ) { lineIdx ->
-                val entry = lyrics.getOrNull(lineIdx)
-                val following = lyrics.getOrNull(lineIdx + 1)
-                val words = remember(entry, following) { entry?.let { stageWords(it, following) }.orEmpty() }
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    when (style) {
-                        StageStyle.SHIP -> {
-                            StageShipWall(words, positionState, textColor, accentColor, maxWidth, maxHeight, textShadow)
-                        }
+            null
+        }
+    val stageContentHeight = if (activeTranslation != null) (maxHeight - 52.dp).coerceAtLeast(80.dp) else maxHeight
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Box(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (style == StageStyle.NATIVE_DESIGN) {
+                StageNativeThread(
+                    lyrics,
+                    mainIndex,
+                    positionState,
+                    textColor,
+                    accentColor,
+                    onAccentColor,
+                    maxWidth,
+                    stageContentHeight,
+                    textShadow,
+                )
+            } else {
+                AnimatedContent(
+                    targetState = mainIndex,
+                    transitionSpec = {
+                        val forward = targetState >= initialState
+                        val enterShift: (Int) -> Int = { if (forward) it / 7 else -it / 7 }
+                        val exitShift: (Int) -> Int = { if (forward) -it / 9 else it / 9 }
+                        val enter =
+                            fadeIn(tween(durationMillis = 360, easing = StageEase)) +
+                                slideInVertically(animationSpec = StageLineSpringOffset, initialOffsetY = enterShift) +
+                                scaleIn(initialScale = 0.94f, animationSpec = spring(dampingRatio = 0.78f, stiffness = 210f))
+                        val exit =
+                            fadeOut(tween(durationMillis = 260, easing = StageEase)) +
+                                slideOutVertically(
+                                    animationSpec = tween(durationMillis = 320, easing = StageEase),
+                                    targetOffsetY = exitShift,
+                                ) +
+                                scaleOut(targetScale = 0.96f, animationSpec = tween(durationMillis = 300, easing = StageEase))
+                        enter.togetherWith(exit).using(SizeTransform(clip = false))
+                    },
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.fillMaxSize(),
+                    label = "StageLineFlow",
+                ) { lineIdx ->
+                    val entry = lyrics.getOrNull(lineIdx)
+                    val following = lyrics.getOrNull(lineIdx + 1)
+                    val words = remember(entry, following) { entry?.let { stageWords(it, following) }.orEmpty() }
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        when (style) {
+                            StageStyle.SHIP -> {
+                                StageShipWall(words, positionState, textColor, accentColor, maxWidth, stageContentHeight, textShadow)
+                            }
 
-                        StageStyle.FISHEYE -> {
-                            StageFisheye(words, positionState, textColor, accentColor, maxWidth, maxHeight, textShadow, icons = false)
-                        }
+                            StageStyle.FISHEYE -> {
+                                StageFisheye(
+                                    words,
+                                    positionState,
+                                    textColor,
+                                    accentColor,
+                                    maxWidth,
+                                    stageContentHeight,
+                                    textShadow,
+                                    icons = false,
+                                )
+                            }
 
-                        StageStyle.VISUAL -> {
-                            StageVisualStack(words, positionState, textColor, accentColor, maxWidth, maxHeight, textShadow, icons = false)
-                        }
+                            StageStyle.VISUAL -> {
+                                StageVisualStack(
+                                    words,
+                                    positionState,
+                                    textColor,
+                                    accentColor,
+                                    maxWidth,
+                                    stageContentHeight,
+                                    textShadow,
+                                    icons = false,
+                                )
+                            }
 
-                        StageStyle.FISHEYE_VISUAL -> {
-                            StageFisheye(words, positionState, textColor, accentColor, maxWidth, maxHeight, textShadow, icons = true)
-                        }
+                            StageStyle.FISHEYE_VISUAL -> {
+                                StageFisheye(
+                                    words,
+                                    positionState,
+                                    textColor,
+                                    accentColor,
+                                    maxWidth,
+                                    stageContentHeight,
+                                    textShadow,
+                                    icons = true,
+                                )
+                            }
 
-                        StageStyle.CODESTYLE -> {
-                            StageCodestyle(words, positionState, textColor, accentColor, maxWidth, maxHeight, icons = false)
-                        }
+                            StageStyle.CODESTYLE -> {
+                                StageCodestyle(words, positionState, textColor, accentColor, maxWidth, stageContentHeight, icons = false)
+                            }
 
-                        StageStyle.CODESTYLE_VISUAL -> {
-                            StageCodestyle(words, positionState, textColor, accentColor, maxWidth, maxHeight, icons = true)
-                        }
+                            StageStyle.CODESTYLE_VISUAL -> {
+                                StageCodestyle(words, positionState, textColor, accentColor, maxWidth, stageContentHeight, icons = true)
+                            }
 
-                        StageStyle.BRANCHES -> {
-                            StageBranches(words, positionState, textColor, accentColor, maxWidth, maxHeight, textShadow)
-                        }
+                            StageStyle.BRANCHES -> {
+                                StageBranches(words, positionState, textColor, accentColor, maxWidth, stageContentHeight, textShadow)
+                            }
 
-                        StageStyle.WEB -> {
-                            StageWeb(words, positionState, textColor, accentColor, maxWidth, maxHeight, textShadow)
-                        }
+                            StageStyle.WEB -> {
+                                StageWeb(words, positionState, textColor, accentColor, maxWidth, stageContentHeight, textShadow)
+                            }
 
-                        StageStyle.CONSTELLATION -> {
-                            StageConstellation(words, positionState, textColor, accentColor, maxWidth, maxHeight, textShadow)
-                        }
+                            StageStyle.CONSTELLATION -> {
+                                StageConstellation(words, positionState, textColor, accentColor, maxWidth, stageContentHeight, textShadow)
+                            }
 
-                        StageStyle.NATIVE_DESIGN -> Unit
+                            StageStyle.NATIVE_DESIGN -> Unit
+                        }
                     }
                 }
+            }
+        }
+        AnimatedContent(
+            targetState = activeTranslation,
+            transitionSpec = {
+                fadeIn(tween(durationMillis = 260, easing = StageEase))
+                    .togetherWith(fadeOut(tween(durationMillis = 180, easing = StageEase)))
+            },
+            contentAlignment = Alignment.Center,
+            label = "StageTranslationLine",
+        ) { translated ->
+            if (!translated.isNullOrBlank()) {
+                Text(
+                    text = translated,
+                    style =
+                        TextStyle(
+                            fontSize = 18.sp,
+                            lineHeight = 24.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center,
+                            shadow = textShadow,
+                        ),
+                    color = textColor.copy(alpha = 0.80f),
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp),
+                )
             }
         }
     }

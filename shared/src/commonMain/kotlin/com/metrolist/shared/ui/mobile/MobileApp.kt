@@ -1650,6 +1650,7 @@ fun MobileApp(
 
                                                 SettingsHostChoice.LYRICS_TARGET_LANGUAGE -> {
                                                     Settings.shared.lyricsAiTargetLanguage = selected
+                                                    playerViewModel.refreshLyricsTranslationIfSettingsChanged()
                                                 }
 
                                                 SettingsHostChoice.APP_LANGUAGE -> {
@@ -1676,6 +1677,7 @@ fun MobileApp(
                                         onSettingChanged = { effect, value ->
                                             if (effect == SettingsChangeEffect.SENTRY) Settings.shared.sentryEnabled = value ?: false
                                             appRevision++
+                                            playerViewModel.refreshLyricsTranslationIfSettingsChanged()
                                             if (effect == SettingsChangeEffect.CONTENT) {
                                                 GlobalYouTube.applyContentRegion(
                                                     Settings.shared.contentCountry,

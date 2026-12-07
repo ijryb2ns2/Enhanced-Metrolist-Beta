@@ -190,6 +190,18 @@ class PlayerViewModel(
     private val translationFailures = Channel<LyricsTranslationFailure>(Channel.BUFFERED)
     val lyricsTranslationFailures = translationFailures.receiveAsFlow()
     private var failedTranslationRequestId: Long? = null
+    private var lastLyricsTranslationSongId: String? = null
+    private var lastLyricsTranslationConfigKey: String? = null
+
+    private fun currentLyricsTranslationConfigKey(): String =
+        listOf(
+            Settings.shared.lyricsAiTranslationEnabled,
+            Settings.shared.lyricsAiProvider,
+            Settings.shared.lyricsAiTargetLanguage,
+            Settings.shared.lyricsAiTranslationMode,
+            Settings.shared.lyricsAiActivationMode,
+            Settings.shared.lyricsAiModel,
+        ).joinToString("\u0000")
 
     fun currentPositionMs(): Long = playerConnection.currentPositionMs()
 
@@ -1435,7 +1447,8 @@ class PlayerViewModel(
         val requestKey =
             "$songId\u0000$title\u0000$artist\u0000$isCustomQuery\u0000$forceAiTranslation\u0000" +
                 "${Settings.shared.lyricsProviderOrder}\u0000${Settings.shared.lyricsEnabledProviders}\u0000" +
-                "${Settings.shared.lyricsYoutubeCaptionsEnabled}\u0000${Settings.shared.preferWordSyncedLyrics}"
+                "${Settings.shared.lyricsYoutubeCaptionsEnabled}\u0000${Settings.shared.preferWordSyncedLyrics}\u0000" +
+                currentLyricsTranslationConfigKey()
         if (!skipCache && lyricsRequestKey == requestKey && (cacheOnly || !lyricsRequestCacheOnly)) return
         lyricsRequestKey = requestKey
         lyricsRequestCacheOnly = cacheOnly
@@ -1606,7 +1619,15 @@ class PlayerViewModel(
         val previousRetimeJob = retimeLyricsJob
         previousFetchJob?.cancel()
         previousRetimeJob?.cancel()
-        _uiState.value = state.copy(manualAiTranslationEnabled = enabled, lyricsTranslationProgress = LyricsTranslationProgress())
+        val initialProgress =
+            if (enabled && Settings.shared.lyricsAiTranslationEnabled) {
+                LyricsTranslationProgress(
+                    lines = state.lyrics.indices.filterTo(mutableSetOf()) { state.lyrics[it].text.isNotBlank() },
+                )
+            } else {
+                LyricsTranslationProgress()
+            }
+        _uiState.value = state.copy(manualAiTranslationEnabled = enabled, lyricsTranslationProgress = initialProgress)
         lyricsFetchJob =
             viewModelScope.launch {
                 previousFetchJob?.join()
@@ -1618,7 +1639,60 @@ class PlayerViewModel(
                         _uiState.value = _uiState.value.copy(lyrics = enriched)
                     }
                 } finally {
-                    if (isCurrentLyricsRequest(songId, requestId)) _uiState.value = _uiState.value.copy(isLyricsLoading = false)
+                    if (isCurrentLyricsRequest(songId, requestId)) {
+                        _uiState.value =
+                            _uiState.value.copy(
+                                isLyricsLoading = false,
+                                lyricsTranslationProgress = LyricsTranslationProgress(),
+                            )
+                    }
+                }
+            }
+    }
+
+    fun refreshLyricsTranslationIfSettingsChanged() {
+        val state = _uiState.value
+        val songId = state.currentSong?.id ?: return
+        if (state.lyrics.isEmpty() || state.isLyricsLoading) return
+        val currentConfig = currentLyricsTranslationConfigKey()
+        if (lastLyricsTranslationSongId != songId || lastLyricsTranslationConfigKey == currentConfig) return
+        lastLyricsTranslationConfigKey = currentConfig
+        lyricsRequestCacheOnly = false
+        val requestId = ++lyricsRequestId
+        val previousFetchJob = lyricsFetchJob
+        val previousRetimeJob = retimeLyricsJob
+        previousFetchJob?.cancel()
+        previousRetimeJob?.cancel()
+        val forceAi = state.manualAiTranslationEnabled
+        val initialProgress =
+            if (Settings.shared.lyricsAiTranslationEnabled &&
+                (forceAi || Settings.shared.lyricsAiActivationMode != "Manual")
+            ) {
+                LyricsTranslationProgress(
+                    lines = state.lyrics.indices.filterTo(mutableSetOf()) { state.lyrics[it].text.isNotBlank() },
+                )
+            } else {
+                LyricsTranslationProgress()
+            }
+        _uiState.value = state.copy(lyricsTranslationProgress = initialProgress)
+        lyricsFetchJob =
+            viewModelScope.launch {
+                previousFetchJob?.join()
+                previousRetimeJob?.join()
+                if (!isCurrentLyricsRequest(songId, requestId)) return@launch
+                try {
+                    val enriched = enrichLyrics(songId, state.lyrics, requestId, forceAiTranslation = forceAi)
+                    if (isCurrentLyricsRequest(songId, requestId)) {
+                        _uiState.value = _uiState.value.copy(lyrics = enriched)
+                    }
+                } finally {
+                    if (isCurrentLyricsRequest(songId, requestId)) {
+                        _uiState.value =
+                            _uiState.value.copy(
+                                isLyricsLoading = false,
+                                lyricsTranslationProgress = LyricsTranslationProgress(),
+                            )
+                    }
                 }
             }
     }
@@ -1939,6 +2013,8 @@ class PlayerViewModel(
         allowRemoteTranslation: Boolean = true,
         onDictionaryPreparation: suspend () -> Unit = {},
     ): List<LyricsEntry> {
+        lastLyricsTranslationSongId = songId
+        lastLyricsTranslationConfigKey = currentLyricsTranslationConfigKey()
         try {
             return lyricsRepository.enrichLyricsEntries(
                 songId,

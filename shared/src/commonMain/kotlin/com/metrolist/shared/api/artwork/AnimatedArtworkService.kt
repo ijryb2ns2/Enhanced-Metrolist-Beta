@@ -205,7 +205,7 @@ class AnimatedArtworkService internal constructor(
         private const val UA =
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
-        private const val CACHE_KEY_VERSION = "v15"
+        private const val CACHE_KEY_VERSION = "v16"
         private const val TOKEN_CACHE_STORAGE_KEY = "__amp_web_token__"
         private const val CACHE_MAX_AGE_SECONDS = 30L * 24 * 60 * 60
         private const val CACHE_MISS_MAX_AGE_SECONDS = 60L
@@ -1851,7 +1851,7 @@ class AnimatedArtworkService internal constructor(
         val tall = videoUrl(tallEntry)
         if (square != null) {
             val squareIsTallFallback = directSquareEntry == null && tallEntry != null && squareEntry === tallEntry
-            val squarePreview = if (squareIsTallFallback) null else previewUrl(squareEntry, 1536, 1536)
+            val squarePreview = if (squareIsTallFallback) null else previewUrl(squareEntry, 2048, 2048)
             val tallPreview = previewUrl(tallEntry, 1536, 2048)
             YtLogger.d(TAG, "Found motion video (tall variant: ${tall != null})")
             return MotionVideos(square, tall, squarePreview, tallPreview, squareIsTallFallback)
@@ -1902,10 +1902,12 @@ class AnimatedArtworkService internal constructor(
 
             var currentInfo: String? = null
             var bestVariant: String? = null
+            var bestIsSdr = false
             var bestTier = -1
             var bestPixels = 0L
             var bestBandwidth = 0L
             var fallbackVariant: String? = null
+            var fallbackIsSdr = false
             var fallbackTier = -1
             var fallbackPixels = Long.MAX_VALUE
             val maxDimension = maxDimensionForSetting(resolution)
@@ -1935,8 +1937,10 @@ class AnimatedArtworkService internal constructor(
                                 urlLower.contains("_hdr") ||
                                 urlLower.contains("_dv_") ||
                                 urlLower.contains("dovi")
-                        // Prefer SDR H.264 (avc1) > SDR HEVC (hvc1/hev1) > other SDR > HDR/Dolby Vision.
-                        // SDR avc1/hvc1 buffers faster and is reliably accepted by iOS 26 Lock Screen MPMediaItemAnimatedArtwork.
+                        val isSdr = !isHdrOrDv
+                        // Prefer SDR over HDR/Dolby Vision for reliable iOS 26 Lock Screen playback,
+                        // then maximize resolution and bandwidth across both HEVC (hvc1/hev1) and H.264 (avc1)
+                        // so a higher-resolution SDR HEVC master is never beaten by a lower-res H.264 stream.
                         val codecTier =
                             when {
                                 isHdrOrDv -> 0
@@ -1944,7 +1948,14 @@ class AnimatedArtworkService internal constructor(
                                 infoUpper.contains("HVC1") || infoUpper.contains("HEV1") || urlLower.contains("hevc") -> 2
                                 else -> 1
                             }
-                        if (codecTier > fallbackTier || (codecTier == fallbackTier && pixels < fallbackPixels)) {
+                        val betterFallbackRange = isSdr && !fallbackIsSdr
+                        val sameFallbackRange = isSdr == fallbackIsSdr
+                        if (fallbackVariant == null ||
+                            betterFallbackRange ||
+                            (sameFallbackRange && pixels < fallbackPixels) ||
+                            (sameFallbackRange && pixels == fallbackPixels && codecTier > fallbackTier)
+                        ) {
+                            fallbackIsSdr = isSdr
                             fallbackTier = codecTier
                             fallbackPixels = pixels
                             fallbackVariant = variantUrl
@@ -1958,11 +1969,15 @@ class AnimatedArtworkService internal constructor(
                                 ?: 0L
 
                         if (minOf(width, height) <= maxDimension) {
-                            val betterTier = codecTier > bestTier
-                            val sameTierBetterRes = codecTier == bestTier && pixels > bestPixels
-                            val sameResBetterBw = codecTier == bestTier && pixels == bestPixels && bandwidth > bestBandwidth
-                            if (betterTier || sameTierBetterRes || sameResBetterBw) {
+                            val betterRange = isSdr && !bestIsSdr
+                            val sameRange = isSdr == bestIsSdr
+                            val betterRes = sameRange && pixels > bestPixels
+                            val betterBw = sameRange && pixels == bestPixels && bandwidth > bestBandwidth
+                            val betterTieCodec =
+                                sameRange && pixels == bestPixels && bandwidth == bestBandwidth && codecTier > bestTier
+                            if (bestVariant == null || betterRange || betterRes || betterBw || betterTieCodec) {
                                 bestVariant = variantUrl
+                                bestIsSdr = isSdr
                                 bestTier = codecTier
                                 bestPixels = pixels
                                 bestBandwidth = bandwidth

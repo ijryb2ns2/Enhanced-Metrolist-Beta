@@ -120,10 +120,18 @@ class LyricsTranslationClient(
         }
     }
 
-    private val deepLInstanceId =
-        Random.nextBytes(16).joinToString("") { it.toUByte().toString(16).padStart(2, '0') }.let {
+    private fun randomUuidV4(): String {
+        val bytes = Random.nextBytes(16)
+        bytes[6] = ((bytes[6].toInt() and 0x0f) or 0x40).toByte()
+        bytes[8] = ((bytes[8].toInt() and 0x3f) or 0x80).toByte()
+        return bytes.joinToString("") { it.toUByte().toString(16).padStart(2, '0') }.let {
             "${it.take(8)}-${it.substring(8, 12)}-${it.substring(12, 16)}-${it.substring(16, 20)}-${it.drop(20)}"
         }
+    }
+
+    private val deepLInstanceId = randomUuidV4()
+
+    private val deepLSessionId = randomUuidV4()
 
     private val openCodeSessionId =
         "metrolist-" + Random.nextBytes(16).joinToString("") { it.toUByte().toString(16).padStart(2, '0') }
@@ -217,11 +225,12 @@ class LyricsTranslationClient(
         withContext(Dispatchers.Default) {
             try {
                 check(LyricsRomanizer.prepareLanguageDetector()) { "Glyphmind language detection data is unavailable" }
+                val detectionTarget = targetLanguage.replace('_', '-').substringBefore('-')
                 val decisions = mutableMapOf<String, Boolean>()
                 Result.success(
                     lines.map { line ->
                         currentCoroutineContext().ensureActive()
-                        decisions.getOrPut(line) { LanguageDetector.hasForeignPassage(line, targetLanguage) }
+                        decisions.getOrPut(line) { LanguageDetector.hasForeignPassage(line, detectionTarget) }
                     },
                 )
             } catch (error: CancellationException) {
@@ -871,38 +880,49 @@ class LyricsTranslationClient(
         targetLanguage: String,
     ): Result<List<String>> =
         runCatchingCancellable {
+            val resolvedTarget = deepLTargetLanguage(targetLanguage)
             translateInBatches(lines, maxBatchCharacters = 1_400) { batch ->
                 val response =
                     httpClient.post("https://oneshot-free.www.deepl.com/v1/translate") {
-                        header("Origin", "chrome-extension://cofdbpoegempjloogbagkncekinflcnj")
+                        timeout {
+                            requestTimeoutMillis = DEEPL_KEYLESS_TIMEOUT_MS
+                            socketTimeoutMillis = DEEPL_KEYLESS_TIMEOUT_MS
+                        }
                         header("Authorization", "None")
+                        header("User-Agent", DEEPL_IOS_USER_AGENT)
+                        header("x-app-os-version", DEEPL_IOS_OS_VERSION)
+                        header("x-app-instance-id", deepLInstanceId)
+                        header("x-app-session-id", deepLSessionId)
                         contentType(ContentType.Application.Json)
                         setBody(
                             buildJsonObject {
                                 put("text", JsonArray(batch.map(::JsonPrimitive)))
-                                put("target_lang", JsonPrimitive(deepLTargetLanguage(targetLanguage)))
+                                put("target_lang", JsonPrimitive(resolvedTarget))
                                 put("usage_type", JsonPrimitive("translate"))
                                 put(
                                     "app_information",
                                     buildJsonObject {
-                                        put("app_version", JsonPrimitive("1.59.0"))
-                                        put("app_build", JsonPrimitive("10059000"))
-                                        put("app_name", JsonPrimitive("chromeExtension"))
-                                        put("os", JsonPrimitive("macOS"))
-                                        put("os_version", JsonPrimitive("10.15.7"))
-                                        put("device", JsonPrimitive("MacIntel"))
+                                        put("os", JsonPrimitive("iOS"))
+                                        put("os_version", JsonPrimitive(DEEPL_IOS_OS_VERSION))
+                                        put("app_version", JsonPrimitive(DEEPL_IOS_APP_VERSION))
+                                        put("app_build", JsonPrimitive(DEEPL_IOS_APP_BUILD))
                                         put("instance_id", JsonPrimitive(deepLInstanceId))
                                     },
                                 )
                             }.toString(),
                         )
                     }
+                val responseText = response.bodyAsText()
                 if (!response.status.isSuccess()) {
-                    throw LyricsTranslationHttpException(response.status.value, "DeepL keyless request failed (${response.status.value})")
+                    throw LyricsTranslationHttpException(
+                        response.status.value,
+                        responseText.ifBlank { "DeepL keyless request failed (${response.status.value})" },
+                        response.headers,
+                    )
                 }
                 val translations =
                     Json
-                        .parseToJsonElement(response.bodyAsText())
+                        .parseToJsonElement(responseText)
                         .jsonObject["translations"]
                         ?.jsonArray
                         ?.mapNotNull { it.jsonObject["text"]?.jsonPrimitive?.contentOrNull }
@@ -1080,16 +1100,7 @@ class LyricsTranslationClient(
     ): Result<List<String>> =
         try {
             if (apiKey.isBlank()) return Result.failure(IllegalArgumentException("DeepL API key is required"))
-            val language =
-                if (targetLanguage
-                        .substringBefore(
-                            '-',
-                        ).equals("zh", ignoreCase = true)
-                ) {
-                    "ZH"
-                } else {
-                    deepLTargetLanguage(targetLanguage).uppercase()
-                }
+            val language = deepLTargetLanguage(targetLanguage).uppercase()
             val body =
                 buildJsonObject {
                     put("text", JsonArray(lines.map { JsonPrimitive(it) }))
@@ -1588,23 +1599,34 @@ class LyricsTranslationClient(
             Result.failure(e)
         }
 
-    private fun deepLTargetLanguage(code: String): String =
-        if (code.equals("en", ignoreCase = true) || code.equals("pt", ignoreCase = true)) {
+    private fun deepLTargetLanguage(code: String): String {
+        val normalized = code.trim().replace('_', '-')
+        return if (
+            normalized.equals("en", ignoreCase = true) ||
+            normalized.equals("pt", ignoreCase = true) ||
+            normalized.equals("zh", ignoreCase = true)
+        ) {
             resolveDeepLTargetLanguage(
-                code,
+                normalized,
                 Settings.shared.contentCountry.takeUnless { it == GlobalYouTube.SYSTEM } ?: systemCountryCode(),
             )
         } else {
-            resolveDeepLTargetLanguage(code)
+            resolveDeepLTargetLanguage(normalized)
         }
+    }
 
     private companion object {
         // AI models can spend 30 seconds reasoning before returning content.
         const val AI_REQUEST_TIMEOUT_MS = 120_000L
+        const val DEEPL_KEYLESS_TIMEOUT_MS = 30_000L
+        const val DEEPL_IOS_APP_VERSION = "26.52"
+        const val DEEPL_IOS_APP_BUILD = "5443737"
+        const val DEEPL_IOS_OS_VERSION = "26.0"
+        const val DEEPL_IOS_USER_AGENT = "DeepL/26.52 CFNetwork/3826.600.41 Darwin/25.0.0"
     }
 
     private fun languageName(code: String): String =
-        when (code.lowercase()) {
+        when (code.trim().replace('_', '-').lowercase()) {
             "en" -> "English"
             "es" -> "Spanish"
             "fr" -> "French"
@@ -1615,6 +1637,8 @@ class LyricsTranslationClient(
             "ja" -> "Japanese"
             "ko" -> "Korean"
             "zh" -> "Chinese"
+            "zh-tw", "zh-hk", "zh-mo", "zh-hant", "zh-hant-tw", "zh-hant-hk" -> "Traditional Chinese"
+            "zh-cn", "zh-sg", "zh-hans", "zh-hans-cn" -> "Simplified Chinese"
             "ar" -> "Arabic"
             "hi" -> "Hindi"
             "bn" -> "Bengali"
@@ -1634,11 +1658,22 @@ class LyricsTranslationClient(
 internal fun resolveDeepLTargetLanguage(
     code: String,
     country: String? = null,
-): String =
-    when (code.lowercase()) {
-        "zh-cn", "zh-hans" -> "zh-Hans"
-        "zh-tw", "zh-hant" -> "zh-Hant"
-        "en" -> if (country?.uppercase() in setOf("US", "GB")) "en-${country?.uppercase()}" else code
-        "pt" -> if (country?.uppercase() in setOf("PT", "BR")) "pt-${country?.uppercase()}" else code
-        else -> code
+): String {
+    val normalized = code.trim().replace('_', '-').lowercase()
+    val upperCountry = country?.trim()?.uppercase()
+    return when {
+        normalized in setOf("zh-tw", "zh-hk", "zh-mo", "zh-hant") || normalized.startsWith("zh-hant-") -> "zh-Hant"
+        normalized in setOf("zh-cn", "zh-sg", "zh-hans") || normalized.startsWith("zh-hans-") -> "zh-Hans"
+        normalized == "zh" -> if (upperCountry in setOf("TW", "HK", "MO")) "zh-Hant" else "zh-Hans"
+        normalized == "en" -> if (upperCountry == "GB") "en-GB" else "en-US"
+        normalized == "en-gb" -> "en-GB"
+        normalized == "en-us" -> "en-US"
+        normalized == "pt" -> if (upperCountry == "PT") "pt-PT" else "pt-BR"
+        normalized == "pt-pt" -> "pt-PT"
+        normalized == "pt-br" -> "pt-BR"
+        normalized == "es-419" -> "es-419"
+        normalized == "fr-ca" -> "fr-CA"
+        normalized == "de-ch" -> "de-CH"
+        else -> normalized.substringBefore('-')
     }
+}

@@ -115,7 +115,7 @@ private val animatedArtworkFetchScope = CoroutineScope(SupervisorJob() + Dispatc
 
 internal object IosNowPlayingAnimatedArtworkCache {
     private const val TAG = "IosAnimatedNowPlaying"
-    private const val MAX_CACHE_BYTES = 64L * 1024L * 1024L
+    private const val MAX_CACHE_BYTES = 128L * 1024L * 1024L
     private const val MAX_PLAYLIST_BYTES = 1024 * 1024
     private const val CHUNK_BYTES = 64L * 1024L
 
@@ -267,7 +267,7 @@ internal object IosNowPlayingAnimatedArtworkCache {
         var resolvedPath: String? = null
         try {
             resolvedPath =
-                withTimeoutOrNull(25.seconds) {
+                withTimeoutOrNull(35.seconds) {
                     downloadVideoToCache(sourceUrl, destination, httpClient)
                 }
             if (resolvedPath != null) {

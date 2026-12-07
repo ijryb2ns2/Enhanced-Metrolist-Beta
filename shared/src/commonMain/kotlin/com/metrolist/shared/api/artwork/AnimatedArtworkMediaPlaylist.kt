@@ -3,7 +3,7 @@ package com.metrolist.shared.api.artwork
 import io.ktor.http.URLBuilder
 import io.ktor.http.takeFrom
 
-internal const val MAX_ANIMATED_ARTWORK_VIDEO_BYTES = 25L * 1024L * 1024L
+internal const val MAX_ANIMATED_ARTWORK_VIDEO_BYTES = 64L * 1024L * 1024L
 private const val MAX_ANIMATED_ARTWORK_SEGMENTS = 64
 
 private val mapUriPattern = Regex("""URI="([^"]+)"""")
