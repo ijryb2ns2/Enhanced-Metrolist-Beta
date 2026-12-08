@@ -47,6 +47,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -196,6 +197,7 @@ import com.metrolist.shared.ui.components.lyrics.words.isRtlText
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.utils.LocalAppDeviceType
 import com.metrolist.shared.ui.utils.fadingEdge
+import com.metrolist.shared.ui.utils.isAppleMobile
 import com.metrolist.shared.ui.utils.supportsNativeBlur
 import com.metrolist.shared.utils.formatDuration
 import com.metrolist.shared.viewmodels.PlayerViewModel
@@ -525,14 +527,25 @@ internal fun LyricsStageScreen(
         // BoxWithConstraints implicit receiver is not callable.
         val stagePaneWidth = maxWidth
         val stagePaneHeight = maxHeight
+        val appDeviceType = LocalAppDeviceType.current
         // iPad in landscape becomes the split lyric room: artwork plus full transport on the
         // left, one huge synced line with the following lines dimmed on the right.
         val stageSplitLayout =
             !isTv &&
-                LocalAppDeviceType.current == com.metrolist.shared.ui.utils.AppDeviceType.IPAD &&
+                appDeviceType == com.metrolist.shared.ui.utils.AppDeviceType.IPAD &&
                 maxWidth > maxHeight &&
                 maxWidth >= 600.dp &&
                 maxHeight >= 320.dp
+        // iPhone and iPad in portrait use the Apple Music vertical lyric room: compact header at
+        // the top, full-width blurred multi-line synced lyrics in the middle, full dock below.
+        val applePortraitLayout =
+            shouldUseApplePortraitLyricsLayout(
+                isTv = isTv,
+                isAppleMobile = appDeviceType.isAppleMobile,
+                stageSplitLayout = stageSplitLayout,
+                maxHeight = maxHeight,
+            )
+        val legacySingleLineLayout = !stageSplitLayout && !applePortraitLayout
         val showTranslations = Settings.shared.lyricsShowTranslations
         val hasTranslations =
             remember(lyrics) {
@@ -716,18 +729,20 @@ internal fun LyricsStageScreen(
                             }
                         },
             )
-            // Ambient light edge: an accent-coloured comet looping around the stage frame.
-            Box(
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .cyclingGlowEdge(
-                            accent = accent,
-                            cornerRadius = 34.dp,
-                            inset = 10.dp,
-                            strength = if (onLight) 0.7f else 1f,
-                        ),
-            )
+            // Ambient light edge: reserved for the legacy single-line stage; Apple Music layouts stay clean full-bleed.
+            if (legacySingleLineLayout) {
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .cyclingGlowEdge(
+                                accent = accent,
+                                cornerRadius = 34.dp,
+                                inset = 10.dp,
+                                strength = if (onLight) 0.7f else 1f,
+                            ),
+                )
+            }
             val safeTop = with(density) { WindowInsets.safeDrawing.getTop(density).toDp() }
             val safeBottom = with(density) { WindowInsets.safeDrawing.getBottom(density).toDp() }
             val compactControls = maxHeight < 480.dp
@@ -738,7 +753,7 @@ internal fun LyricsStageScreen(
             val stageHeight = (maxHeight - safeTop - safeBottom - topReserve - bottomReserve).coerceAtLeast(96.dp)
 
             AnimatedVisibility(
-                visible = !stageSplitLayout,
+                visible = legacySingleLineLayout,
                 enter = fadeIn(tween(durationMillis = 320)),
                 exit = fadeOut(tween(durationMillis = 220)),
                 modifier = Modifier.fillMaxSize(),
@@ -859,7 +874,7 @@ internal fun LyricsStageScreen(
             }
 
             AnimatedVisibility(
-                visible = controlsVisible && !stageSplitLayout && !stageUiState.isQueueVisible,
+                visible = controlsVisible && legacySingleLineLayout && !stageUiState.isQueueVisible,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier =
@@ -891,7 +906,7 @@ internal fun LyricsStageScreen(
                 )
             }
 
-            if (!stageSplitLayout && queueContent != null) {
+            if (legacySingleLineLayout && queueContent != null) {
                 AnimatedVisibility(
                     visible = stageUiState.isQueueVisible,
                     enter = fadeIn(tween(180)) + slideInVertically(tween(240)) { it / 8 },
@@ -920,7 +935,7 @@ internal fun LyricsStageScreen(
                 }
             }
 
-            if (!stageSplitLayout) {
+            if (legacySingleLineLayout) {
                 val hairlinePosition by viewModel.currentPosition.collectWhilePlayerActive()
                 val hairlineFraction = if (duration > 0) (hairlinePosition.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
                 val hairlineTrack = Color.White.copy(alpha = 0.16f)
@@ -929,6 +944,446 @@ internal fun LyricsStageScreen(
                     val y = size.height / 2f
                     drawLine(hairlineTrack, Offset(0f, y), Offset(size.width, y), strokeWidth = size.height)
                     drawLine(hairlineFill, Offset(0f, y), Offset(size.width * hairlineFraction, y), strokeWidth = size.height)
+                }
+            }
+
+            // ==== iPhone / iPad portrait: Apple Music full-bleed multi-line lyric room ====
+            AnimatedVisibility(
+                visible = applePortraitLayout,
+                enter = fadeIn(tween(durationMillis = 280)),
+                exit = fadeOut(tween(durationMillis = 200)),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                val portraitSong = displaySong ?: stageUiState.currentSong
+                val portraitLiked = stageUiState.isLiked
+                val portraitPlayerSession = LocalPlayerSession.current
+                val portraitVolume by
+                    portraitPlayerSession?.volume?.collectWhilePlayerActive() ?: remember { mutableFloatStateOf(1f) }
+                val portraitShowTranslations = Settings.shared.lyricsShowTranslations
+                val portraitText = Color.White
+                val portraitShadow = Shadow(color = Color(0xFF1A1410).copy(alpha = 0.22f), blurRadius = 10f)
+                val isWidePortrait = stagePaneWidth >= 600.dp
+                val isCompactPortrait = stagePaneHeight < 700.dp
+                val portraitHorizontalPad = appleMusicPortraitHorizontalPadding(stagePaneWidth)
+                val headerArtSize =
+                    when {
+                        isWidePortrait -> 58.dp
+                        isCompactPortrait -> 44.dp
+                        else -> 50.dp
+                    }
+                val queueShowing = stageUiState.isQueueVisible && queueContent != null
+                val lyricsPaneAlpha by animateFloatAsState(
+                    targetValue = if (queueShowing) 0f else 1f,
+                    animationSpec = tween(durationMillis = 180),
+                    label = "ApplePortraitLyricsPaneAlpha",
+                )
+                val showPortraitHandoff =
+                    autoMixHandoff.hasIncoming && autoMixHandoff.incomingSongId != portraitSong?.id
+                if (backdropPalette.splitExtraVeilAlpha > 0.004f) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(backdropPalette.baseBottom.copy(alpha = backdropPalette.splitExtraVeilAlpha)),
+                    )
+                }
+                CompositionLocalProvider(
+                    LocalStageOnLight provides false,
+                    LocalContentColor provides portraitText,
+                ) {
+                    Column(
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .windowInsetsPadding(WindowInsets.safeDrawing)
+                                .padding(top = 6.dp, bottom = if (isCompactPortrait) 10.dp else 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        AppleMusicGrabberPill(
+                            ink = portraitText,
+                            onClose = onClose,
+                        )
+                        Spacer(modifier = Modifier.height(if (isCompactPortrait) 6.dp else 12.dp))
+                        // Top compact mini-header: small cover, title + artist, circular like + more.
+                        Row(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = portraitHorizontalPad),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            val coverShape = RoundedCornerShape(10.dp)
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .size(headerArtSize)
+                                        .shadow(
+                                            elevation = 10.dp,
+                                            shape = coverShape,
+                                            clip = false,
+                                            ambientColor = Color(0xFF1F1914),
+                                            spotColor = Color(0xFF1A1410),
+                                        ).clip(coverShape)
+                                        .clickable(onClick = onHideLyrics),
+                            ) {
+                                if (portraitSong?.displayThumbnail != null) {
+                                    CrossfadeArtwork(
+                                        animate = LocalPlayerContentActive.current,
+                                        currentUrl = portraitSong.displayThumbnail,
+                                        nextUrl = crossfadeNextArtworkUrl,
+                                        progress = artworkCrossfadeProgress,
+                                        contentDescription = stringResource(Res.string.album_art),
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentScale = ContentScale.Crop,
+                                    )
+                                } else {
+                                    Box(
+                                        modifier =
+                                            Modifier
+                                                .fillMaxSize()
+                                                .background(Color.White.copy(alpha = 0.14f)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = MetrolistIcons.Outlined.MusicNote,
+                                            contentDescription = null,
+                                            tint = portraitText.copy(alpha = 0.65f),
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    }
+                                }
+                                AutoMixNextArtworkOverlay(
+                                    uiState = stageUiState,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            val metaSlidePx = with(density) { 8.dp.toPx() }
+                            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                                Column(
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .graphicsLayer {
+                                                alpha = if (showPortraitHandoff) autoMixHandoff.outgoingAlpha else 1f
+                                                translationY = if (showPortraitHandoff) -metaSlidePx * handoffEase else 0f
+                                            },
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(
+                                            text = portraitSong?.title.orEmpty(),
+                                            style =
+                                                if (isWidePortrait) {
+                                                    MaterialTheme.typography.titleMedium
+                                                } else {
+                                                    MaterialTheme.typography.titleSmall
+                                                },
+                                            fontWeight = FontWeight.Bold,
+                                            color = portraitText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                        if (portraitSong?.isExplicit == true) {
+                                            AppleMusicExplicitBadge(ink = portraitText, isDarkBackdrop = true)
+                                        }
+                                    }
+                                    PlayerArtistLine(
+                                        artists = portraitSong?.artists,
+                                        onNavigateToArtist = onNavigateToArtist,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = portraitText.copy(alpha = 0.72f),
+                                        iterations = 0,
+                                    )
+                                }
+                                if (showPortraitHandoff) {
+                                    Column(
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .graphicsLayer {
+                                                    alpha = autoMixHandoff.incomingAlpha
+                                                    translationY = metaSlidePx * (1f - handoffEase)
+                                                },
+                                    ) {
+                                        Text(
+                                            text = autoMixHandoff.incomingTitle.orEmpty(),
+                                            style =
+                                                if (isWidePortrait) {
+                                                    MaterialTheme.typography.titleMedium
+                                                } else {
+                                                    MaterialTheme.typography.titleSmall
+                                                },
+                                            fontWeight = FontWeight.Bold,
+                                            color = portraitText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (!autoMixHandoff.incomingArtists.isNullOrBlank()) {
+                                            Text(
+                                                text = autoMixHandoff.incomingArtists,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = portraitText.copy(alpha = 0.72f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            AppleMusicLikeAndMoreActions(
+                                isLiked = portraitLiked,
+                                ink = portraitText,
+                                isDarkBackdrop = true,
+                                likeActiveColor = appleMusicLikeTint(accent, isDarkBackdrop = true),
+                                onToggleLike = { viewModel.toggleLike() },
+                                onShowMenu = onShowPlayerMenu,
+                                buttonSize = if (isWidePortrait) 38.dp else 34.dp,
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(if (isCompactPortrait) 4.dp else 8.dp))
+                        // Middle full-bleed scrolling multi-line Apple Music lyrics (or in-place queue).
+                        val portraitLyricsDriftPx = with(density) { 14.dp.toPx() }
+                        Box(
+                            modifier =
+                                Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth(),
+                        ) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer { alpha = lyricsPaneAlpha },
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                Box(
+                                    modifier =
+                                        Modifier
+                                            .fillMaxSize()
+                                            .graphicsLayer {
+                                                alpha = if (showIncomingLyricsPreview) 1f - handoffEase else 1f
+                                                translationY =
+                                                    if (showIncomingLyricsPreview) {
+                                                        -portraitLyricsDriftPx * handoffEase
+                                                    } else {
+                                                        0f
+                                                    }
+                                            },
+                                    contentAlignment = Alignment.CenterStart,
+                                ) {
+                                    val showPortraitLoading =
+                                        shouldShowStageLyricsLoading(
+                                            isLoading = isLoading,
+                                            isPlaybackLoading = isPlaybackLoading,
+                                            isReconnecting = isReconnecting,
+                                            isBuffering = isBuffering,
+                                            hasLyrics = lyrics.isNotEmpty(),
+                                        )
+                                    when {
+                                        showPortraitLoading -> {
+                                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                                LoadingIndicator(color = Color.White)
+                                            }
+                                        }
+
+                                        lyrics.isEmpty() -> {
+                                            val retrySong = displaySong ?: stageUiState.currentSong
+                                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                                Column(
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                                                ) {
+                                                    Text(
+                                                        text = stringResource(Res.string.lyrics_not_found),
+                                                        style = MaterialTheme.typography.titleLarge,
+                                                        color = Color.White.copy(alpha = 0.7f),
+                                                    )
+                                                    if (retrySong != null) {
+                                                        StagePillButton(
+                                                            label = stringResource(Res.string.retry),
+                                                            onClick = { viewModel.loadLyrics(retrySong, skipCache = true) },
+                                                            height = 38.dp,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        else -> {
+                                            StageSplitLyrics(
+                                                lyrics = lyrics,
+                                                positionState = positionState,
+                                                isPlaying = isPlaying,
+                                                isPlaybackLoading = isPlaybackLoading,
+                                                songId = trackKey,
+                                                textShadow = portraitShadow,
+                                                showTranslations = portraitShowTranslations,
+                                                canSeek = canControlPlayback && !isLive,
+                                                onSeek = { targetMs -> viewModel.seekToPosition(targetMs) },
+                                                fontSizeSp = if (isWidePortrait) 34f else 27f,
+                                                lineHeightSp = if (isWidePortrait) 42f else 34f,
+                                                backgroundFontSizeSp = if (isWidePortrait) 20f else 17f,
+                                                backgroundLineHeightSp = if (isWidePortrait) 26f else 22f,
+                                                translationFontSizeSp = if (isWidePortrait) 18f else 15.5f,
+                                                translationLineHeightSp = if (isWidePortrait) 24f else 21f,
+                                                lineSpacing = if (isWidePortrait) 24.dp else 20.dp,
+                                                horizontalStartPadding = portraitHorizontalPad,
+                                                horizontalEndPadding =
+                                                    if (isWidePortrait) portraitHorizontalPad + 56.dp else portraitHorizontalPad + 8.dp,
+                                                topAnchorFraction = 0.28f,
+                                                topPadFraction = 0.26f,
+                                                bottomPadFraction = 0.56f,
+                                            )
+                                        }
+                                    }
+                                }
+                                if (showIncomingLyricsPreview) {
+                                    StageIncomingLyricsPreview(
+                                        entries = latchedIncomingLyrics,
+                                        incomingTitle = autoMixHandoff.incomingTitle,
+                                        incomingArtists = autoMixHandoff.incomingArtists,
+                                        showTranslations = portraitShowTranslations,
+                                        textShadow = portraitShadow,
+                                        isPlaying = isPlaying,
+                                        centered = false,
+                                        modifier =
+                                            Modifier
+                                                .fillMaxSize()
+                                                .padding(horizontal = portraitHorizontalPad)
+                                                .graphicsLayer {
+                                                    alpha = handoffEase
+                                                    translationY = portraitLyricsDriftPx * (1f - handoffEase)
+                                                },
+                                    )
+                                }
+                            }
+                            // Bottom-right floating translate + karaoke mic stack (Apple Music portrait layout).
+                            Column(
+                                modifier =
+                                    Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(
+                                            end = if (isWidePortrait) portraitHorizontalPad else 16.dp,
+                                            bottom = 12.dp,
+                                        ).zIndex(6f),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = !queueShowing,
+                                    enter = fadeIn(tween(200)),
+                                    exit = fadeOut(tween(150)),
+                                ) {
+                                    AppleMusicTranslateFloatingButton(
+                                        active = translateButtonActive,
+                                        isLoading = isTranslating,
+                                        onClick = onToggleTranslations,
+                                    )
+                                }
+                                FloatingVocalControlPill(
+                                    textColor = Color.White,
+                                    visible = !queueShowing,
+                                    collapsedSize = 40.dp,
+                                    keepVisibleWhenActive = false,
+                                )
+                            }
+                            if (queueContent != null) {
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = stageUiState.isQueueVisible,
+                                    enter = fadeIn(tween(180)),
+                                    exit = fadeOut(tween(150)),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = (portraitHorizontalPad - 8.dp).coerceAtLeast(8.dp)),
+                                ) {
+                                    StageQueueOverlayPane(
+                                        viewModel = viewModel,
+                                        uiState = stageUiState,
+                                        accentColor = accent,
+                                        onAccentColor = onAccentColor,
+                                        queueContent = queueContent,
+                                        onClose = { viewModel.setQueueVisible(false, keepLyricsVisible = true) },
+                                        showCloseButton = false,
+                                        showGrabber = false,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(if (isCompactPortrait) 6.dp else 10.dp))
+                        // Bottom Apple Music transport & action dock (matches portrait Now Playing pixel-for-pixel).
+                        Column(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = portraitHorizontalPad),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(if (isCompactPortrait) 10.dp else 14.dp),
+                        ) {
+                            AppleMusicProgressDock(
+                                viewModel = viewModel,
+                                duration = duration,
+                                positionMs = stagePositionMs.longValue,
+                                isPlaying = isPlaying,
+                                isLive = isLive,
+                                isCasting = isCasting,
+                                canSeek = canControlPlayback && !isLive,
+                                songId = songId,
+                                ink = portraitText,
+                                isAutoMixing = isAutoMixing,
+                            )
+                            if (canControlPlayback) {
+                                PlayerPrimaryControls(
+                                    isPlaying = isPlaying,
+                                    isLoading = isPlaybackLoading,
+                                    playText = stringResource(Res.string.play),
+                                    pauseText = stringResource(Res.string.pause),
+                                    plainGlyphs = true,
+                                    onSkipPrevious = viewModel::previous,
+                                    onTogglePlay = viewModel::togglePlayPause,
+                                    onSkipNext = viewModel::next,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    buttonHeight = if (isCompactPortrait) 48.dp else 58.dp,
+                                    showLabels = false,
+                                    playPauseFocusRequester = null,
+                                )
+                            }
+                            AppleMusicVolumeRow(
+                                volume = portraitVolume,
+                                onVolumeChange = { portraitPlayerSession?.setVolume(it) },
+                                ink = portraitText,
+                            )
+                            AppleMusicBottomActionRow(
+                                lyricsActive = !queueShowing,
+                                queueActive = queueShowing,
+                                repeatMode = stageUiState.repeatMode,
+                                isAutoMixing = isAutoMixing,
+                                ink = portraitText,
+                                isDarkBackdrop = true,
+                                accent = accent,
+                                onLyricsClick = {
+                                    if (queueShowing) {
+                                        viewModel.setQueueVisible(false, keepLyricsVisible = true)
+                                    } else {
+                                        onHideLyrics()
+                                    }
+                                },
+                                onQueueClick = {
+                                    viewModel.setQueueVisible(!stageUiState.isQueueVisible, keepLyricsVisible = true)
+                                },
+                                onCastClick = onOpenCast,
+                                isCasting = isCasting,
+                                onAutoMixClick = onShowAutoMixEditor,
+                                isWidePortrait = isWidePortrait,
+                                buttonSize = if (isCompactPortrait) 42.dp else 46.dp,
+                            )
+                        }
+                    }
                 }
             }
 
@@ -1437,19 +1892,22 @@ internal fun LyricsStageScreen(
                 }
             }
 
-            // Drawn last with elevated zIndex so both portrait and iPad landscape split lyrics
+            // Drawn last with elevated zIndex so legacy portrait and iPad landscape split lyrics
             // never sit above or intercept taps/vertical drags on the floating karaoke slider.
-            FloatingVocalControlPill(
-                textColor = Color.White,
-                visible = !stageUiState.isQueueVisible,
-                keepVisibleWhenActive = false,
-                modifier =
-                    Modifier
-                        .align(Alignment.CenterEnd)
-                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                        .padding(end = if (stageSplitLayout) 14.dp else 12.dp)
-                        .zIndex(6f),
-            )
+            // applePortraitLayout mounts its own pill stacked below the translate button at BottomEnd.
+            if (!applePortraitLayout) {
+                FloatingVocalControlPill(
+                    textColor = Color.White,
+                    visible = !stageUiState.isQueueVisible,
+                    keepVisibleWhenActive = false,
+                    modifier =
+                        Modifier
+                            .align(Alignment.CenterEnd)
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                            .padding(end = if (stageSplitLayout) 14.dp else 12.dp)
+                            .zIndex(6f),
+                )
+            }
         }
     }
 }
@@ -1486,10 +1944,12 @@ private fun StageAccentCircle(
 
 /** Thin Apple-style volume bar: drag or tap anywhere on the track to set the level. */
 @Composable
-private fun StageVolumeBar(
+internal fun StageVolumeBar(
     volume: Float,
     onVolumeChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
+    trackColor: Color = Color.White.copy(alpha = 0.26f),
+    fillColor: Color = Color.White,
 ) {
     Box(
         modifier =
@@ -1517,15 +1977,420 @@ private fun StageVolumeBar(
                 .fillMaxWidth()
                 .height(5.5.dp)
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.26f)),
+                .background(trackColor),
         )
         Box(
             Modifier
                 .fillMaxWidth(volume.coerceIn(0.03f, 1f))
                 .height(5.5.dp)
                 .clip(CircleShape)
-                .background(Color.White),
+                .background(fillColor),
         )
+    }
+}
+
+internal fun shouldUseApplePortraitLyricsLayout(
+    isTv: Boolean,
+    isAppleMobile: Boolean,
+    stageSplitLayout: Boolean,
+    maxHeight: Dp,
+): Boolean = !isTv && isAppleMobile && !stageSplitLayout && maxHeight >= 460.dp
+
+internal fun appleMusicPortraitHorizontalPadding(maxWidth: Dp): Dp = if (maxWidth >= 600.dp) 40.dp else 24.dp
+
+internal fun appleMusicPortraitActionTint(
+    accent: Color,
+    isDarkBackdrop: Boolean,
+): Pair<Color, Color> =
+    if (isDarkBackdrop) {
+        val vivid = stageAccentColor(accent)
+        if (vivid.luminance() < 0.08f) {
+            Color.White.copy(alpha = 0.28f) to Color.White
+        } else {
+            lerp(vivid, Color(0xFF281C24), 0.24f).copy(alpha = 0.56f) to Color.White
+        }
+    } else {
+        accent.copy(alpha = 0.16f) to accent
+    }
+
+internal fun appleMusicLikeTint(
+    accent: Color,
+    isDarkBackdrop: Boolean,
+): Color =
+    if (isDarkBackdrop) {
+        val vivid = stageAccentColor(accent)
+        if (vivid.luminance() < 0.14f) Color(0xFF64B5F6) else lerp(vivid, Color.White, 0.22f)
+    } else {
+        accent
+    }
+
+@Composable
+internal fun AppleMusicGrabberPill(
+    ink: Color,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .height(22.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onClose,
+                ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier =
+                Modifier
+                    .size(width = 38.dp, height = 4.dp)
+                    .clip(CircleShape)
+                    .background(ink.copy(alpha = 0.36f)),
+        )
+    }
+}
+
+@Composable
+internal fun AppleMusicExplicitBadge(
+    ink: Color,
+    isDarkBackdrop: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier =
+            modifier
+                .size(16.dp)
+                .clip(RoundedCornerShape(3.5.dp))
+                .background(ink.copy(alpha = if (isDarkBackdrop) 0.88f else 0.78f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = "E",
+            style =
+                TextStyle(
+                    fontSize = 10.sp,
+                    lineHeight = 10.sp,
+                    fontWeight = FontWeight.Black,
+                ),
+            color = if (isDarkBackdrop) Color(0xFF141416) else Color.White,
+        )
+    }
+}
+
+@Composable
+internal fun AppleMusicLikeAndMoreActions(
+    isLiked: Boolean,
+    ink: Color,
+    isDarkBackdrop: Boolean,
+    likeActiveColor: Color,
+    onToggleLike: () -> Unit,
+    onShowMenu: () -> Unit,
+    modifier: Modifier = Modifier,
+    buttonSize: Dp = 36.dp,
+    favoriteModifier: Modifier = Modifier,
+) {
+    val surfaceColor = ink.copy(alpha = if (isDarkBackdrop) 0.16f else 0.09f)
+    val iconSize = (buttonSize * 0.50f).coerceIn(16.dp, 22.dp)
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            modifier =
+                favoriteModifier
+                    .size(buttonSize)
+                    .clip(CircleShape)
+                    .background(surfaceColor)
+                    .clickable(onClick = onToggleLike),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = if (isLiked) MetrolistIcons.Default.Favorite else MetrolistIcons.Outlined.FavoriteBorder,
+                contentDescription = stringResource(if (isLiked) Res.string.unlike else Res.string.action_like),
+                tint = if (isLiked) likeActiveColor else ink.copy(alpha = 0.86f),
+                modifier = Modifier.size(iconSize),
+            )
+        }
+        Box(
+            modifier =
+                Modifier
+                    .size(buttonSize)
+                    .clip(CircleShape)
+                    .background(surfaceColor)
+                    .clickable(onClick = onShowMenu),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = MetrolistIcons.Default.MoreHoriz,
+                contentDescription = stringResource(Res.string.more),
+                tint = ink.copy(alpha = 0.92f),
+                modifier = Modifier.size(iconSize),
+            )
+        }
+    }
+}
+
+@Composable
+private fun AppleMusicTranslateFloatingButton(
+    active: Boolean,
+    isLoading: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 40.dp,
+) {
+    val container = if (active) Color.White.copy(alpha = 0.92f) else Color.White.copy(alpha = 0.22f)
+    val tint = if (active) Color(0xFF1A1C21) else Color.White
+    Box(
+        modifier =
+            modifier
+                .size(size)
+                .shadow(
+                    elevation = if (active) 6.dp else 2.dp,
+                    shape = CircleShape,
+                    clip = false,
+                    ambientColor = Color.Black.copy(alpha = 0.35f),
+                    spotColor = Color.Black.copy(alpha = 0.35f),
+                ).clip(CircleShape)
+                .background(container)
+                .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (isLoading) {
+            LoadingIndicator(color = tint, modifier = Modifier.size(18.dp))
+        } else {
+            Icon(
+                imageVector = MetrolistIcons.Outlined.Translate,
+                contentDescription = stringResource(Res.string.lyrics_show_translations),
+                tint = tint,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
+@Composable
+internal fun AppleMusicProgressDock(
+    viewModel: PlayerViewModel,
+    duration: Long,
+    positionMs: Long,
+    isPlaying: Boolean,
+    isLive: Boolean,
+    isCasting: Boolean,
+    canSeek: Boolean,
+    songId: String?,
+    ink: Color,
+    isAutoMixing: Boolean,
+    modifier: Modifier = Modifier,
+    overridePositionMs: Long? = null,
+) {
+    val clampedPos = positionMs.coerceAtLeast(0L)
+    Column(modifier = modifier.fillMaxWidth()) {
+        PlayerProgressSlider(
+            viewModel = viewModel,
+            duration = duration,
+            positionMs = overridePositionMs,
+            isPlaying = isPlaying,
+            textBackgroundColor = ink,
+            canSeek = canSeek,
+            isCasting = isCasting,
+            songId = songId,
+            isLive = isLive,
+            progressColor = ink,
+            showTimers = false,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = formatDuration(clampedPos),
+                style = MaterialTheme.typography.labelMedium,
+                color = ink.copy(alpha = 0.78f),
+            )
+            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                if (isAutoMixing) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier =
+                            Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(ink.copy(alpha = 0.22f))
+                                .padding(horizontal = 9.dp, vertical = 2.dp),
+                    ) {
+                        Icon(
+                            imageVector = MetrolistIcons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            tint = ink.copy(alpha = 0.92f),
+                            modifier = Modifier.size(11.dp),
+                        )
+                        Text(
+                            text = stringResource(Res.string.mixing),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.3.sp,
+                            color = ink.copy(alpha = 0.92f),
+                        )
+                    }
+                } else if (Settings.shared.audioQuality == "HIGH") {
+                    Box(
+                        modifier =
+                            Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(ink.copy(alpha = 0.16f))
+                                .padding(horizontal = 10.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            text = stringResource(Res.string.player_quality_lossless),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.3.sp,
+                            color = ink.copy(alpha = 0.80f),
+                        )
+                    }
+                }
+            }
+            Text(
+                text = "-" + formatDuration((duration - clampedPos).coerceAtLeast(0L)),
+                style = MaterialTheme.typography.labelMedium,
+                color = ink.copy(alpha = 0.78f),
+            )
+        }
+    }
+}
+
+@Composable
+internal fun AppleMusicVolumeRow(
+    volume: Float,
+    onVolumeChange: (Float) -> Unit,
+    ink: Color,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(
+            imageVector = MetrolistIcons.AutoMirrored.Filled.VolumeDown,
+            contentDescription = null,
+            tint = ink.copy(alpha = 0.68f),
+            modifier = Modifier.size(16.dp),
+        )
+        StageVolumeBar(
+            volume = volume,
+            onVolumeChange = onVolumeChange,
+            trackColor = ink.copy(alpha = 0.24f),
+            fillColor = ink,
+            modifier = Modifier.weight(1f),
+        )
+        Icon(
+            imageVector = MetrolistIcons.AutoMirrored.Filled.VolumeUp,
+            contentDescription = null,
+            tint = ink.copy(alpha = 0.68f),
+            modifier = Modifier.size(16.dp),
+        )
+    }
+}
+
+@Composable
+internal fun AppleMusicBottomActionRow(
+    lyricsActive: Boolean,
+    queueActive: Boolean,
+    repeatMode: Int,
+    isAutoMixing: Boolean,
+    ink: Color,
+    isDarkBackdrop: Boolean,
+    accent: Color,
+    onLyricsClick: () -> Unit,
+    onQueueClick: () -> Unit,
+    onCastClick: (() -> Unit)?,
+    isCasting: Boolean,
+    onAutoMixClick: (() -> Unit)?,
+    isWidePortrait: Boolean,
+    modifier: Modifier = Modifier,
+    buttonSize: Dp = 46.dp,
+) {
+    val (activeBg, activeFg) = appleMusicPortraitActionTint(accent, isDarkBackdrop)
+    val inactiveBg = ink.copy(alpha = if (isDarkBackdrop) 0.14f else 0.08f)
+    val showAutoMix = onAutoMixClick != null && Settings.shared.autoMixEnabled
+    val spacing =
+        when {
+            isWidePortrait && !showAutoMix -> 48.dp
+            isWidePortrait -> 34.dp
+            showAutoMix && onCastClick != null -> 20.dp
+            else -> 32.dp
+        }
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(spacing, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        StageAccentCircle(
+            icon = MetrolistIcons.Default.Lyrics,
+            contentDescription = stringResource(Res.string.lyrics),
+            containerColor = if (lyricsActive) activeBg else inactiveBg,
+            contentColor = if (lyricsActive) activeFg else ink.copy(alpha = 0.86f),
+            onClick = onLyricsClick,
+            size = buttonSize,
+            iconSize = 21.dp,
+        )
+        if (onCastClick != null) {
+            StageAccentCircle(
+                icon = if (isCasting) MetrolistIcons.Filled.Cast else MetrolistIcons.Outlined.Cast,
+                contentDescription = stringResource(Res.string.cast),
+                containerColor = if (isCasting) activeBg else Color.Transparent,
+                contentColor = if (isCasting) activeFg else ink.copy(alpha = 0.82f),
+                onClick = onCastClick,
+                size = buttonSize,
+                iconSize = 21.dp,
+            )
+        }
+        Box(contentAlignment = Alignment.Center) {
+            StageAccentCircle(
+                icon = MetrolistIcons.AutoMirrored.Rounded.QueueMusic,
+                contentDescription = stringResource(Res.string.queue),
+                containerColor = if (queueActive) activeBg else inactiveBg,
+                contentColor = if (queueActive) activeFg else ink.copy(alpha = 0.86f),
+                onClick = onQueueClick,
+                size = buttonSize,
+                iconSize = 21.dp,
+            )
+            if (repeatMode == 1 || repeatMode == 2) {
+                Box(
+                    modifier =
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = (-2).dp, y = 2.dp)
+                            .size(16.dp)
+                            .clip(CircleShape)
+                            .background(if (isDarkBackdrop) Color.Black.copy(alpha = 0.42f) else ink.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector =
+                            if (repeatMode == 1) MetrolistIcons.Rounded.RepeatOne else MetrolistIcons.Rounded.Repeat,
+                        contentDescription = null,
+                        tint = ink,
+                        modifier = Modifier.size(11.dp),
+                    )
+                }
+            }
+        }
+        if (showAutoMix && onAutoMixClick != null) {
+            StageAccentCircle(
+                icon = MetrolistIcons.Outlined.AutoAwesome,
+                contentDescription = stringResource(Res.string.automix),
+                containerColor = if (isAutoMixing) activeBg else inactiveBg,
+                contentColor = if (isAutoMixing) activeFg else ink.copy(alpha = 0.86f),
+                onClick = onAutoMixClick,
+                size = buttonSize,
+                iconSize = 20.dp,
+            )
+        }
     }
 }
 
@@ -1696,6 +2561,18 @@ private fun StageSplitLyrics(
     showTranslations: Boolean,
     canSeek: Boolean,
     onSeek: (Long) -> Unit,
+    fontSizeSp: Float = 36f,
+    lineHeightSp: Float = 43f,
+    backgroundFontSizeSp: Float = 21f,
+    backgroundLineHeightSp: Float = 27f,
+    translationFontSizeSp: Float = 19f,
+    translationLineHeightSp: Float = 25f,
+    lineSpacing: Dp = 24.dp,
+    horizontalStartPadding: Dp = 14.dp,
+    horizontalEndPadding: Dp? = null,
+    topAnchorFraction: Float = 0.10f,
+    topPadFraction: Float = 0.14f,
+    bottomPadFraction: Float = 0.62f,
 ) {
     val hasTiming = remember(lyrics) { LyricsUtils.hasPlaybackTiming(lyrics) }
     val rows = remember(lyrics, hasTiming) { buildSplitLyricsRows(lyrics, hasTiming) }
@@ -1760,9 +2637,9 @@ private fun StageSplitLyrics(
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val density = LocalDensity.current
         val viewportHeightPx = with(density) { maxHeight.toPx() }
-        val topPad = (maxHeight * 0.14f).coerceIn(28.dp, 110.dp)
-        val topAnchorPx = with(density) { (maxHeight * 0.10f).roundToPx() }
-        val bottomPad = (maxHeight * 0.62f).coerceAtLeast(180.dp)
+        val topPad = (maxHeight * topPadFraction).coerceIn(28.dp, 160.dp)
+        val topAnchorPx = with(density) { (maxHeight * topAnchorFraction).roundToPx() }
+        val bottomPad = (maxHeight * bottomPadFraction).coerceAtLeast(160.dp)
         val hasViewportHeight = maxHeight > 0.dp
         LaunchedEffect(songId, lyricsStructureKey, hasViewportHeight, topAnchorPx) {
             if (rows.isNotEmpty() && hasViewportHeight) {
@@ -1869,11 +2746,11 @@ private fun StageSplitLyrics(
             }
             lastScrolledRowIndex = clamped
         }
-        val splitEndPadding = if (Settings.shared.vocalControlEnabled) 44.dp else 20.dp
+        val splitEndPadding = horizontalEndPadding ?: if (Settings.shared.vocalControlEnabled) 44.dp else 20.dp
         LazyColumn(
             state = listState,
-            contentPadding = PaddingValues(top = topPad, bottom = bottomPad, start = 14.dp, end = splitEndPadding),
-            verticalArrangement = Arrangement.spacedBy(24.dp),
+            contentPadding = PaddingValues(top = topPad, bottom = bottomPad, start = horizontalStartPadding, end = splitEndPadding),
+            verticalArrangement = Arrangement.spacedBy(lineSpacing),
             modifier =
                 Modifier
                     .fillMaxSize()
@@ -2056,10 +2933,10 @@ private fun StageSplitLyrics(
                             val visualAlignment = if (isRtl) TextAlign.Right else TextAlign.Left
                             val pivotX = if (isRtl) 1f else 0f
                             val mainStyle =
-                                remember(isRtl, hasJoining, visualAlignment, bodyStyle) {
+                                remember(isRtl, hasJoining, visualAlignment, bodyStyle, fontSizeSp, lineHeightSp) {
                                     TextStyle(
-                                        fontSize = 36.sp,
-                                        lineHeight = 43.sp,
+                                        fontSize = fontSizeSp.sp,
+                                        lineHeight = lineHeightSp.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         letterSpacing = if (hasJoining) 0.sp else (-0.6).sp,
                                         textAlign = visualAlignment,
@@ -2184,8 +3061,8 @@ private fun StageSplitLyrics(
                                         text = row.backgroundLine,
                                         style =
                                             TextStyle(
-                                                fontSize = 21.sp,
-                                                lineHeight = 27.sp,
+                                                fontSize = backgroundFontSizeSp.sp,
+                                                lineHeight = backgroundLineHeightSp.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 letterSpacing = (-0.3).sp,
                                                 textMotion = TextMotion.Animated,
@@ -2215,8 +3092,8 @@ private fun StageSplitLyrics(
                                         text = translation,
                                         style =
                                             TextStyle(
-                                                fontSize = 19.sp,
-                                                lineHeight = 25.sp,
+                                                fontSize = translationFontSizeSp.sp,
+                                                lineHeight = translationLineHeightSp.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 textMotion = TextMotion.Animated,
                                             ),
@@ -2248,6 +3125,7 @@ private fun StageQueueOverlayPane(
     onClose: () -> Unit,
     showCloseButton: Boolean,
     modifier: Modifier = Modifier,
+    showGrabber: Boolean = true,
 ) {
     var autoLoadMore by Settings.shared::autoLoadMore
     var autoMixEnabled by Settings.shared::autoMixEnabled
@@ -2297,24 +3175,28 @@ private fun StageQueueOverlayPane(
             ),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            Box(
-                modifier =
-                    Modifier
-                        .align(Alignment.Center)
-                        .size(width = 36.dp, height = 4.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.42f)),
-            )
-            if (showCloseButton) {
-                StageCircleButton(
-                    icon = MetrolistIcons.Default.Close,
-                    contentDescription = stringResource(Res.string.close),
-                    size = 36.dp,
-                    iconSize = 18.dp,
-                    onClick = onClose,
-                    modifier = Modifier.align(Alignment.CenterEnd),
-                )
+        if (showGrabber || showCloseButton) {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                if (showGrabber) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .align(Alignment.Center)
+                                .size(width = 36.dp, height = 4.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.42f)),
+                    )
+                }
+                if (showCloseButton) {
+                    StageCircleButton(
+                        icon = MetrolistIcons.Default.Close,
+                        contentDescription = stringResource(Res.string.close),
+                        size = 36.dp,
+                        iconSize = 18.dp,
+                        onClick = onClose,
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                    )
+                }
             }
         }
         Row(

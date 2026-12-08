@@ -269,4 +269,66 @@ class LyricsStageLogicTest {
         assertEquals(-1, gap.first)
         assertEquals(1, gap.second)
     }
+
+    @Test
+    fun applePortraitLyricsLayoutActivatesForIphoneAndIpadPortraitOnly() {
+        assertTrue(
+            shouldUseApplePortraitLyricsLayout(
+                isTv = false,
+                isAppleMobile = true,
+                stageSplitLayout = false,
+                maxHeight = 852.dp,
+            ),
+        )
+        assertTrue(
+            shouldUseApplePortraitLyricsLayout(
+                isTv = false,
+                isAppleMobile = true,
+                stageSplitLayout = false,
+                maxHeight = 667.dp,
+            ),
+        )
+        assertFalse(
+            shouldUseApplePortraitLyricsLayout(
+                isTv = false,
+                isAppleMobile = true,
+                stageSplitLayout = true,
+                maxHeight = 834.dp,
+            ),
+        )
+        assertFalse(
+            shouldUseApplePortraitLyricsLayout(
+                isTv = false,
+                isAppleMobile = false,
+                stageSplitLayout = false,
+                maxHeight = 852.dp,
+            ),
+        )
+        assertFalse(
+            shouldUseApplePortraitLyricsLayout(
+                isTv = true,
+                isAppleMobile = true,
+                stageSplitLayout = false,
+                maxHeight = 1080.dp,
+            ),
+        )
+        assertFalse(
+            shouldUseApplePortraitLyricsLayout(
+                isTv = false,
+                isAppleMobile = true,
+                stageSplitLayout = false,
+                maxHeight = 390.dp,
+            ),
+        )
+    }
+
+    @Test
+    fun appleMusicPortraitActionTintNeverReturnsNearBlackOnDarkBackdrop() {
+        val (blackBg, blackFg) = appleMusicPortraitActionTint(Color.Black, isDarkBackdrop = true)
+        assertEquals(Color.White, blackFg)
+        assertTrue(blackBg.alpha >= 0.25f)
+        assertTrue(blackBg.luminance() > 0.5f)
+        assertEquals(24.dp, appleMusicPortraitHorizontalPadding(393.dp))
+        assertEquals(40.dp, appleMusicPortraitHorizontalPadding(834.dp))
+    }
 }

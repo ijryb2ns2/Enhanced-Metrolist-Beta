@@ -74,6 +74,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidthIn
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -91,6 +92,7 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -124,6 +126,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -1423,10 +1426,11 @@ fun PlayerScreen(
                     if (isImmersive) 16.dp else 0.dp,
                 )
             // Without the TV drag handle, the bottom controls with the moved actions fit the plain peek height.
+            val applePortraitNowPlaying = isAppleMobile && !useLandscapeLayout && !isTv && playerType == PlayerType.MODERN
             val usesCompactQueuePeek = playerActionsAtBottom && !isTv
             val queuePeekHeight =
                 when {
-                    useLandscapeLayout -> 0.dp
+                    useLandscapeLayout || applePortraitNowPlaying -> 0.dp
                     usesCompactQueuePeek -> QueuePeekHeight + navigationBarBottomPadding
                     else -> QueuePeekHeight + 16.dp + navigationBarBottomPadding
                 }
@@ -2003,7 +2007,12 @@ fun PlayerScreen(
                                     displaySong = stageDisplaySong,
                                     crossfadeNextArtworkUrl = crossfadeNextArtworkUrl,
                                     artworkCrossfadeProgress = artworkCrossfadeProgress,
-                                    onOpenCast = openCastDialog,
+                                    onOpenCast =
+                                        openCastDialog.takeIf {
+                                            platform.supportsCasting &&
+                                                Settings.shared.isPlayerCastButtonVisible &&
+                                                !isListenTogetherGuest
+                                        },
                                     motionBackground =
                                         if (renderStageCover) {
                                             { backgroundModifier ->
@@ -2202,6 +2211,17 @@ fun PlayerScreen(
                                     portraitScroll.scrollTo(snapshotFlow { portraitScroll.maxValue }.first { it > 0 })
                                 }
                             }
+                            val isWideApplePortrait = screenWidth >= 600.dp
+                            val isCompactApplePortrait = maxHeight < 700.dp
+                            val applePortraitHorizontalPad = appleMusicPortraitHorizontalPadding(screenWidth)
+                            val applePortraitInk = textBackgroundColor
+                            val isDarkAppleBackdrop = applePortraitInk.luminance() >= 0.5f
+                            val portraitColumnBottomPadding =
+                                if (applePortraitNowPlaying) {
+                                    if (isCompactApplePortrait) 10.dp else 16.dp
+                                } else {
+                                    0.dp
+                                }
                             Column(
                                 modifier =
                                     Modifier
@@ -2217,10 +2237,20 @@ fun PlayerScreen(
                                                 Modifier.fillMaxHeight()
                                             },
                                         ).windowInsetsPadding(WindowInsets.safeDrawing)
-                                        .windowInsetsPadding(
-                                            WindowInsets.mandatorySystemGestures.only(WindowInsetsSides.Bottom),
-                                        ).padding(horizontal = 24.dp)
-                                        .padding(top = 16.dp),
+                                        .then(
+                                            if (applePortraitNowPlaying) {
+                                                Modifier
+                                            } else {
+                                                Modifier.windowInsetsPadding(
+                                                    WindowInsets.mandatorySystemGestures.only(WindowInsetsSides.Bottom),
+                                                )
+                                            },
+                                        ).padding(
+                                            horizontal = if (applePortraitNowPlaying) applePortraitHorizontalPad else 24.dp,
+                                        ).padding(
+                                            top = if (applePortraitNowPlaying) 6.dp else 16.dp,
+                                            bottom = portraitColumnBottomPadding,
+                                        ),
                             ) {
                                 AnimatedContent(
                                     targetState = uiState.isLyricsVisible,
@@ -2264,8 +2294,23 @@ fun PlayerScreen(
                                             modifier = Modifier.fillMaxSize(),
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                         ) {
+                                            if (applePortraitNowPlaying) {
+                                                AnimatedVisibility(
+                                                    visible = !canvasMinimalUi,
+                                                    enter = canvasControlsEnter,
+                                                    exit = canvasControlsExit,
+                                                ) {
+                                                    AppleMusicGrabberPill(
+                                                        ink = applePortraitInk,
+                                                        onClose = {
+                                                            hapticManager.perform(HapticEvent.PRESS)
+                                                            onClose()
+                                                        },
+                                                    )
+                                                }
+                                            }
                                             AnimatedVisibility(
-                                                visible = !canvasMinimalUi && !playerActionsAtBottom,
+                                                visible = !applePortraitNowPlaying && !canvasMinimalUi && !playerActionsAtBottom,
                                                 enter = canvasControlsEnter,
                                                 exit = canvasControlsExit,
                                             ) {
@@ -2779,19 +2824,64 @@ fun PlayerScreen(
                                                         )
                                                     ) {
                                                         with(sharedTransitionScope) {
+                                                            val effectiveArtShape =
+                                                                if (applePortraitNowPlaying) RoundedCornerShape(14.dp) else albumArtShape
+                                                            val appleArtworkMaxSide =
+                                                                if (isWideApplePortrait) {
+                                                                    minOf(screenWidth * 0.62f, maxHeight * 0.42f)
+                                                                } else {
+                                                                    minOf(screenWidth - applePortraitHorizontalPad * 2, maxHeight * 0.42f)
+                                                                }.coerceAtLeast(160.dp)
+                                                            val appleGlowColor =
+                                                                (gradientColors.firstOrNull() ?: MaterialTheme.colorScheme.primary)
+                                                                    .copy(alpha = if (isDarkAppleBackdrop) 0.28f else 0.14f)
                                                             Box(
                                                                 modifier =
                                                                     Modifier
-                                                                        .sharedElement(
+                                                                        .then(
+                                                                            if (applePortraitNowPlaying) {
+                                                                                Modifier
+                                                                                    .sizeIn(
+                                                                                        maxWidth = appleArtworkMaxSide,
+                                                                                        maxHeight = appleArtworkMaxSide,
+                                                                                    ).drawBehind {
+                                                                                        val glowRadius = size.maxDimension * 0.78f
+                                                                                        if (glowRadius > 0f) {
+                                                                                            drawCircle(
+                                                                                                brush =
+                                                                                                    Brush.radialGradient(
+                                                                                                        colors =
+                                                                                                            listOf(
+                                                                                                                appleGlowColor,
+                                                                                                                Color.Transparent,
+                                                                                                            ),
+                                                                                                        center = center,
+                                                                                                        radius = glowRadius,
+                                                                                                    ),
+                                                                                                radius = glowRadius,
+                                                                                                center = center,
+                                                                                            )
+                                                                                        }
+                                                                                    }.shadow(
+                                                                                        elevation = 22.dp,
+                                                                                        shape = effectiveArtShape,
+                                                                                        clip = false,
+                                                                                        ambientColor = Color.Black.copy(alpha = 0.45f),
+                                                                                        spotColor = Color.Black.copy(alpha = 0.45f),
+                                                                                    )
+                                                                            } else {
+                                                                                Modifier
+                                                                            },
+                                                                        ).sharedElement(
                                                                             sharedContentState =
                                                                                 rememberSharedContentState(
                                                                                     ALBUM_ART_SHARED_KEY,
                                                                                 ),
                                                                             animatedVisibilityScope = this@AnimatedContent,
                                                                             boundsTransform = albumArtBoundsTransform,
-                                                                            clipInOverlayDuringTransition = OverlayClip(albumArtShape),
+                                                                            clipInOverlayDuringTransition = OverlayClip(effectiveArtShape),
                                                                         ).aspectRatio(1f)
-                                                                        .clip(albumArtShape),
+                                                                        .clip(effectiveArtShape),
                                                             ) {
                                                                 CrossfadeArtwork(
                                                                     animate = LocalPlayerContentActive.current,
@@ -2926,33 +3016,45 @@ fun PlayerScreen(
                                                 Column(
                                                     verticalArrangement = Arrangement.spacedBy(4.dp),
                                                 ) {
-                                                    Text(
-                                                        text = displayedSong?.title ?: stringResource(Res.string.unknown),
-                                                        style =
-                                                            if (usesCanvasThumbnail) {
-                                                                MaterialTheme.typography.titleMedium
-                                                            } else {
-                                                                MaterialTheme.typography.titleLarge
-                                                            },
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = metadataColor,
-                                                        maxLines = 1,
-                                                        softWrap = false,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        modifier =
-                                                            Modifier
-                                                                .clickable(enabled = displayedSong?.albumId != null) {
-                                                                    displayedSong?.albumId?.let(onNavigateToAlbum)
-                                                                }.then(
-                                                                    displayedSong?.let { song ->
-                                                                        rememberTrackMarquee(
-                                                                            trackId = song.id,
-                                                                            enabled = LocalPlayerContentActive.current,
-                                                                            initialDelayMillis = 3000L,
-                                                                        )
-                                                                    } ?: Modifier,
-                                                                ),
-                                                    )
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    ) {
+                                                        Text(
+                                                            text = displayedSong?.title ?: stringResource(Res.string.unknown),
+                                                            style =
+                                                                if (usesCanvasThumbnail) {
+                                                                    MaterialTheme.typography.titleMedium
+                                                                } else {
+                                                                    MaterialTheme.typography.titleLarge
+                                                                },
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = metadataColor,
+                                                            maxLines = 1,
+                                                            softWrap = false,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier =
+                                                                Modifier
+                                                                    .weight(1f, fill = false)
+                                                                    .clickable(enabled = displayedSong?.albumId != null) {
+                                                                        displayedSong?.albumId?.let(onNavigateToAlbum)
+                                                                    }.then(
+                                                                        displayedSong?.let { song ->
+                                                                            rememberTrackMarquee(
+                                                                                trackId = song.id,
+                                                                                enabled = LocalPlayerContentActive.current,
+                                                                                initialDelayMillis = 3000L,
+                                                                            )
+                                                                        } ?: Modifier,
+                                                                    ),
+                                                        )
+                                                        if (applePortraitNowPlaying && displayedSong?.isExplicit == true) {
+                                                            AppleMusicExplicitBadge(
+                                                                ink = metadataColor,
+                                                                isDarkBackdrop = metadataColor.luminance() >= 0.5f,
+                                                            )
+                                                        }
+                                                    }
                                                     PlayerArtistLine(
                                                         artists = displayedSong?.artists,
                                                         onNavigateToArtist = onNavigateToArtist,
@@ -3042,6 +3144,34 @@ fun PlayerScreen(
                                                 buttonColor = metadataColor,
                                                 onButtonColor = vintageOnButtonColor(metadataColor),
                                             )
+                                        } else if (applePortraitNowPlaying) {
+                                            AppleMusicLikeAndMoreActions(
+                                                isLiked = isLiked,
+                                                ink = metadataColor,
+                                                isDarkBackdrop = metadataColor.luminance() >= 0.5f,
+                                                likeActiveColor =
+                                                    appleMusicLikeTint(
+                                                        accent = MaterialTheme.colorScheme.primary,
+                                                        isDarkBackdrop = metadataColor.luminance() >= 0.5f,
+                                                    ),
+                                                onToggleLike = {
+                                                    Logger.d("Haptics", "Trigger PlayerScreen like click liked=$isLiked")
+                                                    hapticManager.toggle(!isLiked)
+                                                    toggleDisplayedLike()
+                                                },
+                                                onShowMenu = {
+                                                    hapticManager.perform(HapticEvent.PRESS)
+                                                    showPlayerMenu = true
+                                                },
+                                                buttonSize = if (isWideApplePortrait) 38.dp else 36.dp,
+                                                favoriteModifier =
+                                                    Modifier.onGloballyPositioned { coordinates ->
+                                                        playerRootCoordinates?.let { root ->
+                                                            fullscreenFavoriteBounds =
+                                                                root.localBoundingBoxOf(coordinates, clipBounds = false)
+                                                        }
+                                                    },
+                                            )
                                         } else {
                                             PlayerActionRow(
                                                 isLyricsVisible = uiState.isLyricsVisible,
@@ -3081,20 +3211,43 @@ fun PlayerScreen(
                                     enter = canvasControlsEnter,
                                     exit = canvasControlsExit,
                                 ) {
-                                    Column {
-                                        Spacer(modifier = Modifier.height(12.dp))
-                                        PlayerProgressSlider(
-                                            viewModel = viewModel,
-                                            duration = duration,
-                                            positionMs = transitionPositionMs,
-                                            isPlaying = isPlaying,
-                                            textBackgroundColor = textBackgroundColor,
-                                            canSeek = !isListenTogetherGuest && transitionPositionMs == null,
-                                            isCasting = castState.isConnected,
-                                            songId = currentSong?.id,
-                                            progressColor = textBackgroundColor.takeIf { playerType == PlayerType.CLASSIC },
-                                            isLive = uiState.isLive || playbackResource?.isLive == true,
-                                        )
+                                    if (applePortraitNowPlaying) {
+                                        val livePortraitPosition by viewModel.currentPosition.collectWhilePlayerActive()
+                                        val portraitIsAutoMixing by
+                                            playerConnection?.isAutoMixTransitioning?.collectWhilePlayerActive()
+                                                ?: remember { mutableStateOf(false) }
+                                        Column {
+                                            Spacer(modifier = Modifier.height(if (isCompactApplePortrait) 10.dp else 14.dp))
+                                            AppleMusicProgressDock(
+                                                viewModel = viewModel,
+                                                duration = duration,
+                                                positionMs = transitionPositionMs ?: livePortraitPosition,
+                                                overridePositionMs = transitionPositionMs,
+                                                isPlaying = isPlaying,
+                                                isLive = uiState.isLive || playbackResource?.isLive == true,
+                                                isCasting = castState.isConnected,
+                                                canSeek = !isListenTogetherGuest && transitionPositionMs == null,
+                                                songId = currentSong?.id,
+                                                ink = applePortraitInk,
+                                                isAutoMixing = portraitIsAutoMixing,
+                                            )
+                                        }
+                                    } else {
+                                        Column {
+                                            Spacer(modifier = Modifier.height(12.dp))
+                                            PlayerProgressSlider(
+                                                viewModel = viewModel,
+                                                duration = duration,
+                                                positionMs = transitionPositionMs,
+                                                isPlaying = isPlaying,
+                                                textBackgroundColor = textBackgroundColor,
+                                                canSeek = !isListenTogetherGuest && transitionPositionMs == null,
+                                                isCasting = castState.isConnected,
+                                                songId = currentSong?.id,
+                                                progressColor = textBackgroundColor.takeIf { playerType == PlayerType.CLASSIC },
+                                                isLive = uiState.isLive || playbackResource?.isLive == true,
+                                            )
+                                        }
                                     }
                                 }
 
@@ -3107,7 +3260,16 @@ fun PlayerScreen(
                                 ) {
                                     Column {
                                         if (!isListenTogetherGuest) {
-                                            Spacer(modifier = Modifier.height(8.dp))
+                                            Spacer(
+                                                modifier =
+                                                    Modifier.height(
+                                                        if (applePortraitNowPlaying) {
+                                                            if (isCompactApplePortrait) 10.dp else 14.dp
+                                                        } else {
+                                                            8.dp
+                                                        },
+                                                    ),
+                                            )
 
                                             when (playerType) {
                                                 PlayerType.CLASSIC -> {
@@ -3214,46 +3376,104 @@ fun PlayerScreen(
                                                 }
 
                                                 PlayerType.MODERN -> {
-                                                    PlayerPrimaryControls(
-                                                        isPlaying = isPlaying,
-                                                        isLoading = isPlayerLoading && contentActive,
-                                                        showLoadingIndicator = !hasVisibleVideoTransitionIndicator,
-                                                        playText = stringResource(Res.string.play),
-                                                        pauseText = stringResource(Res.string.pause),
-                                                        plainGlyphs = true,
-                                                        onSkipPrevious = {
-                                                            Logger.d("Haptics", "Trigger PlayerScreen previous click")
-                                                            hapticManager.perform(HapticEvent.PRESS)
-                                                            viewModel.previous()
-                                                        },
-                                                        onTogglePlay = {
-                                                            Logger.d(
-                                                                "Haptics",
-                                                                "Trigger PlayerScreen play pause click isPlaying=$isPlaying",
-                                                            )
-                                                            viewModel.togglePlayPause()
-                                                        },
-                                                        onSkipNext = {
-                                                            Logger.d("Haptics", "Trigger PlayerScreen next click")
-                                                            hapticManager.perform(HapticEvent.PRESS)
-                                                            viewModel.next()
-                                                        },
-                                                        showLabels = true,
-                                                        sideButtonContainerColor = sideButtonContainerColor,
-                                                        sideButtonContentColor = sideButtonContentColor,
-                                                        useRoundedRect = Settings.shared.useRoundedRectPlayButton,
-                                                        modifier = Modifier.fillMaxWidth(),
-                                                        buttonHeight = primaryControlSize,
-                                                        playPauseFocusRequester = playPauseFocusRequester,
-                                                    )
+                                                    CompositionLocalProvider(
+                                                        LocalContentColor provides
+                                                            if (applePortraitNowPlaying) applePortraitInk else LocalContentColor.current,
+                                                    ) {
+                                                        PlayerPrimaryControls(
+                                                            isPlaying = isPlaying,
+                                                            isLoading = isPlayerLoading && contentActive,
+                                                            showLoadingIndicator = !hasVisibleVideoTransitionIndicator,
+                                                            playText = stringResource(Res.string.play),
+                                                            pauseText = stringResource(Res.string.pause),
+                                                            plainGlyphs = true,
+                                                            onSkipPrevious = {
+                                                                Logger.d("Haptics", "Trigger PlayerScreen previous click")
+                                                                hapticManager.perform(HapticEvent.PRESS)
+                                                                viewModel.previous()
+                                                            },
+                                                            onTogglePlay = {
+                                                                Logger.d(
+                                                                    "Haptics",
+                                                                    "Trigger PlayerScreen play pause click isPlaying=$isPlaying",
+                                                                )
+                                                                viewModel.togglePlayPause()
+                                                            },
+                                                            onSkipNext = {
+                                                                Logger.d("Haptics", "Trigger PlayerScreen next click")
+                                                                hapticManager.perform(HapticEvent.PRESS)
+                                                                viewModel.next()
+                                                            },
+                                                            showLabels = !applePortraitNowPlaying,
+                                                            sideButtonContainerColor = sideButtonContainerColor,
+                                                            sideButtonContentColor = sideButtonContentColor,
+                                                            useRoundedRect = Settings.shared.useRoundedRectPlayButton,
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            buttonHeight =
+                                                                if (applePortraitNowPlaying) {
+                                                                    if (isCompactApplePortrait) 48.dp else 58.dp
+                                                                } else {
+                                                                    primaryControlSize
+                                                                },
+                                                            playPauseFocusRequester = playPauseFocusRequester,
+                                                        )
+                                                    }
                                                 }
                                             }
+                                        }
+                                        if (applePortraitNowPlaying) {
+                                            val portraitVolume by
+                                                playerConnection?.volume?.collectWhilePlayerActive()
+                                                    ?: remember { mutableFloatStateOf(1f) }
+                                            val portraitIsAutoMixing by
+                                                playerConnection?.isAutoMixTransitioning?.collectWhilePlayerActive()
+                                                    ?: remember { mutableStateOf(false) }
+                                            Spacer(modifier = Modifier.height(if (isCompactApplePortrait) 10.dp else 14.dp))
+                                            AppleMusicVolumeRow(
+                                                volume = portraitVolume,
+                                                onVolumeChange = { playerConnection?.setVolume(it) },
+                                                ink = applePortraitInk,
+                                            )
+                                            Spacer(modifier = Modifier.height(if (isCompactApplePortrait) 10.dp else 14.dp))
+                                            AppleMusicBottomActionRow(
+                                                lyricsActive = uiState.isLyricsVisible,
+                                                queueActive = queueOpen,
+                                                repeatMode = repeatMode,
+                                                isAutoMixing = portraitIsAutoMixing,
+                                                ink = applePortraitInk,
+                                                isDarkBackdrop = isDarkAppleBackdrop,
+                                                accent = MaterialTheme.colorScheme.primary,
+                                                onLyricsClick = {
+                                                    Logger.d("Haptics", "Trigger PlayerScreen lyrics button click")
+                                                    hapticManager.toggle(!uiState.isLyricsVisible)
+                                                    viewModel.setLyricsVisible(!uiState.isLyricsVisible)
+                                                },
+                                                onQueueClick = {
+                                                    hapticManager.perform(HapticEvent.PRESS)
+                                                    openQueueSheet()
+                                                },
+                                                onCastClick =
+                                                    openCastDialog.takeIf {
+                                                        platform.supportsCasting &&
+                                                            Settings.shared.isPlayerCastButtonVisible &&
+                                                            !isListenTogetherGuest
+                                                    },
+                                                isCasting = castState.isConnected,
+                                                onAutoMixClick =
+                                                    if (currentSong != null) {
+                                                        { showAutoMixEditor = true }
+                                                    } else {
+                                                        null
+                                                    },
+                                                isWidePortrait = isWideApplePortrait,
+                                                buttonSize = if (isCompactApplePortrait) 42.dp else 46.dp,
+                                            )
                                         }
                                     }
                                 }
 
                                 playerControlsTransition.AnimatedVisibility(
-                                    visible = { (_, minimalUi) -> !minimalUi && !lyricsFullscreen },
+                                    visible = { (_, minimalUi) -> !applePortraitNowPlaying && !minimalUi && !lyricsFullscreen },
                                     enter = canvasControlsEnter,
                                     exit = canvasControlsExit,
                                 ) {
@@ -3293,7 +3513,7 @@ fun PlayerScreen(
                                 backHandlerEnabled = isPlayerBackHandlerEnabled,
                                 predictiveBack = true,
                                 modifier = Modifier.fillMaxSize().padding(top = queueSheetTopPadding),
-                                isDraggableWhenCollapsed = true,
+                                isDraggableWhenCollapsed = !applePortraitNowPlaying,
                                 collapsedContentAlpha = { progress -> (1f - progress * 5f).coerceIn(0f, 1f) },
                                 contentAlpha = { progress -> ((progress - 0.2f) * 4f).coerceIn(0f, 1f) },
                                 preserveContentWhenCollapsed = false,
@@ -3317,7 +3537,9 @@ fun PlayerScreen(
                                     }
                                 },
                                 collapsedContent = {
-                                    if (playerType == PlayerType.CLASSIC) {
+                                    if (applePortraitNowPlaying) {
+                                        // Action buttons are rendered inline in the Apple Music portrait dock.
+                                    } else if (playerType == PlayerType.CLASSIC) {
                                         VintageClassicBottomBar(
                                             queueText = stringResource(Res.string.queue),
                                             sleepTimerText = stringResource(Res.string.sleep_timer),
