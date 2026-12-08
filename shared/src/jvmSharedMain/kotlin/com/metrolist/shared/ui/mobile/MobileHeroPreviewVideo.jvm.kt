@@ -20,6 +20,16 @@ internal actual suspend fun resolveHeroPreviewAudioStream(
     forceRefresh: Boolean,
 ): HeroPreviewAudioStream? = null
 
+internal actual suspend fun prewarmRaceHeroPreview(
+    controller: PlaybackController,
+    candidates: List<HeroPreviewStream>,
+    startMs: Long,
+    timeoutMs: Long,
+    accurateSeek: Boolean,
+    maxConcurrent: Int,
+    failedKeys: MutableSet<Pair<String, String?>>,
+): HeroPreviewStream? = null
+
 internal actual fun prewarmHeroPreview(
     stream: HeroPreviewStream,
     startMs: Long,

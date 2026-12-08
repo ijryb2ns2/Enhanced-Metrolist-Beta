@@ -97,6 +97,7 @@ internal class IosMusicVideoSurfacePlayer(
     private var standaloneSeekCompletedAt: TimeMark? = null
     private var pendingStandalonePrepareMs: Long? = null
     private var pendingStandaloneSeekToleranceSec: Double = 0.1
+    private var requestedStandaloneTargetMs: Long = -1L
     var standaloneTargetMs: Long = 0L
         private set
     private var standaloneAudioEnabled = withAudio && !startMuted
@@ -120,11 +121,12 @@ internal class IosMusicVideoSurfacePlayer(
         setFillContainer(false)
         val headerOptions: Map<Any?, *>? =
             headers.takeIf { it.isNotEmpty() }?.let { mapOf<Any?, Any>("AVURLAssetHTTPHeaderFieldsKey" to it) }
+        val forwardBufferSec = if (withAudio) 1.5 else 3.0
         val nativeUrl = NSURL.URLWithString(url)
         if (nativeUrl != null) {
             val asset = AVURLAsset(uRL = nativeUrl, options = headerOptions)
             val item = AVPlayerItem(asset = asset)
-            item.preferredForwardBufferDuration = 3.0
+            item.preferredForwardBufferDuration = forwardBufferSec
             player.replaceCurrentItemWithPlayerItem(item)
             failureObserver =
                 NSNotificationCenter.defaultCenter.addObserverForName(
@@ -156,7 +158,7 @@ internal class IosMusicVideoSurfacePlayer(
         } else if (companion != null && resolvedAudioAsset != null) {
             companion.automaticallyWaitsToMinimizeStalling = true
             val audioItem = AVPlayerItem(asset = resolvedAudioAsset)
-            audioItem.preferredForwardBufferDuration = 3.0
+            audioItem.preferredForwardBufferDuration = forwardBufferSec
             companion.replaceCurrentItemWithPlayerItem(audioItem)
             applyAudioRouting()
             audioFailureObserver =
@@ -331,13 +333,15 @@ internal class IosMusicVideoSurfacePlayer(
         if (closed) return
         val targetMs = positionMs.coerceAtLeast(0L)
         val safeTolerance = seekToleranceSec.coerceAtLeast(0.05)
-        if (standaloneTargetMs == targetMs &&
+        val matchesExisting = requestedStandaloneTargetMs == targetMs || standaloneTargetMs == targetMs
+        if (matchesExisting &&
             (standaloneSeekCompleted || standaloneSeekInFlight || pendingStandalonePrepareMs == targetMs)
         ) {
             pendingStandaloneSeekToleranceSec = safeTolerance
             pollStandalonePreparation()
             return
         }
+        requestedStandaloneTargetMs = targetMs
         standaloneTargetMs = targetMs
         standaloneSeekCompleted = false
         standaloneSeekCompletedAt = null
@@ -369,7 +373,9 @@ internal class IosMusicVideoSurfacePlayer(
         seekToleranceSec: Double = 0.1,
     ) {
         if (closed) return
-        val targetMs = clampHeroPreviewSeekMs(positionMs, durationMs())
+        val safeRequestedMs = positionMs.coerceAtLeast(0L)
+        val targetMs = clampHeroPreviewSeekMs(safeRequestedMs, durationMs())
+        requestedStandaloneTargetMs = safeRequestedMs
         standaloneTargetMs = targetMs
         pendingStandalonePrepareMs = null
         val gen = ++standaloneSeekGeneration
@@ -394,31 +400,71 @@ internal class IosMusicVideoSurfacePlayer(
             return
         }
         standaloneSeekInFlight = true
+        val safeTolerance = seekToleranceSec.coerceAtLeast(0.05)
+        val fastKeyframeSnap = safeTolerance > 0.5
         val target = CMTimeMakeWithSeconds(targetMs / 1000.0, 600)
-        val tolerance = CMTimeMakeWithSeconds(seekToleranceSec.coerceAtLeast(0.05), 600)
+        val toleranceBefore = CMTimeMakeWithSeconds(safeTolerance, 600)
+        // Prefer snapping to the preceding IDR keyframe so untrimmed previews keep tail headroom.
+        val toleranceAfter = CMTimeMakeWithSeconds(if (fastKeyframeSnap) minOf(safeTolerance, 1.0) else safeTolerance, 600)
         val companion = audioPlayer
-        var remaining = if (companion != null) 2 else 1
+        var videoDone = false
+        var audioDone = companion == null
+        var audioAligned = companion == null || !fastKeyframeSnap
+        var audioSeekToken = 0L
+        val initialAudioToken = if (companion != null) ++audioSeekToken else 0L
+
+        fun finishIfReady() {
+            if (videoDone && audioDone && audioAligned) {
+                standaloneSeekInFlight = false
+                standaloneSeekCompleted = true
+                standaloneSeekCompletedAt = TimeSource.Monotonic.markNow()
+                completedSeekGeneration++
+                setStandalonePlaying(expectingProgress)
+            }
+        }
+
         // AVPlayer.seekToTime completion handlers may run on arbitrary AVFoundation queues; hop
         // to the main queue so dual-player countdown and playback state updates never race.
-        val onSeekFinished: (Boolean) -> Unit = { _ ->
+        player.seekToTime(target, toleranceBefore = toleranceBefore, toleranceAfter = toleranceAfter) { _ ->
             dispatch_async(dispatch_get_main_queue()) {
-                if (!closed && gen == standaloneSeekGeneration) {
-                    remaining--
-                    if (remaining <= 0) {
-                        standaloneSeekInFlight = false
-                        standaloneSeekCompleted = true
-                        standaloneSeekCompletedAt = TimeSource.Monotonic.markNow()
-                        completedSeekGeneration++
-                        setStandalonePlaying(expectingProgress)
+                if (closed || gen != standaloneSeekGeneration) return@dispatch_async
+                videoDone = true
+                val landedSec = CMTimeGetSeconds(player.currentTime())
+                if (fastKeyframeSnap && landedSec.isFinite()) {
+                    standaloneTargetMs = (landedSec * 1000.0).toLong().coerceAtLeast(0L)
+                }
+                if (!audioAligned && companion != null) {
+                    audioAligned = true
+                    if (landedSec.isFinite() && abs(landedSec - targetMs / 1000.0) > 0.25) {
+                        audioDone = false
+                        val alignedToken = ++audioSeekToken
+                        companion.currentItem?.cancelPendingSeeks()
+                        val alignedTarget = CMTimeMakeWithSeconds(landedSec.coerceAtLeast(0.0), 600)
+                        val tightTol = CMTimeMakeWithSeconds(0.05, 600)
+                        companion.seekToTime(alignedTarget, toleranceBefore = tightTol, toleranceAfter = tightTol) { _ ->
+                            dispatch_async(dispatch_get_main_queue()) {
+                                if (!closed && gen == standaloneSeekGeneration && alignedToken == audioSeekToken) {
+                                    audioDone = true
+                                    finishIfReady()
+                                }
+                            }
+                        }
+                        return@dispatch_async
+                    }
+                }
+                finishIfReady()
+            }
+        }
+        if (companion != null) {
+            val audioTol = CMTimeMakeWithSeconds(if (fastKeyframeSnap) 0.1 else safeTolerance, 600)
+            companion.seekToTime(target, toleranceBefore = audioTol, toleranceAfter = audioTol) { _ ->
+                dispatch_async(dispatch_get_main_queue()) {
+                    if (!closed && gen == standaloneSeekGeneration && initialAudioToken == audioSeekToken) {
+                        audioDone = true
+                        finishIfReady()
                     }
                 }
             }
-        }
-        player.seekToTime(target, toleranceBefore = tolerance, toleranceAfter = tolerance) { finished ->
-            onSeekFinished(finished)
-        }
-        companion?.seekToTime(target, toleranceBefore = tolerance, toleranceAfter = tolerance) { finished ->
-            onSeekFinished(finished)
         }
     }
 
@@ -796,7 +842,7 @@ internal class IosMusicVideoSurfacePlayer(
         const val SEEK_RETRY_COOLDOWN_MS = 1_200L
         const val SEEK_DECODE_LEAD_MS = 120L
         const val STANDALONE_AV_DRIFT_MS = 350.0
-        const val STANDALONE_BUFFER_GRACE_MS = 250L
+        const val STANDALONE_BUFFER_GRACE_MS = 80L
         const val MICRO_DRIFT_START_MS = 35L
         const val MICRO_DRIFT_LOCK_MS = 18L
         const val MAX_SLOW_SEEK_CORRECTIONS = 3

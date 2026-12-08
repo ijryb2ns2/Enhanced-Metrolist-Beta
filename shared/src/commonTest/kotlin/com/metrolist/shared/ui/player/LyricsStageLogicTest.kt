@@ -24,6 +24,8 @@ import com.metrolist.shared.ui.mobile.MobileDetailPageCache
 import com.metrolist.shared.ui.mobile.clampHeroPreviewSeekMs
 import com.metrolist.shared.ui.mobile.heroCanvasFrameWidth
 import com.metrolist.shared.ui.mobile.heroPreviewCanvasProbeSongs
+import com.metrolist.shared.ui.mobile.isHeroPreviewLowQualitySd
+import com.metrolist.shared.ui.mobile.selectHeroPreviewRaceWave
 import com.metrolist.shared.ui.settings.isFeaturedCollabHeroMv
 import com.metrolist.shared.ui.settings.mergeArtistHeroMvCandidates
 import com.metrolist.shared.ui.settings.songMatchesArtistForHeroMv
@@ -475,6 +477,97 @@ class LyricsStageLogicTest {
         assertEquals(sections, MobileDetailPageCache.playlist("PLabc"))
         MobileDetailPageCache.invalidatePlaylist("PLabc")
         assertNull(MobileDetailPageCache.playlist("VLPLabc"))
+    }
+
+    @Test
+    fun selectHeroPreviewRaceWaveDiversifiesTransportsAndCapsCaptureSlots() {
+        val rangeA =
+            PlaybackResource(
+                videoId = "mv1",
+                url = "https://example.com/range-a.m4a",
+                headers = emptyMap(),
+                loudnessDb = null,
+                expiresAt = null,
+                mimeType = "audio/mp4",
+                requireBoundedRange = true,
+            )
+        val rangeB = rangeA.copy(url = "https://example.com/range-b.m4a")
+        val opusSlow = rangeA.copy(url = "https://example.com/slow.webm", mimeType = "audio/webm", codecs = "opus")
+        val candidates =
+            listOf(
+                HeroPreviewStream(
+                    url = "https://example.com/v1.mp4",
+                    headers = emptyMap(),
+                    audioUrl = "https://example.com/a1.m4a",
+                    label = "VISIONOS_0_1_ADAPT_1080p",
+                ),
+                HeroPreviewStream(
+                    url = "https://example.com/v2.mp4",
+                    headers = emptyMap(),
+                    audioUrl = "https://example.com/a2.m4a",
+                    label = "ANDROID_VR_ADAPT_1080p",
+                ),
+                HeroPreviewStream(
+                    url = "https://example.com/v3.mp4",
+                    headers = emptyMap(),
+                    audioUrl = rangeA.url,
+                    label = "TVHTML5_RANGE",
+                    audioResource = rangeA,
+                ),
+                HeroPreviewStream(
+                    url = "https://example.com/v4.mp4",
+                    headers = emptyMap(),
+                    audioUrl = rangeB.url,
+                    label = "WEB_REMIX_RANGE",
+                    audioResource = rangeB,
+                ),
+                HeroPreviewStream("https://example.com/v5.m3u8", emptyMap(), label = "IOS_HLS"),
+                HeroPreviewStream("https://example.com/v6.mp4", emptyMap(), label = "IOS_PRODUCER_PROG_360p"),
+            )
+        val wave = selectHeroPreviewRaceWave(candidates, maxConcurrent = 3)
+        assertEquals(listOf("VISIONOS_0_1_ADAPT_1080p", "TVHTML5_RANGE", "IOS_HLS"), wave.map { it.label })
+
+        val twoCapturesAndProg =
+            listOf(
+                HeroPreviewStream(
+                    url = "https://example.com/v3.mp4",
+                    headers = emptyMap(),
+                    audioUrl = rangeA.url,
+                    label = "RANGE_A",
+                    audioResource = rangeA,
+                ),
+                HeroPreviewStream(
+                    url = "https://example.com/v4.mp4",
+                    headers = emptyMap(),
+                    audioUrl = rangeB.url,
+                    label = "RANGE_B",
+                    audioResource = rangeB,
+                ),
+                HeroPreviewStream("https://example.com/v6.mp4", emptyMap(), label = "IOS_PRODUCER_PROG_360p"),
+            )
+        assertEquals(
+            listOf("RANGE_A", "IOS_PRODUCER_PROG_360p"),
+            selectHeroPreviewRaceWave(twoCapturesAndProg, maxConcurrent = 3).map { it.label },
+        )
+
+        val slowOnly =
+            listOf(
+                HeroPreviewStream(
+                    url = "https://example.com/vs.mp4",
+                    headers = emptyMap(),
+                    audioUrl = opusSlow.url,
+                    label = "OPUS_CAPTURE",
+                    audioResource = opusSlow,
+                ),
+            )
+        assertEquals(listOf("OPUS_CAPTURE"), selectHeroPreviewRaceWave(slowOnly, maxConcurrent = 3).map { it.label })
+
+        val sdStream = HeroPreviewStream("https://example.com/p.mp4", emptyMap(), label = "IOS_PRODUCER_PROG_360p")
+        val hdStream = HeroPreviewStream("https://example.com/p.mp4", emptyMap(), label = "VISIONOS_0_1_ADAPT_1080p")
+        val hlsStream = HeroPreviewStream("https://example.com/p.m3u8", emptyMap(), label = "IOS_HLS")
+        assertTrue(isHeroPreviewLowQualitySd(sdStream))
+        assertFalse(isHeroPreviewLowQualitySd(hdStream))
+        assertFalse(isHeroPreviewLowQualitySd(hlsStream))
     }
 
     @Test

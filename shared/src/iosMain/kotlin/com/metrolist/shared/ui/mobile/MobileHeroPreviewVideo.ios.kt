@@ -76,10 +76,13 @@ import kotlin.time.TimeSource
 
 private const val HERO_PREVIEW_TAG = "HeroPreviewVideo"
 private const val HERO_PREVIEW_PREPARE_TIMEOUT_MS = 8_500L
-private const val HERO_PREVIEW_CANDIDATE_PREPARE_TIMEOUT_MS = 3_000L
+private const val HERO_PREVIEW_CANDIDATE_PREPARE_TIMEOUT_MS = 3_200L
 private const val HERO_PREVIEW_CAPTURE_PREPARE_TIMEOUT_MS = 7_000L
-private const val HERO_PREVIEW_CANDIDATE_SEEK_TIMEOUT_MS = 2_800L
-private const val HERO_PREVIEW_CANDIDATE_FIRST_FRAME_TIMEOUT_MS = 3_000L
+private const val HERO_PREVIEW_CANDIDATE_SEEK_TIMEOUT_MS = 3_000L
+private const val HERO_PREVIEW_CANDIDATE_FIRST_FRAME_TIMEOUT_MS = 3_500L
+private const val HERO_PREVIEW_FAST_SEEK_TOLERANCE_SEC = 2.5
+private const val HERO_PREVIEW_RACE_HD_GRACE_MS = 200L
+private const val HERO_PREVIEW_RACE_SD_GRACE_MS = 500L
 private const val HERO_TRIM_FIRST_FRAME_TIMEOUT_MS = 10_000L
 private const val HERO_AUDIO_PREPARE_TIMEOUT_MS = 5_500L
 private const val HERO_AUDIO_CAPTURE_PREPARE_TIMEOUT_MS = 14_000L
@@ -105,6 +108,156 @@ internal actual suspend fun resolveHeroPreviewAudioStream(
     forceRefresh: Boolean,
 ): HeroPreviewAudioStream? = (controller as? IosPlaybackController)?.resolveHeroPreviewAudioStream(song, forceRefresh = forceRefresh)
 
+private class HeroPreviewRacer(
+    val rank: Int,
+    val candidate: HeroPreviewStream,
+    val player: IosMusicVideoSurfacePlayer,
+) {
+    var readyAt: TimeMark? = null
+    var dead: Boolean = false
+}
+
+internal actual suspend fun prewarmRaceHeroPreview(
+    controller: PlaybackController,
+    candidates: List<HeroPreviewStream>,
+    startMs: Long,
+    timeoutMs: Long,
+    accurateSeek: Boolean,
+    maxConcurrent: Int,
+    failedKeys: MutableSet<Pair<String, String?>>,
+): HeroPreviewStream? {
+    val wave = selectHeroPreviewRaceWave(candidates, maxConcurrent = maxConcurrent)
+    if (wave.isEmpty()) return null
+    val targetMs = startMs.coerceAtLeast(0L)
+    val safeTimeout = timeoutMs.coerceAtLeast(0L)
+    val seekToleranceSec = if (accurateSeek) 0.1 else HERO_PREVIEW_FAST_SEEK_TOLERANCE_SEC
+    val iosController = controller as? IosPlaybackController
+    val isForeground = UIApplication.sharedApplication.applicationState == UIApplicationState.UIApplicationStateActive
+
+    val candidateRankByKey =
+        candidates.withIndex().associate { (index, item) -> item.primaryCandidate().candidateKey() to index }
+    val reusableExisting =
+        prewarmedHeroPreview?.let { existing ->
+            prewarmedHeroPreview = null
+            val key = existing.stream.candidateKey()
+            val matches = existing.startMs == targetMs && key in candidateRankByKey && !existing.player.hasFailed()
+            if (matches) {
+                existing
+            } else {
+                existing.player.close()
+                null
+            }
+        }
+    if (reusableExisting != null) {
+        reusableExisting.player.pollStandalonePreparation()
+        val existingRank = candidateRankByKey[reusableExisting.stream.candidateKey()] ?: Int.MAX_VALUE
+        if (existingRank == 0 && reusableExisting.player.standaloneSurfaceReady) {
+            prewarmedHeroPreview = reusableExisting
+            return reusableExisting.stream
+        }
+    }
+
+    val racers = mutableListOf<HeroPreviewRacer>()
+    val seenKeys = mutableSetOf<Pair<String, String?>>()
+    var existingAdopted = false
+    var promoted: HeroPreviewRacer? = null
+    try {
+        for (candidate in wave) {
+            val primary = candidate.primaryCandidate()
+            val key = primary.candidateKey()
+            if (!seenKeys.add(key)) continue
+            val rank = candidateRankByKey[key] ?: racers.size
+            val player =
+                if (reusableExisting != null && reusableExisting.stream.candidateKey() == key) {
+                    existingAdopted = true
+                    reusableExisting.player
+                } else {
+                    createHeroPreviewPlayer(primary, audioEnabled = false, iosController = iosController)
+                }
+            player.setForeground(isForeground)
+            player.setFillContainer(true)
+            player.prepareStandaloneAt(targetMs, seekToleranceSec = seekToleranceSec)
+            racers += HeroPreviewRacer(rank = rank, candidate = primary, player = player)
+        }
+        if (reusableExisting != null && !existingAdopted) {
+            val key = reusableExisting.stream.candidateKey()
+            val rank = candidateRankByKey[key] ?: racers.size
+            existingAdopted = true
+            reusableExisting.player.setForeground(isForeground)
+            reusableExisting.player.setFillContainer(true)
+            reusableExisting.player.prepareStandaloneAt(targetMs, seekToleranceSec = seekToleranceSec)
+            racers += HeroPreviewRacer(rank = rank, candidate = reusableExisting.stream, player = reusableExisting.player)
+        }
+
+        val startedAt = TimeSource.Monotonic.markNow()
+        while (true) {
+            for (racer in racers) {
+                if (racer.dead) continue
+                racer.player.pollStandalonePreparation()
+                if (racer.player.hasFailed()) {
+                    racer.dead = true
+                    racer.player.close()
+                    failedKeys += racer.candidate.candidateKey()
+                    continue
+                }
+                if (racer.readyAt == null && racer.player.standaloneSurfaceReady) {
+                    racer.readyAt = TimeSource.Monotonic.markNow()
+                }
+            }
+
+            val bestReady = racers.filter { !it.dead && it.readyAt != null }.minByOrNull { it.rank }
+            if (bestReady != null) {
+                val higherAlive = racers.filter { !it.dead && it.rank < bestReady.rank && it.readyAt == null }
+                val readyElapsed = bestReady.readyAt?.elapsedNow()?.inWholeMilliseconds ?: 0L
+                val graceMs =
+                    when {
+                        higherAlive.isEmpty() -> 0L
+                        isHeroPreviewLowQualitySd(bestReady.candidate) &&
+                            higherAlive.any { !isHeroPreviewLowQualitySd(it.candidate) } -> HERO_PREVIEW_RACE_SD_GRACE_MS
+                        else -> HERO_PREVIEW_RACE_HD_GRACE_MS
+                    }
+                if (readyElapsed >= graceMs) {
+                    promoted = bestReady
+                    break
+                }
+            }
+
+            if (racers.all { it.dead }) return null
+            if (startedAt.elapsedNow().inWholeMilliseconds >= safeTimeout) {
+                if (bestReady != null) {
+                    promoted = bestReady
+                } else {
+                    for (racer in racers) {
+                        if (!racer.dead) {
+                            failedKeys += racer.candidate.candidateKey()
+                        }
+                    }
+                }
+                break
+            }
+            delay(20)
+        }
+
+        val winner = promoted ?: return null
+        prewarmedHeroPreview =
+            PrewarmedHeroPreview(
+                stream = winner.candidate.primaryCandidate(),
+                startMs = targetMs,
+                player = winner.player,
+            )
+        return winner.candidate.primaryCandidate()
+    } finally {
+        if (reusableExisting != null && !existingAdopted) {
+            reusableExisting.player.close()
+        }
+        for (racer in racers) {
+            if (racer !== promoted && !racer.dead) {
+                racer.player.close()
+            }
+        }
+    }
+}
+
 internal actual fun prewarmHeroPreview(
     stream: HeroPreviewStream,
     startMs: Long,
@@ -119,7 +272,7 @@ internal actual fun prewarmHeroPreview(
     val targetMs = startMs.coerceAtLeast(0L)
     val existing = prewarmedHeroPreview
     if (existing != null && existing.stream == primary) {
-        existing.player.prepareStandaloneAt(targetMs)
+        existing.player.prepareStandaloneAt(targetMs, seekToleranceSec = HERO_PREVIEW_FAST_SEEK_TOLERANCE_SEC)
         return
     }
     releasePrewarmedHeroPreview()
@@ -133,7 +286,7 @@ internal actual fun prewarmHeroPreview(
         )
     player.setForeground(UIApplication.sharedApplication.applicationState == UIApplicationState.UIApplicationStateActive)
     player.setFillContainer(true)
-    player.prepareStandaloneAt(targetMs, seekToleranceSec = 0.5)
+    player.prepareStandaloneAt(targetMs, seekToleranceSec = HERO_PREVIEW_FAST_SEEK_TOLERANCE_SEC)
     prewarmedHeroPreview = PrewarmedHeroPreview(stream = primary, startMs = targetMs, player = player)
 }
 
@@ -146,7 +299,7 @@ internal actual suspend fun awaitPrewarmedHeroPreviewReady(timeoutMs: Long): Boo
         if (current.player.standaloneSurfaceReady) return true
         if (current.player.hasFailed()) return false
         if (startedAt.elapsedNow().inWholeMilliseconds >= safeTimeout) return false
-        delay(30)
+        delay(20)
     }
 }
 
@@ -306,7 +459,7 @@ internal actual fun MobileHeroPreviewVideo(
     LaunchedEffect(video, audioEnabled) { video.setStandaloneAudioEnabled(audioEnabled) }
     LaunchedEffect(video, startMs) {
         val targetStartMs = startMs.coerceAtLeast(0L)
-        val seekToleranceSec = if (latestEndMs != null) 0.1 else 0.5
+        val seekToleranceSec = if (latestEndMs != null) 0.1 else HERO_PREVIEW_FAST_SEEK_TOLERANCE_SEC
         val isSlowCapture = activeCandidate.audioResource?.let { it.isSabr || it.isWebmOpus() } == true
         val prepareTimeoutMs =
             if (isSlowCapture) HERO_PREVIEW_CAPTURE_PREPARE_TIMEOUT_MS else HERO_PREVIEW_CANDIDATE_PREPARE_TIMEOUT_MS
@@ -385,7 +538,7 @@ internal actual fun MobileHeroPreviewVideo(
                     latestOnReady(true)
                 }
             }
-            delay(50)
+            delay(if (readyReported) 50 else 20)
         }
     }
     Box(modifier) {

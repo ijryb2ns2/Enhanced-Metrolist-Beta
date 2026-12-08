@@ -2264,20 +2264,20 @@ internal class IosPlaybackController(
         }
         val visitorData =
             if (forceRefresh) {
-                runCatching { withTimeoutOrNull(1_200L) { GlobalYouTube.innerTube.fetchFreshVisitorData() } }
+                runCatching { withTimeoutOrNull(900L) { GlobalYouTube.innerTube.fetchFreshVisitorData() } }
                     .getOrNull()
                     ?.takeIf { it.isNotBlank() }
                     ?: GlobalYouTube.innerTube.visitorData?.takeIf { it.isNotBlank() }
             } else {
                 GlobalYouTube.innerTube.visitorData?.takeIf { it.isNotBlank() }
-                    ?: runCatching { withTimeoutOrNull(1_500L) { GlobalYouTube.innerTube.fetchFreshVisitorData() } }
+                    ?: runCatching { withTimeoutOrNull(1_000L) { GlobalYouTube.innerTube.fetchFreshVisitorData() } }
                         .getOrNull()
                         ?.takeIf { it.isNotBlank() }
             }
 
-        // Probe direct clients in parallel with early-race settle: once an HD audio+video stream
-        // arrives, wait only a short grace window for sibling fallbacks instead of blocking on the
-        // slowest client's full timeout. On forceRefresh, launch StreamResolver concurrently.
+        // Probe direct clients AND full PO-token StreamResolver IN PARALLEL from t=0 so official
+        // Vevo/major-label MVs that lack tokenless HD MP4 never pay a serial 2s + 6.5s waterfall.
+        // When a direct non-HLS HD A/V stream lands first, settle briefly and cancel StreamResolver.
         val directClients =
             listOf(
                 YouTubeClient.VISIONOS_0_1,
@@ -2288,14 +2288,12 @@ internal class IosPlaybackController(
                 YouTubeClient.IOS,
             )
         val clientPriority = directClients.withIndex().associate { (index, client) -> client.clientName to index }
-        val (directVariants, eagerResolverCandidates) =
+        val (directVariants, resolverCandidates) =
             withContext(videoPlaybackDispatcher) {
                 coroutineScope {
                     val resolverDeferred =
-                        if (forceRefresh) {
-                            async { resolveHeroStreamResolverCandidates(videoSong, forceRefresh = true) }
-                        } else {
-                            null
+                        async {
+                            resolveHeroStreamResolverCandidates(videoSong, forceRefresh = forceRefresh)
                         }
                     val channel = Channel<List<RankedHeroCandidate>>(directClients.size)
                     val jobs =
@@ -2303,7 +2301,7 @@ internal class IosPlaybackController(
                             launch {
                                 val found =
                                     try {
-                                        withTimeoutOrNull(2_200L) {
+                                        withTimeoutOrNull(1_800L) {
                                             resolveDirectClientVideoVariants(client, videoSong.id, visitorData)
                                         }.orEmpty()
                                     } catch (e: CancellationException) {
@@ -2320,8 +2318,8 @@ internal class IosPlaybackController(
                     try {
                         while (completed < directClients.size) {
                             val waitMs =
-                                hdHitAt?.let { (250L - it.elapsedNow().inWholeMilliseconds).coerceAtLeast(0L) }
-                                    ?: 2_200L
+                                hdHitAt?.let { (180L - it.elapsedNow().inWholeMilliseconds).coerceAtLeast(0L) }
+                                    ?: 1_800L
                             if (hdHitAt != null && waitMs == 0L) break
                             val batch = withTimeoutOrNull(waitMs) { channel.receive() } ?: break
                             completed++
@@ -2336,7 +2334,38 @@ internal class IosPlaybackController(
                         jobs.forEach { it.cancel() }
                         channel.close()
                     }
-                    collected to (resolverDeferred?.await().orEmpty())
+                    val hasDirectHdAv = collected.any { it.hasAudio && !it.isHls && it.height >= HERO_HD_MIN_HEIGHT }
+                    val hasAnyDirectAv = collected.any { it.hasAudio }
+                    val resolvedList =
+                        try {
+                            when {
+                                !forceRefresh && hasDirectHdAv -> {
+                                    if (resolverDeferred.isCompleted && !resolverDeferred.isCancelled) {
+                                        runCatching { resolverDeferred.await() }.getOrDefault(emptyList())
+                                    } else {
+                                        resolverDeferred.cancel()
+                                        emptyList()
+                                    }
+                                }
+
+                                forceRefresh -> {
+                                    withTimeoutOrNull(4_500L) { resolverDeferred.await() }.orEmpty()
+                                }
+
+                                hasAnyDirectAv -> {
+                                    // Direct clients already returned HLS or SD progressive; allow only
+                                    // a bounded extra wait for PO-token HD before starting playback.
+                                    withTimeoutOrNull(1_600L) { resolverDeferred.await() }.orEmpty()
+                                }
+
+                                else -> {
+                                    withTimeoutOrNull(4_500L) { resolverDeferred.await() }.orEmpty()
+                                }
+                            }
+                        } finally {
+                            if (resolverDeferred.isActive) resolverDeferred.cancel()
+                        }
+                    collected to resolvedList
                 }
             }
 
@@ -2348,16 +2377,6 @@ internal class IosPlaybackController(
                     .thenByDescending { it.bitrate }
                     .thenBy { clientPriority[it.clientName] ?: Int.MAX_VALUE },
             )
-        val hasDirectHdAv = rankedDirect.any { it.hasAudio && !it.isHls && it.height >= HERO_HD_MIN_HEIGHT }
-
-        // Run full StreamResolver (cipher decryption + PO token + TVHTML5/WEB_REMIX + explicit IOS_PRODUCER)
-        // when direct clients only returned sub-720p (e.g. 360p itag 18), untokenized HLS, or no A/V MP4.
-        val resolverCandidates =
-            when {
-                forceRefresh -> eagerResolverCandidates
-                !hasDirectHdAv -> resolveHeroStreamResolverCandidates(videoSong, forceRefresh = false)
-                else -> emptyList()
-            }
 
         val ordered = mutableListOf<HeroPreviewStream>()
         val seen = mutableSetOf<Pair<String, String?>>()
@@ -2692,39 +2711,66 @@ internal class IosPlaybackController(
                     ).withStreamCapabilities(allowProgressive = true)
             val (primary, producer) =
                 coroutineScope {
-                    val primaryDeferred =
-                        async {
-                            try {
-                                withTimeoutOrNull(6_500L) {
-                                    if (forceRefresh || videoSong.id in failedVideoResourceIds) {
-                                        resolver.refresh(videoSong.id, directHints, AudioQuality.MP4, videoSong)
-                                    } else {
-                                        resolver.resolve(videoSong.id, directHints, AudioQuality.MP4, videoSong)
+                    val channel = Channel<Pair<Int, PlaybackResource?>>(2)
+                    val primaryJob =
+                        launch {
+                            val result =
+                                try {
+                                    withTimeoutOrNull(5_000L) {
+                                        if (forceRefresh || videoSong.id in failedVideoResourceIds) {
+                                            resolver.refresh(videoSong.id, directHints, AudioQuality.MP4, videoSong)
+                                        } else {
+                                            resolver.resolve(videoSong.id, directHints, AudioQuality.MP4, videoSong)
+                                        }
                                     }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    null
                                 }
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Exception) {
-                                null
+                            channel.trySend(0 to result)
+                        }
+                    val producerJob =
+                        launch {
+                            val result =
+                                try {
+                                    withTimeoutOrNull(4_000L) {
+                                        if (forceRefresh) {
+                                            resolver.refresh(videoSong.id, producerHints, AudioQuality.MP4, videoSong)
+                                        } else {
+                                            resolver.resolve(videoSong.id, producerHints, AudioQuality.MP4, videoSong)
+                                        }
+                                    }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    null
+                                }
+                            channel.trySend(1 to result)
+                        }
+                    var primaryRes: PlaybackResource? = null
+                    var producerRes: PlaybackResource? = null
+                    var completed = 0
+                    var hitAt: TimeMark? = null
+                    try {
+                        while (completed < 2) {
+                            val waitMs =
+                                hitAt?.let { (350L - it.elapsedNow().inWholeMilliseconds).coerceAtLeast(0L) }
+                                    ?: 5_000L
+                            if (hitAt != null && waitMs == 0L) break
+                            val (slot, res) = withTimeoutOrNull(waitMs) { channel.receive() } ?: break
+                            completed++
+                            if (slot == 0) primaryRes = res else producerRes = res
+                            if (hitAt == null && normalizeIosPlayableVideoResource(res) != null) {
+                                hitAt = TimeSource.Monotonic.markNow()
                             }
                         }
-                    val producerDeferred =
-                        async {
-                            try {
-                                withTimeoutOrNull(4_500L) {
-                                    if (forceRefresh) {
-                                        resolver.refresh(videoSong.id, producerHints, AudioQuality.MP4, videoSong)
-                                    } else {
-                                        resolver.resolve(videoSong.id, producerHints, AudioQuality.MP4, videoSong)
-                                    }
-                                }
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Exception) {
-                                null
-                            }
-                        }
-                    primaryDeferred.await() to producerDeferred.await()
+                    } finally {
+                        primaryJob.cancel()
+                        producerJob.cancel()
+                        channel.close()
+                    }
+                    primaryRes to producerRes
                 }
             appendResource(primary)
             appendResource(producer)

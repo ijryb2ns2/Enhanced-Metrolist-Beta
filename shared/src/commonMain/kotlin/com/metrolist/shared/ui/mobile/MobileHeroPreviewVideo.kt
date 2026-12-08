@@ -11,6 +11,8 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.isVideoSong
+import com.metrolist.shared.playback.isWebmOpus
+import com.metrolist.shared.playback.requiresIosAudioCapture
 import com.metrolist.shared.settings.HeroPick
 import com.metrolist.shared.settings.HeroPickKind
 import com.metrolist.shared.ui.playback.PlaybackController
@@ -273,6 +275,105 @@ internal expect suspend fun resolveHeroPreviewAudioStream(
     song: SongItem,
     forceRefresh: Boolean = false,
 ): HeroPreviewAudioStream?
+
+private val HERO_LABEL_HEIGHT_REGEX = Regex("_(\\d{3,4})p(?:$|_)", RegexOption.IGNORE_CASE)
+
+private fun HeroPreviewStream.isSlowCapture(): Boolean = audioResource?.let { it.isSabr || it.isWebmOpus() } == true
+
+private fun HeroPreviewStream.raceTransportBucket(): String =
+    when {
+        audioResource?.requiresIosAudioCapture == true -> "capture"
+        label.contains("_HLS", ignoreCase = true) || url.contains(".m3u8", ignoreCase = true) -> "hls"
+        audioUrl == null -> "progressive"
+        else -> "adaptive"
+    }
+
+private fun HeroPreviewStream.raceClientTag(): String =
+    label
+        .substringBefore("_ADAPT_")
+        .substringBefore("_PROG_")
+        .substringBefore("_HLS")
+        .substringBefore("_VIDEO_ONLY")
+        .substringBefore("__")
+
+/**
+ * Returns `true` when [stream]'s label indicates an explicit sub-720p SD rendition (e.g. tokenless
+ * 360p itag 18) so parallel prewarm races can grant a brief grace window to still-loading HD racers.
+ */
+internal fun isHeroPreviewLowQualitySd(stream: HeroPreviewStream): Boolean {
+    val height = HERO_LABEL_HEIGHT_REGEX.find(stream.label)?.groupValues?.getOrNull(1)?.toIntOrNull()
+    return height != null && height < 720
+}
+
+/**
+ * Picks up to [maxConcurrent] diverse candidates for a parallel prewarm race so a shared tokenless
+ * 403 rejection across adaptive clients never stalls playback behind sequential timeouts. Limits
+ * capture-backed candidates to at most 1 per wave to avoid crowding the main audio capture pool.
+ */
+internal fun selectHeroPreviewRaceWave(
+    candidates: List<HeroPreviewStream>,
+    maxConcurrent: Int = 3,
+): List<HeroPreviewStream> {
+    if (candidates.isEmpty() || maxConcurrent <= 0) return emptyList()
+    if (candidates.size == 1 || maxConcurrent == 1) return listOf(candidates.first().primaryCandidate())
+    val fastPool = candidates.filterNot { it.isSlowCapture() }
+    val pool = if (fastPool.isNotEmpty()) fastPool else candidates
+    val chosen = mutableListOf<HeroPreviewStream>()
+    val chosenKeys = mutableSetOf<Pair<String, String?>>()
+    val seenBuckets = mutableSetOf<String>()
+    val seenClients = mutableSetOf<String>()
+    var captureCount = 0
+
+    fun tryAdd(candidate: HeroPreviewStream): Boolean {
+        if (chosen.size >= maxConcurrent) return false
+        val primary = candidate.primaryCandidate()
+        val key = primary.candidateKey()
+        if (key in chosenKeys) return false
+        val needsCapture = primary.audioResource?.requiresIosAudioCapture == true
+        if (needsCapture && captureCount >= 1) return false
+        chosen += primary
+        chosenKeys += key
+        seenBuckets += primary.raceTransportBucket()
+        seenClients += primary.raceClientTag()
+        if (needsCapture) captureCount++
+        return true
+    }
+
+    // 1. Always include the highest-ranked candidate first to preserve HD / caller priority.
+    tryAdd(pool.first())
+    // 2. Add distinct transport buckets (e.g. PO-token range capture, HLS, muxed progressive MP4).
+    for (candidate in pool) {
+        if (chosen.size >= maxConcurrent) break
+        if (candidate.raceTransportBucket() !in seenBuckets) tryAdd(candidate)
+    }
+    // 3. Add distinct client origins if slots remain.
+    for (candidate in pool) {
+        if (chosen.size >= maxConcurrent) break
+        if (candidate.raceClientTag() !in seenClients) tryAdd(candidate)
+    }
+    // 4. Fill any leftover slots in original priority order.
+    for (candidate in pool) {
+        if (chosen.size >= maxConcurrent) break
+        tryAdd(candidate)
+    }
+    if (chosen.isEmpty()) chosen += candidates.first().primaryCandidate()
+    return chosen
+}
+
+/**
+ * Concurrently prepares and seeks up to [maxConcurrent] diverse candidates from [candidates]
+ * (muted, off-screen), promoting the winning player into the prewarm slot and closing all losing
+ * players immediately. Any candidate that fails outright is appended to [failedKeys].
+ */
+internal expect suspend fun prewarmRaceHeroPreview(
+    controller: PlaybackController,
+    candidates: List<HeroPreviewStream>,
+    startMs: Long,
+    timeoutMs: Long,
+    accurateSeek: Boolean = false,
+    maxConcurrent: Int = 3,
+    failedKeys: MutableSet<Pair<String, String?>> = mutableSetOf(),
+): HeroPreviewStream?
 
 /**
  * Starts asset preparation and initial seek to [startMs] immediately after stream resolution,

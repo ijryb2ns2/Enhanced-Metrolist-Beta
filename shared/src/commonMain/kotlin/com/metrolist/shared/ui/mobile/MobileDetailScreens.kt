@@ -105,7 +105,6 @@ import com.metrolist.shared.model.sortedForPlaylist
 import com.metrolist.shared.model.toSongItem
 import com.metrolist.shared.model.withDownloadsPlayable
 import com.metrolist.shared.playback.fullArtistShelfQueue
-import com.metrolist.shared.playback.requiresIosAudioCapture
 import com.metrolist.shared.playlist.PlaylistChanges
 import com.metrolist.shared.playlist.addSongToStoredPlaylist
 import com.metrolist.shared.playlist.moveSongInStoredPlaylist
@@ -161,6 +160,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -171,19 +171,23 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.stringResource
 import org.koin.mp.KoinPlatform
+import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
-private const val HERO_PREVIEW_FADE_MS = 140
-private const val HERO_CANVAS_PROBE_TIMEOUT_MS = 3_800L
+private const val HERO_PREVIEW_FADE_MS = 100
+private const val HERO_CANVAS_PROBE_TIMEOUT_MS = 2_600L
+private const val HERO_CANVAS_PRIORITY_SETTLE_MS = 250L
 private const val HERO_CANVAS_MAX_PARALLEL_PROBES = 3
 private const val HERO_CANVAS_FIRST_FRAME_TIMEOUT_MS = 8_000L
-private const val HERO_MV_PREWARM_CANDIDATE_MS = 3_000L
-private const val HERO_MV_PREWARM_TOTAL_MS = 7_500L
-private const val HERO_MV_REFRESH_PREWARM_CANDIDATE_MS = 3_500L
-private const val HERO_MV_REFRESH_PREWARM_TOTAL_MS = 8_000L
+private const val HERO_MV_DEFAULT_START_MS = 25_000L
+private const val HERO_MV_PREWARM_CONCURRENCY = 3
+private const val HERO_MV_SPECULATIVE_CONCURRENCY = 2
+private const val HERO_MV_PREWARM_WAVE_MS = 2_800L
+private const val HERO_MV_PREWARM_TOTAL_MS = 5_400L
+private const val HERO_MV_REFRESH_PREWARM_WAVE_MS = 3_200L
+private const val HERO_MV_REFRESH_PREWARM_TOTAL_MS = 6_000L
 private const val HERO_MV_PASS_FIRST_FRAME_TIMEOUT_MS = 4_500L
-private const val HERO_MV_CAPTURE_FIRST_FRAME_TIMEOUT_MS = 7_500L
-private const val HERO_MV_REFRESH_RESOLVE_TIMEOUT_MS = 8_000L
+private const val HERO_MV_REFRESH_RESOLVE_TIMEOUT_MS = 6_000L
 private const val HERO_CANVAS_AUDIO_RESOLVE_TIMEOUT_MS = 18_000L
 private const val HERO_CANVAS_AUDIO_READY_TIMEOUT_MS = 18_000L
 private const val HERO_COVER_SPINNER_DELAY_MS = 1_400L
@@ -605,86 +609,105 @@ internal fun MobileArtistScreen(
         }
 
         val pick = heroPickFor(Settings.shared.artistHeroPicks, artistId)
-        // If the user pinned an explicit MV, start resolving its stream immediately on frame 0 in
-        // parallel with waiting for the artist page browse response so playback feels instant.
-        val eagerPinnedMvDeferred =
-            pick
-                ?.takeIf { it.kind == HeroPickKind.MV }
-                ?.let { pinned ->
-                    HeroPreviewSessionCache.getMvStream(pinned.songId)?.let { cached ->
-                        CompletableDeferred(cached)
-                    } ?: async {
-                        val stub =
-                            SongItem(
-                                id = pinned.songId,
-                                title = fallbackTitle.orEmpty(),
-                                thumbnail = null,
-                                artists = emptyList(),
-                                album = null,
-                                musicVideoType = MUSIC_VIDEO_TYPE_OMV,
-                            )
-                        resolveHeroPreviewStream(playbackController, stub)?.also {
-                            HeroPreviewSessionCache.putMvStream(pinned.songId, it)
-                        }
+
+        fun resolveMvTiming(mvSong: SongItem): Triple<Long, Long?, Long> {
+            val durationSec = mvSong.duration ?: 0L
+            val durationMs = durationSec.takeIf { it > 0L }?.times(1000L)
+            val trimmedPick = pick?.takeIf { it.songId == mvSong.id && it.hasTrimRange }
+            val trimRange =
+                if (trimmedPick != null && trimmedPick.startMs != null && trimmedPick.endMs != null) {
+                    val clampedEnd = durationMs?.let { trimmedPick.endMs.coerceAtMost(it) } ?: trimmedPick.endMs
+                    val clampedStart = trimmedPick.startMs.coerceIn(0L, (clampedEnd - 1_000L).coerceAtLeast(0L))
+                    if (clampedEnd > clampedStart) clampedStart to clampedEnd else null
+                } else {
+                    null
+                }
+            val startMs =
+                trimRange?.first
+                    ?: if (durationSec > 0L) {
+                        (durationSec * 35 / 100).coerceIn(20, 75) * 1000L
+                    } else {
+                        HERO_MV_DEFAULT_START_MS
                     }
+            val endMs = trimRange?.second
+            val windowMs =
+                if (trimRange != null) {
+                    // Allow buffering headroom; MobileHeroPreviewVideo emits onEnded when currentPositionMs hits endMs.
+                    (trimRange.second - trimRange.first).coerceAtLeast(1_000L) + 15_000L
+                } else {
+                    Settings.shared.artistHeroMvSeconds.coerceIn(5, 20) * 1000L
                 }
-        val songs =
-            withTimeoutOrNull(15_000) {
-                snapshotFlow {
-                    latestPage.value
-                        ?.sections
-                        ?.values
-                        ?.flatten()
-                        ?.filterIsInstance<SongItem>()
-                        ?.distinctBy { it.id }
-                        .orEmpty()
-                }.first { it.isNotEmpty() }
-            }
-        if (songs == null) {
-            eagerPinnedMvDeferred?.cancel()
-            return@LaunchedEffect
+            return Triple(startMs, endMs, windowMs)
         }
-        val artistName =
-            (latestPage.value?.sections?.get("header")?.firstOrNull() as? ArtistItem)?.title
-                ?: artist?.title
-                ?: fallbackTitle
-        // An explicit MV row is authoritative: skip canvas probes immediately, and fetch metadata
-        // if YouTube rotated the chosen MV off the artist page's initial top shelves.
-        val pickedMv =
-            pick
-                ?.takeIf { it.kind != HeroPickKind.CANVAS }
-                ?.let { picked ->
-                    songs.firstOrNull { it.id == picked.songId && it.isVideoSong }
-                        ?: if (picked.kind == HeroPickKind.MV) {
-                            runCatching {
-                                withTimeoutOrNull(3_500L) {
-                                    withContext(Dispatchers.IO) {
-                                        GlobalYouTubeRepository.instance.getSongMetadata(picked.songId)
-                                    }
-                                }
-                            }.getOrNull()
-                                ?: SongItem(
-                                    id = picked.songId,
-                                    title = artistName.orEmpty(),
-                                    thumbnail = null,
-                                    artists = emptyList(),
-                                    album = null,
-                                    musicVideoType = MUSIC_VIDEO_TYPE_OMV,
-                                )
-                        } else {
-                            null
-                        }
-                }
-        val candidateMv =
-            pickedMv
-                ?: songs.firstOrNull { it.isOfficialMusicVideo }
-                ?: songs.firstOrNull { it.isVideoSong }
-        // Speculatively resolve the MV stream IN PARALLEL with Canvas probes so an artist with no
-        // Canvas jumps straight into MV playback without waiting through another full round-trip.
-        val speculativeMvDeferred =
-            eagerPinnedMvDeferred
-                ?: candidateMv
-                    ?.takeIf { pick?.kind != HeroPickKind.CANVAS }
+
+        // An explicit MV pin already carries songId and any trim range: resolve and play straight
+        // away on frame 0 without blocking on the artist browse call or an extra getSongMetadata hop.
+        var candidateMv: SongItem? = null
+        var resolvedMvStream: HeroPreviewStream? = null
+        var prewarmedWinner: HeroPreviewStream? = null
+        val speculativeFailedKeys = mutableSetOf<Pair<String, String?>>()
+        if (pick?.kind == HeroPickKind.MV) {
+            val loadedSongs =
+                latestPage.value
+                    ?.sections
+                    ?.values
+                    ?.flatten()
+                    ?.filterIsInstance<SongItem>()
+                    .orEmpty()
+            val artistPreviewThumb =
+                (latestPage.value?.sections?.get("header")?.firstOrNull() as? ArtistItem)?.thumbnail
+                    ?: artist?.thumbnail
+                    ?: CollectionPreviews.artist(artistId)?.thumbnail
+            val pinnedSong =
+                loadedSongs.firstOrNull { it.id == pick.songId }
+                    ?: SongItem(
+                        id = pick.songId,
+                        title = artist?.title ?: fallbackTitle.orEmpty(),
+                        thumbnail = artistPreviewThumb,
+                        artists = emptyList(),
+                        album = null,
+                        musicVideoType = MUSIC_VIDEO_TYPE_OMV,
+                    )
+            candidateMv = pinnedSong
+            resolvedMvStream =
+                HeroPreviewSessionCache.getMvStream(pinnedSong.id)
+                    ?: resolveHeroPreviewStream(playbackController, pinnedSong)?.also {
+                        HeroPreviewSessionCache.putMvStream(pinnedSong.id, it)
+                    }
+        } else {
+            val songs =
+                withTimeoutOrNull(15_000) {
+                    snapshotFlow {
+                        latestPage.value
+                            ?.sections
+                            ?.values
+                            ?.flatten()
+                            ?.filterIsInstance<SongItem>()
+                            ?.distinctBy { it.id }
+                            .orEmpty()
+                    }.first { it.isNotEmpty() }
+                } ?: return@LaunchedEffect
+            val artistName =
+                (latestPage.value?.sections?.get("header")?.firstOrNull() as? ArtistItem)?.title
+                    ?: artist?.title
+                    ?: fallbackTitle
+            val pickedMv =
+                pick
+                    ?.takeIf { it.kind != HeroPickKind.CANVAS }
+                    ?.let { picked -> songs.firstOrNull { it.id == picked.songId && it.isVideoSong } }
+            val autoMv =
+                pickedMv
+                    ?: songs.firstOrNull { it.isOfficialMusicVideo }
+                    ?: songs.firstOrNull { it.isVideoSong }
+            candidateMv = autoMv
+            val ordered = heroPreviewCanvasProbeSongs(songs, pick, maxAutoProbes = HERO_CANVAS_MAX_PARALLEL_PROBES)
+            val canvasCacheKey = HeroPreviewSessionCache.canvasKey(artistId, pick?.songId)
+            val cachedCanvas = if (ordered.isNotEmpty()) HeroPreviewSessionCache.getCanvas(canvasCacheKey) else null
+            // Speculatively resolve AND prewarm the MV in parallel with uncached Canvas probes so
+            // an artist with no Canvas pops into video immediately once the probes miss.
+            val speculativeMvDeferred =
+                autoMv
+                    ?.takeIf { pick?.kind != HeroPickKind.CANVAS && cachedCanvas?.second == null }
                     ?.let { mvSong ->
                         HeroPreviewSessionCache.getMvStream(mvSong.id)?.let { cached ->
                             CompletableDeferred(cached)
@@ -694,292 +717,313 @@ internal fun MobileArtistScreen(
                             }
                         }
                     }
-        val ordered = heroPreviewCanvasProbeSongs(songs, pick, maxAutoProbes = HERO_CANVAS_MAX_PARALLEL_PROBES)
-        val canvasCacheKey = HeroPreviewSessionCache.canvasKey(artistId, pick?.songId)
-        val cachedCanvas = if (ordered.isNotEmpty()) HeroPreviewSessionCache.getCanvas(canvasCacheKey) else null
-        var previewUrl: String? = cachedCanvas?.second?.url
-        var previewSong: SongItem? = cachedCanvas?.second?.song
-        if (cachedCanvas == null && ordered.isNotEmpty() && !artistName.isNullOrBlank()) {
-            val canvasHit =
-                coroutineScope {
-                    val probeJobs =
-                        ordered.map { song ->
-                            async {
-                                val spotifyDeferred =
-                                    async {
-                                        try {
-                                            withTimeoutOrNull(HERO_CANVAS_PROBE_TIMEOUT_MS) {
-                                                SpotifyCanvasResolver.resolve(
-                                                    title = song.title,
-                                                    artist = artistName,
-                                                    album = song.album?.name,
-                                                    durationMs = song.duration?.takeIf { it > 0 }?.times(1000L),
-                                                    primaryArtist = song.artists.firstOrNull()?.name,
-                                                )
-                                            }
-                                        } catch (e: CancellationException) {
-                                            throw e
-                                        } catch (_: Exception) {
-                                            null
-                                        }
-                                    }
-                                val appleDeferred =
-                                    async {
-                                        try {
-                                            withTimeoutOrNull(HERO_CANVAS_PROBE_TIMEOUT_MS) {
-                                                heroCanvasService
-                                                    .fetchAnimatedCover(
-                                                        title = song.title,
-                                                        artist = artistName,
-                                                        album = song.album?.name,
-                                                        explicit = song.artworkExplicitness,
-                                                        resolution = AnimatedCoverResolution.ORIGINAL,
-                                                        ignoreSettingsGate = true,
-                                                    )?.let {
-                                                        it.url.takeIf(String::isNotBlank)
-                                                            ?: it.tallUrl?.takeIf(String::isNotBlank)
+            val speculativePrewarmDeferred =
+                if (autoMv != null && speculativeMvDeferred != null && cachedCanvas == null && ordered.isNotEmpty()) {
+                    val mvDeferred = speculativeMvDeferred
+                    val (autoStartMs, autoEndMs, _) = resolveMvTiming(autoMv)
+                    async {
+                        val mvStream = mvDeferred.await() ?: return@async null
+                        prewarmRaceHeroPreview(
+                            controller = playbackController,
+                            candidates = mvStream.allCandidates(),
+                            startMs = autoStartMs,
+                            timeoutMs = HERO_MV_PREWARM_WAVE_MS,
+                            accurateSeek = autoEndMs != null,
+                            maxConcurrent = HERO_MV_SPECULATIVE_CONCURRENCY,
+                            failedKeys = speculativeFailedKeys,
+                        )
+                    }
+                } else {
+                    null
+                }
+            var previewUrl: String? = cachedCanvas?.second?.url
+            var previewSong: SongItem? = cachedCanvas?.second?.song
+            if (cachedCanvas == null && ordered.isNotEmpty() && !artistName.isNullOrBlank()) {
+                val canvasHit =
+                    coroutineScope {
+                        val channel = Channel<Pair<Int, HeroPreviewSessionCache.CanvasHit?>>(ordered.size)
+                        val probeJobs =
+                            ordered.mapIndexed { index, song ->
+                                launch {
+                                    val hit =
+                                        coroutineScope {
+                                            val spotifyDeferred =
+                                                async {
+                                                    try {
+                                                        withTimeoutOrNull(HERO_CANVAS_PROBE_TIMEOUT_MS) {
+                                                            SpotifyCanvasResolver.resolve(
+                                                                title = song.title,
+                                                                artist = artistName,
+                                                                album = song.album?.name,
+                                                                durationMs = song.duration?.takeIf { it > 0 }?.times(1000L),
+                                                                primaryArtist = song.artists.firstOrNull()?.name,
+                                                            )
+                                                        }
+                                                    } catch (e: CancellationException) {
+                                                        throw e
+                                                    } catch (_: Exception) {
+                                                        null
                                                     }
+                                                }
+                                            val appleDeferred =
+                                                async {
+                                                    try {
+                                                        withTimeoutOrNull(HERO_CANVAS_PROBE_TIMEOUT_MS) {
+                                                            heroCanvasService
+                                                                .fetchAnimatedCover(
+                                                                    title = song.title,
+                                                                    artist = artistName,
+                                                                    album = song.album?.name,
+                                                                    explicit = song.artworkExplicitness,
+                                                                    resolution = AnimatedCoverResolution.ORIGINAL,
+                                                                    ignoreSettingsGate = true,
+                                                                )?.let {
+                                                                    it.url.takeIf(String::isNotBlank)
+                                                                        ?: it.tallUrl?.takeIf(String::isNotBlank)
+                                                                }
+                                                        }
+                                                    } catch (e: CancellationException) {
+                                                        throw e
+                                                    } catch (_: Exception) {
+                                                        null
+                                                    }
+                                                }
+                                            val url =
+                                                spotifyDeferred.await()?.also { appleDeferred.cancel() }
+                                                    ?: appleDeferred.await()
+                                            url?.takeIf { pick == null || pick.songId == song.id }?.let {
+                                                HeroPreviewSessionCache.CanvasHit(url = it, song = song)
                                             }
-                                        } catch (e: CancellationException) {
-                                            throw e
-                                        } catch (_: Exception) {
-                                            null
                                         }
+                                    channel.trySend(index to hit)
+                                }
+                            }
+                        val done = BooleanArray(ordered.size)
+                        var bestIndex = Int.MAX_VALUE
+                        var bestHit: HeroPreviewSessionCache.CanvasHit? = null
+                        var completed = 0
+                        var firstHitAt: TimeMark? = null
+                        try {
+                            while (completed < ordered.size) {
+                                val higherPending = bestHit != null && (0 until bestIndex).any { !done[it] }
+                                if (bestHit != null && !higherPending) break
+                                val waitMs =
+                                    if (firstHitAt != null) {
+                                        (HERO_CANVAS_PRIORITY_SETTLE_MS - firstHitAt.elapsedNow().inWholeMilliseconds)
+                                            .coerceAtLeast(0L)
+                                    } else {
+                                        HERO_CANVAS_PROBE_TIMEOUT_MS + 150L
                                     }
-                                val url =
-                                    spotifyDeferred.await()?.also { appleDeferred.cancel() }
-                                        ?: appleDeferred.await()
-                                url?.takeIf { pick == null || pick.songId == song.id }?.let {
-                                    HeroPreviewSessionCache.CanvasHit(url = it, song = song)
+                                if (firstHitAt != null && waitMs == 0L) break
+                                val (idx, hit) = withTimeoutOrNull(waitMs) { channel.receive() } ?: break
+                                completed++
+                                done[idx] = true
+                                if (hit != null && idx < bestIndex) {
+                                    bestIndex = idx
+                                    bestHit = hit
+                                    if (firstHitAt == null) firstHitAt = TimeSource.Monotonic.markNow()
                                 }
                             }
+                        } finally {
+                            probeJobs.forEach { it.cancel() }
+                            channel.close()
                         }
-                    var matched: HeroPreviewSessionCache.CanvasHit? = null
-                    try {
-                        for (job in probeJobs) {
-                            val hit = job.await()
-                            if (hit != null) {
-                                matched = hit
-                                break
-                            }
-                        }
-                    } finally {
-                        probeJobs.forEach { it.cancel() }
+                        bestHit
                     }
-                    matched
-                }
-            HeroPreviewSessionCache.putCanvas(canvasCacheKey, canvasHit)
-            previewUrl = canvasHit?.url
-            previewSong = canvasHit?.song
-        }
-        if (previewUrl != null) {
-            speculativeMvDeferred?.cancel()
-            // Canvas loops are video-only: show the visual loop immediately while resolving the
-            // matching song's standalone audio stream in parallel, pausing the main listening
-            // session only once the companion audio is actually ready so tracks never overlap.
-            val dismissSignal = CompletableDeferred<Unit>()
-            heroCanvasDismissSignal = dismissSignal
-            heroCanvasUrl = previewUrl
-            heroCanvasCoverUrl = previewSong?.thumbnail
-            heroCanvasOverlayVisible = true
-            val audioJob =
-                previewSong?.let { matchedSong ->
-                    launch {
-                        val durSec = matchedSong.duration ?: 0L
-                        heroCanvasAudioStartMs =
-                            if (durSec >= 25L) {
-                                (durSec * 35 / 100).coerceIn(15, 75) * 1000L
-                            } else {
-                                0L
-                            }
-                        val failedAudioKeys = mutableSetOf<String>()
-                        var audioReady = false
-                        for (attempt in 0..1) {
-                            if (dismissSignal.isCompleted || heroCanvasDismissed || heroCanvasFailed) break
-                            val resolved =
-                                withTimeoutOrNull(HERO_CANVAS_AUDIO_RESOLVE_TIMEOUT_MS) {
-                                    resolveHeroPreviewAudioStream(
-                                        playbackController,
-                                        matchedSong,
-                                        forceRefresh = attempt > 0,
-                                    )
-                                } ?: continue
-                            val candidateStream =
-                                if (failedAudioKeys.isEmpty()) {
-                                    resolved
-                                } else {
-                                    resolved.withoutFailedCandidates(failedAudioKeys) ?: continue
-                                }
-                            if (dismissSignal.isCompleted || heroCanvasDismissed || heroCanvasFailed) break
-                            val attemptSignal = CompletableDeferred<Boolean>()
-                            heroCanvasAudioReadySignal = attemptSignal
-                            heroCanvasAudioStream = candidateStream
-                            val ready =
-                                withTimeoutOrNull(HERO_CANVAS_AUDIO_READY_TIMEOUT_MS) {
-                                    attemptSignal.await()
-                                } == true
-                            if (ready) {
-                                audioReady = true
-                                break
-                            }
-                            attemptSignal.complete(false)
-                            failedAudioKeys += candidateStream.allCandidates().map { it.candidateKey() }
-                            heroCanvasAudioStream = null
-                        }
-                        if (!audioReady || dismissSignal.isCompleted || heroCanvasDismissed || heroCanvasFailed) {
-                            heroCanvasAudioStream = null
-                            return@launch
-                        }
-                        // Wait briefly for the looping Canvas visual frame so video and song audio arrive together.
-                        withTimeoutOrNull(3_000L) {
-                            snapshotFlow { heroCanvasReady || heroCanvasDismissed || heroCanvasFailed || dismissSignal.isCompleted }
-                                .first { it }
-                        }
-                        if (dismissSignal.isCompleted || heroCanvasDismissed || heroCanvasFailed) {
-                            heroCanvasAudioStream = null
-                            return@launch
-                        }
-                        val pausedMain = pauseMainPlaybackForPreview()
-                        if (pausedMain) {
-                            previewPausedMainSession = true
-                        }
-                        if (dismissSignal.isCompleted || heroCanvasDismissed || heroCanvasFailed ||
-                            playbackController.state.value.isPlaying
-                        ) {
-                            heroCanvasAudioStream = null
-                            return@launch
-                        }
-                        heroCanvasAudioEnabled = true
-                    }
-                }
-            val canvasTimeoutJob =
-                launch {
-                    delay(HERO_CANVAS_FIRST_FRAME_TIMEOUT_MS)
-                    if (!heroCanvasReady && !heroCanvasDismissed && !heroCanvasFailed) {
-                        dismissSignal.complete(Unit)
-                    }
-                }
-            try {
-                dismissSignal.await()
-                heroCanvasAudioEnabled = false
-                if (heroCanvasReady && !heroCanvasFailed) {
-                    heroCanvasClosing = true
-                    delay(HERO_PREVIEW_FADE_MS + 30L)
-                }
-                heroCanvasUrl = null
-                heroCanvasAudioStream = null
-                heroCanvasOverlayVisible = false
-                delay(HERO_PREVIEW_FADE_MS + 30L)
-            } finally {
-                canvasTimeoutJob.cancel()
-                audioJob?.cancel()
-                heroCanvasAudioReadySignal?.complete(false)
-                dismissSignal.complete(Unit)
-                heroCanvasAudioReadySignal = null
-                heroCanvasDismissSignal = null
-                heroCanvasAudioEnabled = false
-                heroCanvasAudioStream = null
-                heroCanvasUrl = null
-                heroCanvasCoverUrl = null
-                heroCanvasReady = false
-                heroCanvasFailed = false
-                heroCanvasDismissed = false
-                heroCanvasClosing = false
-                heroCanvasOverlayVisible = false
-                if (previewPausedMainSession && !playbackController.state.value.isPlaying) {
-                    playbackController.togglePlayPause()
-                }
-                previewPausedMainSession = false
+                HeroPreviewSessionCache.putCanvas(canvasCacheKey, canvasHit)
+                previewUrl = canvasHit?.url
+                previewSong = canvasHit?.song
             }
-            return@LaunchedEffect
+            if (previewUrl != null) {
+                speculativePrewarmDeferred?.cancel()
+                speculativeMvDeferred?.cancel()
+                releasePrewarmedHeroPreview()
+                // Canvas loops are video-only: show the visual loop immediately while resolving the
+                // matching song's standalone audio stream in parallel, pausing the main listening
+                // session only once the companion audio is actually ready so tracks never overlap.
+                val dismissSignal = CompletableDeferred<Unit>()
+                heroCanvasDismissSignal = dismissSignal
+                heroCanvasUrl = previewUrl
+                heroCanvasCoverUrl = previewSong?.thumbnail
+                heroCanvasOverlayVisible = true
+                val audioJob =
+                    previewSong?.let { matchedSong ->
+                        launch {
+                            val durSec = matchedSong.duration ?: 0L
+                            heroCanvasAudioStartMs =
+                                if (durSec >= 25L) {
+                                    (durSec * 35 / 100).coerceIn(15, 75) * 1000L
+                                } else {
+                                    0L
+                                }
+                            val failedAudioKeys = mutableSetOf<String>()
+                            var audioReady = false
+                            for (attempt in 0..1) {
+                                if (dismissSignal.isCompleted || heroCanvasDismissed || heroCanvasFailed) break
+                                val resolved =
+                                    withTimeoutOrNull(HERO_CANVAS_AUDIO_RESOLVE_TIMEOUT_MS) {
+                                        resolveHeroPreviewAudioStream(
+                                            playbackController,
+                                            matchedSong,
+                                            forceRefresh = attempt > 0,
+                                        )
+                                    } ?: continue
+                                val candidateStream =
+                                    if (failedAudioKeys.isEmpty()) {
+                                        resolved
+                                    } else {
+                                        resolved.withoutFailedCandidates(failedAudioKeys) ?: continue
+                                    }
+                                if (dismissSignal.isCompleted || heroCanvasDismissed || heroCanvasFailed) break
+                                val attemptSignal = CompletableDeferred<Boolean>()
+                                heroCanvasAudioReadySignal = attemptSignal
+                                heroCanvasAudioStream = candidateStream
+                                val ready =
+                                    withTimeoutOrNull(HERO_CANVAS_AUDIO_READY_TIMEOUT_MS) {
+                                        attemptSignal.await()
+                                    } == true
+                                if (ready) {
+                                    audioReady = true
+                                    break
+                                }
+                                attemptSignal.complete(false)
+                                failedAudioKeys += candidateStream.allCandidates().map { it.candidateKey() }
+                                heroCanvasAudioStream = null
+                            }
+                            if (!audioReady || dismissSignal.isCompleted || heroCanvasDismissed || heroCanvasFailed) {
+                                heroCanvasAudioStream = null
+                                return@launch
+                            }
+                            // Wait briefly for the looping Canvas visual frame so video and song audio arrive together.
+                            withTimeoutOrNull(3_000L) {
+                                snapshotFlow { heroCanvasReady || heroCanvasDismissed || heroCanvasFailed || dismissSignal.isCompleted }
+                                    .first { it }
+                            }
+                            if (dismissSignal.isCompleted || heroCanvasDismissed || heroCanvasFailed) {
+                                heroCanvasAudioStream = null
+                                return@launch
+                            }
+                            val pausedMain = pauseMainPlaybackForPreview()
+                            if (pausedMain) {
+                                previewPausedMainSession = true
+                            }
+                            if (dismissSignal.isCompleted || heroCanvasDismissed || heroCanvasFailed ||
+                                playbackController.state.value.isPlaying
+                            ) {
+                                heroCanvasAudioStream = null
+                                return@launch
+                            }
+                            heroCanvasAudioEnabled = true
+                        }
+                    }
+                val canvasTimeoutJob =
+                    launch {
+                        delay(HERO_CANVAS_FIRST_FRAME_TIMEOUT_MS)
+                        if (!heroCanvasReady && !heroCanvasDismissed && !heroCanvasFailed) {
+                            dismissSignal.complete(Unit)
+                        }
+                    }
+                try {
+                    dismissSignal.await()
+                    heroCanvasAudioEnabled = false
+                    if (heroCanvasReady && !heroCanvasFailed) {
+                        heroCanvasClosing = true
+                        delay(HERO_PREVIEW_FADE_MS + 30L)
+                    }
+                    heroCanvasUrl = null
+                    heroCanvasAudioStream = null
+                    heroCanvasOverlayVisible = false
+                    delay(HERO_PREVIEW_FADE_MS + 30L)
+                } finally {
+                    canvasTimeoutJob.cancel()
+                    audioJob?.cancel()
+                    heroCanvasAudioReadySignal?.complete(false)
+                    dismissSignal.complete(Unit)
+                    heroCanvasAudioReadySignal = null
+                    heroCanvasDismissSignal = null
+                    heroCanvasAudioEnabled = false
+                    heroCanvasAudioStream = null
+                    heroCanvasUrl = null
+                    heroCanvasCoverUrl = null
+                    heroCanvasReady = false
+                    heroCanvasFailed = false
+                    heroCanvasDismissed = false
+                    heroCanvasClosing = false
+                    heroCanvasOverlayVisible = false
+                    if (previewPausedMainSession && !playbackController.state.value.isPlaying) {
+                        playbackController.togglePlayPause()
+                    }
+                    previewPausedMainSession = false
+                }
+                return@LaunchedEffect
+            }
+            resolvedMvStream = speculativeMvDeferred?.await()
+            prewarmedWinner = speculativePrewarmDeferred?.await()
         }
-        // No canvas (or the picked track has none): highlight the chorus of the chosen MV in a
-        // standalone preview player. Nothing in the listening session changes: it only waits
-        // (paused) once the first video frame actually lands, then resumes where it stopped.
-        val mv = candidateMv
-        if (mv == null) {
-            speculativeMvDeferred?.cancel()
-            return@LaunchedEffect
-        }
+        // No canvas (or explicit MV pin): highlight the chorus of the chosen MV in a standalone
+        // preview player. Nothing in the listening session changes: it only pauses once frame 1
+        // actually lands, then resumes where it stopped.
+        val mv = candidateMv ?: return@LaunchedEffect
         val stream =
-            speculativeMvDeferred?.await()
+            resolvedMvStream
                 ?: HeroPreviewSessionCache.getMvStream(mv.id)
                 ?: resolveHeroPreviewStream(playbackController, mv)?.also {
                     HeroPreviewSessionCache.putMvStream(mv.id, it)
                 }
-                ?: return@LaunchedEffect
-        val durationSec = mv.duration ?: 0L
-        val durationMs = durationSec.takeIf { it > 0L }?.times(1000L)
-        val trimmedPick = pick?.takeIf { it.songId == mv.id && it.hasTrimRange }
-        val trimRange =
-            if (trimmedPick != null && trimmedPick.startMs != null && trimmedPick.endMs != null) {
-                val clampedEnd = durationMs?.let { trimmedPick.endMs.coerceAtMost(it) } ?: trimmedPick.endMs
-                val clampedStart = trimmedPick.startMs.coerceIn(0L, (clampedEnd - 1_000L).coerceAtLeast(0L))
-                if (clampedEnd > clampedStart) clampedStart to clampedEnd else null
-            } else {
-                null
-            }
-        val startMs = trimRange?.first ?: ((durationSec * 35 / 100).coerceIn(20, 75) * 1000L)
-        val endMs = trimRange?.second
-        val windowMs =
-            if (trimRange != null) {
-                // Allow buffering headroom; MobileHeroPreviewVideo emits onEnded when currentPositionMs hits endMs.
-                (trimRange.second - trimRange.first).coerceAtLeast(1_000L) + 15_000L
-            } else {
-                Settings.shared.artistHeroMvSeconds.coerceIn(5, 20) * 1000L
-            }
+                ?: run {
+                    releasePrewarmedHeroPreview()
+                    return@LaunchedEffect
+                }
+        val (startMs, endMs, windowMs) = resolveMvTiming(mv)
 
         suspend fun prewarmFirstReady(
             baseStream: HeroPreviewStream,
-            perCandidateMs: Long,
+            waveTimeoutMs: Long,
             totalBudgetMs: Long,
             failedKeys: MutableSet<Pair<String, String?>>,
-        ): Pair<HeroPreviewStream, Boolean>? {
-            val candidates = baseStream.allCandidates().filterNot { it.candidateKey() in failedKeys }
-            if (candidates.isEmpty()) return null
+        ): HeroPreviewStream? {
+            val all = baseStream.allCandidates()
             val startedAt = TimeSource.Monotonic.markNow()
-            var deferredCapture: HeroPreviewStream? = null
             try {
-                for (candidate in candidates) {
-                    if (candidate.audioResource?.requiresIosAudioCapture == true) {
-                        if (deferredCapture == null) deferredCapture = candidate
-                        continue
-                    }
-                    val remaining = totalBudgetMs - startedAt.elapsedNow().inWholeMilliseconds
-                    if (remaining <= 0L) break
-                    prewarmHeroPreview(candidate, startMs)
-                    val ready = awaitPrewarmedHeroPreviewReady(minOf(perCandidateMs, remaining))
-                    if (ready) {
+                while (true) {
+                    val remainingCandidates = all.filterNot { it.candidateKey() in failedKeys }
+                    if (remainingCandidates.isEmpty()) return null
+                    val budgetLeft = totalBudgetMs - startedAt.elapsedNow().inWholeMilliseconds
+                    if (budgetLeft <= 0L) return null
+                    val failedBefore = failedKeys.size
+                    val winner =
+                        prewarmRaceHeroPreview(
+                            controller = playbackController,
+                            candidates = remainingCandidates,
+                            startMs = startMs,
+                            timeoutMs = minOf(waveTimeoutMs, budgetLeft),
+                            accurateSeek = endMs != null,
+                            maxConcurrent = HERO_MV_PREWARM_CONCURRENCY,
+                            failedKeys = failedKeys,
+                        )
+                    if (winner != null) {
+                        val winnerKey = winner.candidateKey()
                         val fallbacks =
-                            candidates.filter {
-                                it.candidateKey() != candidate.candidateKey() && it.candidateKey() !in failedKeys
-                            }
-                        return candidate.copy(fallbacks = fallbacks) to true
+                            all.filter { it.candidateKey() != winnerKey && it.candidateKey() !in failedKeys }
+                        val orderedStream = winner.copy(fallbacks = fallbacks)
+                        // Promote the proven working candidate to slot 0 for subsequent visits.
+                        HeroPreviewSessionCache.putMvStream(mv.id, orderedStream)
+                        return orderedStream
                     }
-                    releasePrewarmedHeroPreview()
-                    failedKeys += candidate.candidateKey()
+                    if (failedKeys.size == failedBefore) return null
                 }
             } catch (e: CancellationException) {
                 releasePrewarmedHeroPreview()
                 throw e
             }
-            val captureCandidate = deferredCapture ?: return null
-            val fallbacks =
-                candidates.filter {
-                    it.candidateKey() != captureCandidate.candidateKey() && it.candidateKey() !in failedKeys
-                }
-            return captureCandidate.copy(fallbacks = fallbacks) to false
         }
 
-        val failedKeys = mutableSetOf<Pair<String, String?>>()
+        val failedKeys = speculativeFailedKeys.toMutableSet()
         var activeReadySignal: CompletableDeferred<Boolean>? = null
         val endSignal = CompletableDeferred<Unit>()
         heroMvUserDismissed = false
         try {
-            suspend fun tryPresentStream(
-                candidateStream: HeroPreviewStream,
-                wasPrewarmed: Boolean,
-            ): Boolean {
+            suspend fun tryPresentStream(candidateStream: HeroPreviewStream): Boolean {
                 val readySignal = CompletableDeferred<Boolean>()
                 activeReadySignal = readySignal
                 heroMvPassExhausted = false
@@ -994,13 +1038,7 @@ internal fun MobileArtistScreen(
                 heroMvEndSignal = endSignal
                 heroMvOverlayVisible = true
                 heroMvActive = true
-                val timeoutMs =
-                    if (wasPrewarmed) {
-                        HERO_MV_PASS_FIRST_FRAME_TIMEOUT_MS
-                    } else {
-                        HERO_MV_CAPTURE_FIRST_FRAME_TIMEOUT_MS
-                    }
-                val landed = withTimeoutOrNull(timeoutMs) { readySignal.await() } == true
+                val landed = withTimeoutOrNull(HERO_MV_PASS_FIRST_FRAME_TIMEOUT_MS) { readySignal.await() } == true
                 if (!landed) {
                     readySignal.complete(false)
                     // Release the fullscreen overlay right away so a stalled stream or rescue
@@ -1013,20 +1051,25 @@ internal fun MobileArtistScreen(
                 return landed
             }
 
-            // Prewarm headers + initial seek silently across candidates while the user stays on
-            // the live Artist page; only show the fullscreen preview once a stream is ready.
+            // Race diverse candidates concurrently in the background while the user stays on the
+            // live Artist page; only present the fullscreen overlay once a player is ready.
             var firstFrameLanded = false
             val pass1Prepared =
-                prewarmFirstReady(
+                prewarmedWinner?.let { winner ->
+                    val winnerKey = winner.candidateKey()
+                    val fallbacks =
+                        stream.allCandidates().filter { it.candidateKey() != winnerKey && it.candidateKey() !in failedKeys }
+                    winner.copy(fallbacks = fallbacks).also { HeroPreviewSessionCache.putMvStream(mv.id, it) }
+                } ?: prewarmFirstReady(
                     baseStream = stream,
-                    perCandidateMs = HERO_MV_PREWARM_CANDIDATE_MS,
+                    waveTimeoutMs = HERO_MV_PREWARM_WAVE_MS,
                     totalBudgetMs = HERO_MV_PREWARM_TOTAL_MS,
                     failedKeys = failedKeys,
                 )
             if (pass1Prepared != null && !heroMvUserDismissed) {
-                firstFrameLanded = tryPresentStream(pass1Prepared.first, pass1Prepared.second)
+                firstFrameLanded = tryPresentStream(pass1Prepared)
                 if (!firstFrameLanded) {
-                    failedKeys += pass1Prepared.first.allCandidates().map { it.candidateKey() }
+                    failedKeys += pass1Prepared.allCandidates().map { it.candidateKey() }
                 }
             }
             if (!firstFrameLanded && !heroMvUserDismissed) {
@@ -1049,12 +1092,12 @@ internal fun MobileArtistScreen(
                     val pass2Prepared =
                         prewarmFirstReady(
                             baseStream = retryStream,
-                            perCandidateMs = HERO_MV_REFRESH_PREWARM_CANDIDATE_MS,
+                            waveTimeoutMs = HERO_MV_REFRESH_PREWARM_WAVE_MS,
                             totalBudgetMs = HERO_MV_REFRESH_PREWARM_TOTAL_MS,
                             failedKeys = pass2Failed,
                         )
                     if (pass2Prepared != null && !heroMvUserDismissed) {
-                        firstFrameLanded = tryPresentStream(pass2Prepared.first, pass2Prepared.second)
+                        firstFrameLanded = tryPresentStream(pass2Prepared)
                     }
                 }
             }
@@ -1223,7 +1266,12 @@ internal fun MobileArtistScreen(
             val isMv = heroMvOverlay
             val overlayAlpha = if (isMv) heroMvOverlayAlpha else heroCanvasOverlayAlpha
             val videoAlpha = if (isMv) heroMvVideoAlpha else heroCanvasVideoAlpha
-            val backdropUrl = artist?.banner ?: artist?.thumbnail ?: heroMvCoverUrl ?: heroCanvasCoverUrl
+            val backdropUrl =
+                artist?.banner
+                    ?: artist?.thumbnail
+                    ?: heroMvCoverUrl
+                    ?: heroCanvasCoverUrl
+                    ?: CollectionPreviews.artist(artistId)?.thumbnail
             val coverLayerAlpha = ((1f - videoAlpha) * overlayAlpha).coerceIn(0f, 1f)
             val canvasAudio = heroCanvasAudioStream
             val hasActiveAudio = if (isMv) heroMvAudioEnabled else heroCanvasAudioEnabled
