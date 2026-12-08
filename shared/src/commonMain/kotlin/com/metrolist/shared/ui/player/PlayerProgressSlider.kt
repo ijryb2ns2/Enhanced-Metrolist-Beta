@@ -5,7 +5,6 @@
 
 package com.metrolist.shared.ui.player
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -378,7 +377,7 @@ internal fun PlayerProgressSlider(
                     color = textBackgroundColor.copy(alpha = 0.75f),
                 )
                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    AnimatedVisibility(
+                    androidx.compose.animation.AnimatedVisibility(
                         visible = isAutoMixTransitioning,
                         enter = fadeIn(tween(240)) + scaleIn(tween(240), initialScale = 0.90f),
                         exit = fadeOut(tween(180)) + scaleOut(tween(180), targetScale = 0.92f),
