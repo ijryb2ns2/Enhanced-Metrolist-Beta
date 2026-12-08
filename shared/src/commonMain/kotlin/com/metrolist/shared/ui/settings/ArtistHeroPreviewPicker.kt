@@ -1984,13 +1984,14 @@ private fun extractInitialArtistVideos(
     allSongs: List<SongItem>,
 ): List<SongItem> {
     val fromVideoShelves =
-        page
-            ?.videoSections
-            ?.values
-            ?.flatten()
-            ?.filterIsInstance<SongItem>()
-            ?.filter { it.id.isNotBlank() && !it.isPodcast && !it.isUploaded }
-            .orEmpty()
+        if (page == null) {
+            emptyList()
+        } else {
+            page.videoSections
+                .flatMap { title -> page.sections[title].orEmpty() }
+                .filterIsInstance<SongItem>()
+                .filter { it.id.isNotBlank() && !it.isPodcast && !it.isUploaded }
+        }
     val fromOtherSections = allSongs.filter { it.isVideoSong && !it.isPodcast }
     return (fromVideoShelves + fromOtherSections).distinctBy { it.id }
 }
@@ -2002,10 +2003,12 @@ private suspend fun fetchFullArtistVideoShelves(
     if (page == null) return initialVideos
     val repo = GlobalYouTubeRepository.instance
     val targets =
-        page.videoSections.keys
-            .mapNotNull { title -> page.sectionBrowseIds[title] }
-            .filter { (browseId, _) -> browseId.isNotBlank() }
-            .distinct()
+        page.videoSections
+            .mapNotNull { title ->
+                val (browseId, params) = page.sectionBrowseIds[title] ?: return@mapNotNull null
+                val nonBlankBrowseId = browseId?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                nonBlankBrowseId to params
+            }.distinct()
     if (targets.isEmpty()) return initialVideos
     val expanded =
         coroutineScope {
