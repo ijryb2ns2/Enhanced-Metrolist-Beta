@@ -17,6 +17,7 @@ internal actual suspend fun resolveHeroPreviewStream(
 internal actual suspend fun resolveHeroPreviewAudioStream(
     controller: PlaybackController,
     song: SongItem,
+    forceRefresh: Boolean,
 ): HeroPreviewAudioStream? = null
 
 internal actual fun prewarmHeroPreview(

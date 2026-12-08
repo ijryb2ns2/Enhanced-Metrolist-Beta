@@ -10,7 +10,11 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import com.metrolist.shared.model.SongItem
+import com.metrolist.shared.model.isVideoSong
+import com.metrolist.shared.settings.HeroPick
+import com.metrolist.shared.settings.HeroPickKind
 import com.metrolist.shared.ui.playback.PlaybackController
+import com.metrolist.shared.youtube.playback.PlaybackResource
 
 /**
  * Root-level edge-to-edge overlay host provided by [MobileApp]. Rendering video previews and the
@@ -80,8 +84,11 @@ internal data class HeroPreviewStream(
     val audioUrl: String? = null,
     val fallbacks: List<HeroPreviewStream> = emptyList(),
     val label: String = "",
+    val audioResource: PlaybackResource? = null,
 ) {
     fun primaryCandidate(): HeroPreviewStream = copy(fallbacks = emptyList())
+
+    fun candidateKey(): Pair<String, String?> = url to (audioUrl ?: audioResource?.url)
 
     fun allCandidates(): List<HeroPreviewStream> {
         val seen = mutableSetOf<Pair<String, String?>>()
@@ -89,7 +96,50 @@ internal data class HeroPreviewStream(
 
         fun append(candidate: HeroPreviewStream) {
             if (candidate.url.isBlank()) return
-            val key = candidate.url to candidate.audioUrl
+            if (seen.add(candidate.candidateKey())) ordered += candidate.primaryCandidate()
+        }
+
+        append(this)
+        fallbacks.forEach(::append)
+        return ordered
+    }
+
+    fun withoutFailedCandidates(failedKeys: Set<Pair<String, String?>>): HeroPreviewStream? {
+        val fresh = allCandidates().filterNot { it.candidateKey() in failedKeys }
+        return fresh.firstOrNull()?.copy(fallbacks = fresh.drop(1))
+    }
+}
+
+/**
+ * A resolved standalone audio stream paired with a silent looping Canvas preview so the viewer
+ * hears the matching track without altering or overlapping the main listening queue. Supports an
+ * ordered fallback ladder and an optional [PlaybackResource] for capture-backed iOS streams
+ * (bounded-range AAC, SABR, or Opus-to-MP4 remux).
+ */
+internal data class HeroPreviewAudioStream(
+    val url: String,
+    val headers: Map<String, String>,
+    val fallbacks: List<HeroPreviewAudioStream> = emptyList(),
+    val label: String = "",
+    val resource: PlaybackResource? = null,
+) {
+    fun primaryCandidate(): HeroPreviewAudioStream = copy(fallbacks = emptyList())
+
+    fun candidateKey(): String {
+        val res = resource
+        if (res != null && res.isSabr) {
+            return "sabr:${res.videoId}:${res.profileId}:${res.itag}:${res.url}"
+        }
+        return url.ifBlank { res?.url.orEmpty() }
+    }
+
+    fun allCandidates(): List<HeroPreviewAudioStream> {
+        val seen = mutableSetOf<String>()
+        val ordered = mutableListOf<HeroPreviewAudioStream>()
+
+        fun append(candidate: HeroPreviewAudioStream) {
+            val key = candidate.candidateKey()
+            if (key.isBlank()) return
             if (seen.add(key)) ordered += candidate.primaryCandidate()
         }
 
@@ -97,16 +147,45 @@ internal data class HeroPreviewStream(
         fallbacks.forEach(::append)
         return ordered
     }
+
+    fun withoutFailedCandidates(failedKeys: Set<String>): HeroPreviewAudioStream? {
+        val fresh = allCandidates().filterNot { it.candidateKey() in failedKeys }
+        return fresh.firstOrNull()?.copy(fallbacks = fresh.drop(1))
+    }
 }
 
 /**
- * A resolved standalone audio stream paired with a silent looping Canvas preview so the viewer
- * hears the matching track without altering or overlapping the main listening queue.
+ * Clamps a standalone hero preview seek offset safely inside [durationMs] so Shorts, trailers, or
+ * tracks missing YouTube metadata duration never seek past EOF and stall or end immediately.
  */
-internal data class HeroPreviewAudioStream(
-    val url: String,
-    val headers: Map<String, String>,
-)
+internal fun clampHeroPreviewSeekMs(
+    targetMs: Long,
+    durationMs: Long?,
+    tailHeadroomMs: Long = 1_500L,
+): Long {
+    val safeTarget = targetMs.coerceAtLeast(0L)
+    if (durationMs == null || durationMs <= 0L) return safeTarget
+    val maxSeek = (durationMs - tailHeadroomMs.coerceAtLeast(0L)).coerceAtLeast(0L)
+    if (safeTarget <= maxSeek) return safeTarget
+    return (durationMs * 35L / 100L).coerceIn(0L, maxSeek)
+}
+
+/**
+ * Selects which songs to probe for Canvas artwork when opening an artist page: explicit MV picks
+ * skip Canvas probing completely, explicit track picks only probe that chosen track, and automatic
+ * mode probes up to 6 tracks (studio tracks before music videos).
+ */
+internal fun heroPreviewCanvasProbeSongs(
+    songs: List<SongItem>,
+    pick: HeroPick?,
+    maxAutoProbes: Int = 6,
+): List<SongItem> {
+    if (pick?.kind == HeroPickKind.MV) return emptyList()
+    if (pick != null) {
+        return listOfNotNull(songs.firstOrNull { it.id == pick.songId })
+    }
+    return songs.sortedBy { it.isVideoSong }.take(maxAutoProbes.coerceAtLeast(0))
+}
 
 /** Resolves the best available stream for [song], or null when the platform has no video player. */
 internal expect suspend fun resolveHeroPreviewStream(
@@ -122,6 +201,7 @@ internal expect suspend fun resolveHeroPreviewStream(
 internal expect suspend fun resolveHeroPreviewAudioStream(
     controller: PlaybackController,
     song: SongItem,
+    forceRefresh: Boolean = false,
 ): HeroPreviewAudioStream?
 
 /**

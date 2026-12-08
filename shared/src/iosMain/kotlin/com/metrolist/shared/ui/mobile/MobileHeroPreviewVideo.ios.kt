@@ -18,6 +18,10 @@ import androidx.compose.ui.viewinterop.UIKitView
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.playback.IosMusicVideoSurfacePlayer
 import com.metrolist.shared.playback.IosPlaybackController
+import com.metrolist.shared.playback.isWebmOpus
+import com.metrolist.shared.playback.requiresIosAudioCapture
+import com.metrolist.shared.storage.IosPlaybackCapture
+import com.metrolist.shared.ui.playback.LocalPlaybackController
 import com.metrolist.shared.ui.playback.PlaybackController
 import com.metrolist.shared.utils.Logger
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -33,11 +37,15 @@ import platform.AVFoundation.AVPlayerItemFailedToPlayToEndTimeNotification
 import platform.AVFoundation.AVPlayerItemStatusFailed
 import platform.AVFoundation.AVPlayerItemStatusReadyToPlay
 import platform.AVFoundation.AVPlayerLayer
+import platform.AVFoundation.AVPlayerTimeControlStatusPlaying
+import platform.AVFoundation.AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate
 import platform.AVFoundation.AVURLAsset
 import platform.AVFoundation.automaticallyWaitsToMinimizeStalling
 import platform.AVFoundation.cancelPendingSeeks
 import platform.AVFoundation.currentItem
 import platform.AVFoundation.currentTime
+import platform.AVFoundation.duration
+import platform.AVFoundation.error
 import platform.AVFoundation.muted
 import platform.AVFoundation.pause
 import platform.AVFoundation.play
@@ -46,6 +54,7 @@ import platform.AVFoundation.rate
 import platform.AVFoundation.replaceCurrentItemWithPlayerItem
 import platform.AVFoundation.seekToTime
 import platform.AVFoundation.status
+import platform.AVFoundation.timeControlStatus
 import platform.AVFoundation.volume
 import platform.CoreGraphics.CGRectMake
 import platform.CoreMedia.CMTimeGetSeconds
@@ -60,12 +69,21 @@ import platform.UIKit.UIApplicationState
 import platform.UIKit.UIApplicationWillResignActiveNotification
 import platform.UIKit.UIColor
 import platform.UIKit.UIView
+import platform.darwin.dispatch_async
+import platform.darwin.dispatch_get_main_queue
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 private const val HERO_PREVIEW_TAG = "HeroPreviewVideo"
 private const val HERO_PREVIEW_PREPARE_TIMEOUT_MS = 8_500L
+private const val HERO_PREVIEW_CANDIDATE_PREPARE_TIMEOUT_MS = 4_500L
+private const val HERO_PREVIEW_CAPTURE_PREPARE_TIMEOUT_MS = 11_000L
+private const val HERO_PREVIEW_CANDIDATE_SEEK_TIMEOUT_MS = 4_500L
+private const val HERO_PREVIEW_CANDIDATE_FIRST_FRAME_TIMEOUT_MS = 4_500L
 private const val HERO_TRIM_FIRST_FRAME_TIMEOUT_MS = 10_000L
+private const val HERO_AUDIO_PREPARE_TIMEOUT_MS = 5_500L
+private const val HERO_AUDIO_CAPTURE_PREPARE_TIMEOUT_MS = 14_000L
+private const val HERO_AUDIO_SEEK_TIMEOUT_MS = 5_000L
 
 private data class PrewarmedHeroPreview(
     val stream: HeroPreviewStream,
@@ -84,13 +102,20 @@ internal actual suspend fun resolveHeroPreviewStream(
 internal actual suspend fun resolveHeroPreviewAudioStream(
     controller: PlaybackController,
     song: SongItem,
-): HeroPreviewAudioStream? = (controller as? IosPlaybackController)?.resolveHeroPreviewAudioStream(song)
+    forceRefresh: Boolean,
+): HeroPreviewAudioStream? = (controller as? IosPlaybackController)?.resolveHeroPreviewAudioStream(song, forceRefresh = forceRefresh)
 
 internal actual fun prewarmHeroPreview(
     stream: HeroPreviewStream,
     startMs: Long,
 ) {
     val primary = stream.primaryCandidate()
+    // Capture-backed companion audio ties its IosPlaybackCapture lifecycle directly to the mounted
+    // composable via LocalPlaybackController, so skip standalone prewarming for those streams.
+    if (primary.audioResource?.requiresIosAudioCapture == true) {
+        releasePrewarmedHeroPreview()
+        return
+    }
     val targetMs = startMs.coerceAtLeast(0L)
     val existing = prewarmedHeroPreview
     if (existing != null && existing.stream == primary) {
@@ -118,18 +143,25 @@ internal actual fun releasePrewarmedHeroPreview() {
     existing.player.close()
 }
 
-private fun acquireHeroPreviewPlayer(
-    stream: HeroPreviewStream,
+private fun createHeroPreviewPlayer(
+    primary: HeroPreviewStream,
     audioEnabled: Boolean,
+    iosController: IosPlaybackController?,
 ): IosMusicVideoSurfacePlayer {
-    val primary = stream.primaryCandidate()
-    val existing = prewarmedHeroPreview
-    if (existing != null && existing.stream == primary) {
-        prewarmedHeroPreview = null
-        existing.player.setStandaloneAudioEnabled(audioEnabled)
-        return existing.player
+    val audioRes = primary.audioResource?.takeIf { it.requiresIosAudioCapture }
+    if (audioRes != null) {
+        val capture = iosController?.acquireHeroAudioCapture(audioRes)
+        return IosMusicVideoSurfacePlayer(
+            url = primary.url,
+            headers = primary.headers,
+            withAudio = true,
+            audioUrl = primary.audioUrl,
+            startMuted = !audioEnabled,
+            companionAudioAsset = capture?.asset,
+            companionAudioUnavailable = capture == null,
+            onClose = capture?.let { owned -> { iosController?.releaseHeroAudioCapture(owned) } },
+        )
     }
-    releasePrewarmedHeroPreview()
     return IosMusicVideoSurfacePlayer(
         url = primary.url,
         headers = primary.headers,
@@ -139,9 +171,26 @@ private fun acquireHeroPreviewPlayer(
     )
 }
 
+private fun acquireHeroPreviewPlayer(
+    stream: HeroPreviewStream,
+    audioEnabled: Boolean,
+    iosController: IosPlaybackController?,
+): IosMusicVideoSurfacePlayer {
+    val primary = stream.primaryCandidate()
+    val existing = prewarmedHeroPreview
+    if (existing != null && existing.stream == primary) {
+        prewarmedHeroPreview = null
+        existing.player.setStandaloneAudioEnabled(audioEnabled)
+        return existing.player
+    }
+    releasePrewarmedHeroPreview()
+    return createHeroPreviewPlayer(primary, audioEnabled, iosController)
+}
+
 @OptIn(ExperimentalForeignApi::class)
 private class HeroVideoHostView(
     private val videoLayer: AVPlayerLayer,
+    private val onAttached: () -> Unit = {},
 ) : UIView(frame = CGRectMake(0.0, 0.0, 0.0, 0.0)) {
     init {
         // Keep the native host view 100% opaque black (per Compose iOS BlendMode.Clear rules)
@@ -166,7 +215,10 @@ private class HeroVideoHostView(
 
     override fun didMoveToWindow() {
         super.didMoveToWindow()
-        if (window != null) ensureAttached()
+        if (window != null) {
+            ensureAttached()
+            onAttached()
+        }
     }
 
     override fun layoutSubviews() {
@@ -192,14 +244,19 @@ internal actual fun MobileHeroPreviewVideo(
     audioEnabled: Boolean,
     allowSurfaceMount: Boolean,
 ) {
+    val iosController = LocalPlaybackController.current as? IosPlaybackController
     val candidates = remember(stream) { stream.allCandidates() }
     var candidateIndex by remember(stream) { mutableIntStateOf(0) }
     val activeCandidate = candidates.getOrElse(candidateIndex) { candidates.last() }
     // Adopt any player already prewarmed right after resolveHeroPreviewStream hit, avoiding a
     // second asset fetch/seek cycle while staying muted until the caller reveals frame 1.
     val video =
-        remember(activeCandidate) {
-            acquireHeroPreviewPlayer(stream = activeCandidate, audioEnabled = audioEnabled)
+        remember(activeCandidate, iosController) {
+            acquireHeroPreviewPlayer(
+                stream = activeCandidate,
+                audioEnabled = audioEnabled,
+                iosController = iosController,
+            )
         }
     var foreground by remember {
         mutableStateOf(UIApplication.sharedApplication.applicationState == UIApplicationState.UIApplicationStateActive)
@@ -209,6 +266,7 @@ internal actual fun MobileHeroPreviewVideo(
     val latestEndMs by rememberUpdatedState(endMs)
     val latestPlaying by rememberUpdatedState(playing)
     val latestAllowSurfaceMount by rememberUpdatedState(allowSurfaceMount)
+    val latestForeground by rememberUpdatedState(foreground)
     val latestOnReady by rememberUpdatedState(onReadyChanged)
     val latestOnFailed by rememberUpdatedState(onFailed)
     val latestOnEnded by rememberUpdatedState(onEnded)
@@ -235,17 +293,42 @@ internal actual fun MobileHeroPreviewVideo(
     LaunchedEffect(video, audioEnabled) { video.setStandaloneAudioEnabled(audioEnabled) }
     LaunchedEffect(video, startMs) {
         val targetStartMs = startMs.coerceAtLeast(0L)
+        val seekToleranceSec = if (latestEndMs != null) 0.1 else 0.5
+        val isSlowCapture = activeCandidate.audioResource?.let { it.isSabr || it.isWebmOpus() } == true
+        val prepareTimeoutMs =
+            if (isSlowCapture) HERO_PREVIEW_CAPTURE_PREPARE_TIMEOUT_MS else HERO_PREVIEW_CANDIDATE_PREPARE_TIMEOUT_MS
         val startedAt = TimeSource.Monotonic.markNow()
+        var preparedAt: TimeMark? = null
+        var playbackStartedAt: TimeMark? = null
         surfaceReady = false
         playbackStarted = false
         latestOnReady(false)
-        video.prepareStandaloneAt(targetStartMs)
+        video.prepareStandaloneAt(targetStartMs, seekToleranceSec = seekToleranceSec)
         var readyReported = false
         while (isActive) {
+            if (video.prepared && preparedAt == null) {
+                preparedAt = TimeSource.Monotonic.markNow()
+            }
             val prepareTimedOut =
-                !video.prepared && startedAt.elapsedNow().inWholeMilliseconds >= HERO_PREVIEW_PREPARE_TIMEOUT_MS
-            if (video.hasFailed() || video.driftRecoveryFailed || prepareTimedOut) {
-                val reason = if (prepareTimedOut) "prepareTimeout" else video.failureSummary()
+                !video.prepared && startedAt.elapsedNow().inWholeMilliseconds >= prepareTimeoutMs
+            val seekTimedOut =
+                video.prepared &&
+                    !surfaceReady &&
+                    preparedAt != null &&
+                    preparedAt.elapsedNow().inWholeMilliseconds >= HERO_PREVIEW_CANDIDATE_SEEK_TIMEOUT_MS
+            val firstFrameTimedOut =
+                !readyReported &&
+                    latestForeground &&
+                    playbackStartedAt != null &&
+                    playbackStartedAt.elapsedNow().inWholeMilliseconds >= HERO_PREVIEW_CANDIDATE_FIRST_FRAME_TIMEOUT_MS
+            if (video.hasFailed() || video.driftRecoveryFailed || prepareTimedOut || seekTimedOut || firstFrameTimedOut) {
+                val reason =
+                    when {
+                        prepareTimedOut -> "prepareTimeout"
+                        seekTimedOut -> "seekTimeout"
+                        firstFrameTimedOut -> "firstFrameTimeout"
+                        else -> video.failureSummary()
+                    }
                 Logger.w(
                     HERO_PREVIEW_TAG,
                     "Hero preview candidate ${candidateIndex + 1}/${candidates.size} (${activeCandidate.label}) failed: $reason",
@@ -261,11 +344,12 @@ internal actual fun MobileHeroPreviewVideo(
             if (!surfaceReady && video.standaloneSurfaceReady) {
                 surfaceReady = true
             }
-            val surfaceMounted = surfaceReady && latestAllowSurfaceMount
-            if (surfaceMounted) {
-                val shouldPlay = latestPlaying && foreground
+            val readyToStart = surfaceReady && latestAllowSurfaceMount
+            if (readyToStart) {
+                val shouldPlay = latestPlaying && latestForeground
                 if (!playbackStarted) {
                     playbackStarted = true
+                    playbackStartedAt = TimeSource.Monotonic.markNow()
                     video.setStandalonePlaying(shouldPlay)
                 } else {
                     val clipEndMs = latestEndMs
@@ -283,7 +367,7 @@ internal actual fun MobileHeroPreviewVideo(
                     }
                     video.setStandalonePlaying(shouldPlay)
                 }
-                if (!readyReported && foreground && video.firstFrameReady) {
+                if (!readyReported && latestForeground && video.firstFrameReady) {
                     readyReported = true
                     latestOnReady(true)
                 }
@@ -292,12 +376,22 @@ internal actual fun MobileHeroPreviewVideo(
         }
     }
     Box(modifier) {
-        // Hold off mounting UIKitView until prepare + seek buffer are ready AND the Compose cover
-        // above it is fully opaque.
-        if (surfaceReady && allowSurfaceMount) {
+        // Mount UIKitView as soon as the opaque Compose cover above it finishes fading in so
+        // AVPlayerLayer joins the window tree during the initial seek and VideoToolbox presents
+        // frame 1 promptly (the cover stays 100% opaque until firstFrameReady reports true).
+        if (allowSurfaceMount) {
             key(video) {
                 UIKitView(
-                    factory = { HeroVideoHostView(video.layer) },
+                    factory = {
+                        HeroVideoHostView(
+                            video.layer,
+                            onAttached = {
+                                if (playbackStarted && latestPlaying && latestForeground) {
+                                    video.setStandalonePlaying(true)
+                                }
+                            },
+                        )
+                    },
                     update = { view -> view.ensureAttached() },
                     modifier = Modifier.fillMaxSize(),
                     properties = UIKitInteropProperties(interactionMode = null, isNativeAccessibilityEnabled = false),
@@ -309,12 +403,14 @@ internal actual fun MobileHeroPreviewVideo(
 
 @OptIn(ExperimentalForeignApi::class)
 private class IosStandaloneAudioPlayer(
-    url: String,
-    headers: Map<String, String>,
+    candidate: HeroPreviewAudioStream,
     private val startMs: Long,
     private val loop: Boolean,
+    private val iosController: IosPlaybackController?,
 ) {
     private val player = AVPlayer()
+    private var capture: IosPlaybackCapture? = null
+    private var captureUnavailable = false
     private var failureObserver: Any? = null
     private var endObserver: Any? = null
     private var closed = false
@@ -331,22 +427,36 @@ private class IosStandaloneAudioPlayer(
         player.automaticallyWaitsToMinimizeStalling = true
         player.muted = true
         player.volume = 0f
-        val nativeUrl =
-            if (url.startsWith("/")) {
-                NSURL.fileURLWithPath(url)
+        val resource = candidate.resource
+        val resolvedAsset: AVURLAsset? =
+            if (resource != null && resource.requiresIosAudioCapture) {
+                val acquired = iosController?.acquireHeroAudioCapture(resource)
+                if (acquired != null) {
+                    capture = acquired
+                    acquired.asset
+                } else {
+                    captureUnavailable = true
+                    null
+                }
             } else {
-                NSURL.URLWithString(url)
+                val url = candidate.url
+                val nativeUrl =
+                    if (url.startsWith("/")) {
+                        NSURL.fileURLWithPath(url)
+                    } else {
+                        NSURL.URLWithString(url)
+                    }
+                val isLocal = url.startsWith("/") || url.startsWith("file://", ignoreCase = true)
+                val headerOptions: Map<Any?, *>? =
+                    if (!isLocal && candidate.headers.isNotEmpty()) {
+                        mapOf<Any?, Any>("AVURLAssetHTTPHeaderFieldsKey" to candidate.headers)
+                    } else {
+                        null
+                    }
+                nativeUrl?.let { AVURLAsset(uRL = it, options = headerOptions) }
             }
-        val isLocal = url.startsWith("/") || url.startsWith("file://", ignoreCase = true)
-        val headerOptions: Map<Any?, *>? =
-            if (!isLocal && headers.isNotEmpty()) {
-                mapOf<Any?, Any>("AVURLAssetHTTPHeaderFieldsKey" to headers)
-            } else {
-                null
-            }
-        if (nativeUrl != null) {
-            val asset = AVURLAsset(uRL = nativeUrl, options = headerOptions)
-            val item = AVPlayerItem(asset = asset)
+        if (resolvedAsset != null) {
+            val item = AVPlayerItem(asset = resolvedAsset)
             item.preferredForwardBufferDuration = 3.0
             player.replaceCurrentItemWithPlayerItem(item)
             failureObserver =
@@ -377,11 +487,30 @@ private class IosStandaloneAudioPlayer(
     val failed: Boolean
         get() = closed || didFail || player.currentItem == null || player.currentItem?.status == AVPlayerItemStatusFailed
 
+    fun failureSummary(): String {
+        val err = player.currentItem?.error
+        return when {
+            captureUnavailable -> "captureUnavailable"
+            err != null -> "audio:${err.domain}#${err.code}"
+            didFail -> "failedToPlayToEnd"
+            player.currentItem == null -> "noAudioItem"
+            else -> "unknown"
+        }
+    }
+
     val prepared: Boolean
         get() = !closed && player.currentItem?.status == AVPlayerItemStatusReadyToPlay
 
     val ready: Boolean
         get() = prepared && initialSeekCompleted && !seekInFlight
+
+    private fun durationMs(): Long? {
+        if (closed) return null
+        val item = player.currentItem ?: return null
+        val seconds = CMTimeGetSeconds(item.duration)
+        if (!seconds.isFinite() || seconds <= 0.0) return null
+        return (seconds * 1000.0).toLong()
+    }
 
     fun setForeground(active: Boolean) {
         foreground = active
@@ -427,7 +556,7 @@ private class IosStandaloneAudioPlayer(
         resumeAfter: Boolean,
     ) {
         if (closed) return
-        val targetMs = positionMs.coerceAtLeast(0L)
+        val targetMs = clampHeroPreviewSeekMs(positionMs, durationMs(), tailHeadroomMs = 2_000L)
         val gen = ++seekGeneration
         didReachEnd = false
         expectingPlay = resumeAfter
@@ -444,12 +573,14 @@ private class IosStandaloneAudioPlayer(
         }
         seekInFlight = true
         val target = CMTimeMakeWithSeconds(targetMs / 1000.0, 600)
-        val tolerance = CMTimeMakeWithSeconds(0.15, 600)
+        val tolerance = CMTimeMakeWithSeconds(0.5, 600)
         player.seekToTime(target, toleranceBefore = tolerance, toleranceAfter = tolerance) { _ ->
-            if (!closed && gen == seekGeneration) {
-                seekInFlight = false
-                initialSeekCompleted = true
-                syncPlayback()
+            dispatch_async(dispatch_get_main_queue()) {
+                if (!closed && gen == seekGeneration) {
+                    seekInFlight = false
+                    initialSeekCompleted = true
+                    syncPlayback()
+                }
             }
         }
     }
@@ -478,7 +609,11 @@ private class IosStandaloneAudioPlayer(
         }
         ensureAudioSession()
         applyVolume()
-        if (player.rate == 0f) player.play()
+        val status = player.timeControlStatus
+        val isPaused =
+            status != AVPlayerTimeControlStatusPlaying &&
+                status != AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate
+        if (isPaused || player.rate == 0f) player.play()
     }
 
     fun close() {
@@ -494,6 +629,11 @@ private class IosStandaloneAudioPlayer(
         endObserver?.let { NSNotificationCenter.defaultCenter.removeObserver(it) }
         endObserver = null
         player.replaceCurrentItemWithPlayerItem(null)
+        val ownedCapture = capture
+        capture = null
+        if (ownedCapture != null) {
+            iosController?.releaseHeroAudioCapture(ownedCapture)
+        }
     }
 }
 
@@ -508,13 +648,17 @@ internal actual fun MobileHeroPreviewAudio(
     onReadyChanged: (Boolean) -> Unit,
     onFailed: () -> Unit,
 ) {
+    val iosController = LocalPlaybackController.current as? IosPlaybackController
+    val candidates = remember(stream) { stream.allCandidates() }
+    var candidateIndex by remember(stream) { mutableIntStateOf(0) }
+    val activeCandidate = candidates.getOrElse(candidateIndex) { candidates.last() }
     val audio =
-        remember(stream, startMs, loop) {
+        remember(activeCandidate, startMs, loop, iosController) {
             IosStandaloneAudioPlayer(
-                url = stream.url,
-                headers = stream.headers,
+                candidate = activeCandidate,
                 startMs = startMs.coerceAtLeast(0L),
                 loop = loop,
+                iosController = iosController,
             )
         }
     var foreground by remember {
@@ -546,11 +690,40 @@ internal actual fun MobileHeroPreviewAudio(
     LaunchedEffect(audio, audioEnabled) { audio.setAudioEnabled(audioEnabled) }
     LaunchedEffect(audio, playing) { audio.setPlaying(playing) }
     LaunchedEffect(audio) {
+        val startedAt = TimeSource.Monotonic.markNow()
+        var preparedAt: TimeMark? = null
+        val isSlowCapture = activeCandidate.resource?.let { it.isSabr || it.isWebmOpus() } == true
+        val prepareTimeoutMs =
+            if (isSlowCapture) HERO_AUDIO_CAPTURE_PREPARE_TIMEOUT_MS else HERO_AUDIO_PREPARE_TIMEOUT_MS
         var wasReady = false
         while (isActive) {
-            if (audio.failed) {
+            if (audio.prepared && preparedAt == null) {
+                preparedAt = TimeSource.Monotonic.markNow()
+            }
+            val prepareTimedOut =
+                !audio.prepared && startedAt.elapsedNow().inWholeMilliseconds >= prepareTimeoutMs
+            val seekTimedOut =
+                audio.prepared &&
+                    !audio.ready &&
+                    preparedAt != null &&
+                    preparedAt.elapsedNow().inWholeMilliseconds >= HERO_AUDIO_SEEK_TIMEOUT_MS
+            if (audio.failed || prepareTimedOut || seekTimedOut) {
+                val reason =
+                    when {
+                        prepareTimedOut -> "prepareTimeout"
+                        seekTimedOut -> "seekTimeout"
+                        else -> audio.failureSummary()
+                    }
+                Logger.w(
+                    HERO_PREVIEW_TAG,
+                    "Hero audio candidate ${candidateIndex + 1}/${candidates.size} (${activeCandidate.label}) failed: $reason",
+                )
                 latestOnReady(false)
-                latestOnFailed()
+                if (candidateIndex + 1 < candidates.size) {
+                    candidateIndex++
+                } else {
+                    latestOnFailed()
+                }
                 break
             }
             audio.poll(latestEndMs)
@@ -585,17 +758,16 @@ internal actual fun MobileHeroTrimVideo(
     onBufferingChanged: (Boolean) -> Unit,
     onFailed: () -> Unit,
 ) {
+    val iosController = LocalPlaybackController.current as? IosPlaybackController
     val candidates = remember(stream) { stream.allCandidates() }
     var candidateIndex by remember(stream) { mutableIntStateOf(0) }
     val activeCandidate = candidates.getOrElse(candidateIndex) { candidates.last() }
     val video =
-        remember(activeCandidate) {
-            IosMusicVideoSurfacePlayer(
-                url = activeCandidate.url,
-                headers = activeCandidate.headers,
-                withAudio = true,
-                audioUrl = activeCandidate.audioUrl,
-                startMuted = !audioEnabled,
+        remember(activeCandidate, iosController) {
+            createHeroPreviewPlayer(
+                primary = activeCandidate,
+                audioEnabled = audioEnabled,
+                iosController = iosController,
             )
         }
     var foreground by remember {

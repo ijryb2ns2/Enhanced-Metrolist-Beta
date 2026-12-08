@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -165,6 +166,7 @@ import com.metrolist.shared.youtube.playback.PlaybackNetworkStateStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -178,8 +180,12 @@ import kotlin.time.TimeSource
 
 private const val DETAIL_LOADING_SPINNER_DELAY_MS = 400L
 private const val HERO_PREVIEW_FADE_MS = 250
-private const val HERO_MV_FIRST_FRAME_TIMEOUT_MS = 6_000L
-private const val HERO_CANVAS_AUDIO_RESOLVE_TIMEOUT_MS = 8_000L
+private const val HERO_MV_PASS_FIRST_FRAME_TIMEOUT_MS = 10_000L
+private const val HERO_MV_REFRESH_FIRST_FRAME_TIMEOUT_MS = 12_000L
+private const val HERO_MV_REFRESH_RESOLVE_TIMEOUT_MS = 12_000L
+private const val HERO_CANVAS_AUDIO_RESOLVE_TIMEOUT_MS = 18_000L
+private const val HERO_CANVAS_AUDIO_READY_TIMEOUT_MS = 18_000L
+private const val HERO_COVER_SPINNER_DELAY_MS = 600L
 
 @Composable
 internal fun MobileAlbumScreen(
@@ -483,6 +489,8 @@ internal fun MobileArtistScreen(
     var heroMvEndMs by remember(artistId) { mutableStateOf<Long?>(null) }
     var heroMvReadySignal by remember(artistId) { mutableStateOf<CompletableDeferred<Boolean>?>(null) }
     var heroMvEndSignal by remember(artistId) { mutableStateOf<CompletableDeferred<Unit>?>(null) }
+    var heroMvUserDismissed by remember(artistId) { mutableStateOf(false) }
+    var heroMvPassExhausted by remember(artistId) { mutableStateOf(false) }
     val heroMvOverlayAlpha by
         animateFloatAsState(
             if (heroMvOverlayVisible) 1f else 0f,
@@ -496,8 +504,16 @@ internal fun MobileArtistScreen(
             label = "heroMvVideoAlpha",
         )
     val dismissHeroMv: () -> Unit = {
+        heroMvUserDismissed = true
         heroMvReadySignal?.complete(false)
         heroMvEndSignal?.complete(Unit)
+    }
+    val onHeroMvCandidatePassFailed: () -> Unit = {
+        heroMvPassExhausted = true
+        heroMvReadySignal?.complete(false)
+        if (heroMvReady) {
+            heroMvEndSignal?.complete(Unit)
+        }
     }
     val dismissHeroCanvas: () -> Unit = {
         heroCanvasDismissed = true
@@ -506,13 +522,16 @@ internal fun MobileArtistScreen(
     }
     val heroCanvasUrlNow = heroCanvasUrl
     // If the user resumes the main player externally (e.g. Lock Screen or Control Center) while a
-    // preview is speaking, silence the preview immediately so two songs never overlap.
-    LaunchedEffect(playbackState.isPlaying, heroMvAudioEnabled, heroCanvasAudioEnabled) {
-        if (playbackState.isPlaying && (heroMvAudioEnabled || heroCanvasAudioEnabled)) {
-            previewPausedMainSession = false
-            heroMvAudioEnabled = false
-            heroCanvasAudioEnabled = false
-        }
+    // preview is speaking, silence the preview immediately so two songs never overlap. Wait for
+    // isPlaying to observe false first so stale frames right after pauseMainPlaybackForPreview
+    // never falsely mute the preview as its audio activates.
+    LaunchedEffect(playbackController, heroMvAudioEnabled, heroCanvasAudioEnabled) {
+        if (!heroMvAudioEnabled && !heroCanvasAudioEnabled) return@LaunchedEffect
+        playbackController.state.first { !it.isPlaying }
+        playbackController.state.first { it.isPlaying }
+        previewPausedMainSession = false
+        heroMvAudioEnabled = false
+        heroCanvasAudioEnabled = false
     }
     // Choosing a clip in Settings re-runs the preview even when this page is still on the back stack.
     val heroPicksNow by Settings.shared::artistHeroPicks
@@ -537,6 +556,8 @@ internal fun MobileArtistScreen(
         heroMvEndSignal?.complete(Unit)
         heroMvReadySignal = null
         heroMvEndSignal = null
+        heroMvUserDismissed = false
+        heroMvPassExhausted = false
         heroMvActive = false
         heroMvOverlayVisible = false
         heroMvEnding = false
@@ -551,10 +572,10 @@ internal fun MobileArtistScreen(
         suspend fun pauseMainPlaybackForPreview(): Boolean {
             if (!playbackController.state.value.isPlaying) return false
             playbackController.togglePlayPause()
-            withTimeoutOrNull(400L) {
-                snapshotFlow { playbackController.state.value.isPlaying }.first { !it }
+            withTimeoutOrNull(1_200L) {
+                playbackController.state.first { !it.isPlaying }
             }
-            return true
+            return !playbackController.state.value.isPlaying
         }
 
         val artistName = artist?.title ?: fallbackTitle ?: return@LaunchedEffect
@@ -575,24 +596,26 @@ internal fun MobileArtistScreen(
                 list
             } ?: return@LaunchedEffect
         val pick = heroPickFor(Settings.shared.artistHeroPicks, artistId)
-        // An explicit MV row is authoritative: skip the canvas probes so the highlight starts at once
-        // instead of waiting for lookups whose result would be thrown away anyway.
+        // An explicit MV row is authoritative: skip canvas probes immediately, and fetch metadata
+        // if YouTube rotated the chosen MV off the artist page's initial top shelves.
         val pickedMv =
             pick
                 ?.takeIf { it.kind != HeroPickKind.CANVAS }
-                ?.let { picked -> songs.firstOrNull { it.id == picked.songId && it.isVideoSong } }
-        val skipCanvasProbes = pick?.kind == HeroPickKind.MV && pickedMv != null
-        // Probe canvases with the picked track first: studio tracks before videos for best hit rate.
-        val ordered =
-            if (skipCanvasProbes) {
-                emptyList<SongItem>()
-            } else {
-                val studioFirst = songs.sortedBy { it.isVideoSong }
-                buildList {
-                    pick?.let { picked -> songs.firstOrNull { it.id == picked.songId }?.let { add(it) } }
-                    studioFirst.take(6).forEach { song -> if (pick == null || song.id != pick.songId) add(song) }
+                ?.let { picked ->
+                    songs.firstOrNull { it.id == picked.songId && it.isVideoSong }
+                        ?: if (picked.kind == HeroPickKind.MV) {
+                            runCatching {
+                                withTimeoutOrNull(5_000L) {
+                                    withContext(Dispatchers.IO) {
+                                        GlobalYouTubeRepository.instance.getSongMetadata(picked.songId)
+                                    }
+                                }
+                            }.getOrNull()
+                        } else {
+                            null
+                        }
                 }
-            }
+        val ordered = heroPreviewCanvasProbeSongs(songs, pick)
         var previewUrl: String? = null
         var previewSong: SongItem? = null
         for (song in ordered) {
@@ -638,20 +661,13 @@ internal fun MobileArtistScreen(
             // matching song's standalone audio stream in parallel, pausing the main listening
             // session only once the companion audio is actually ready so tracks never overlap.
             val dismissSignal = CompletableDeferred<Unit>()
-            val audioReadySignal = CompletableDeferred<Boolean>()
             heroCanvasDismissSignal = dismissSignal
-            heroCanvasAudioReadySignal = audioReadySignal
             heroCanvasUrl = previewUrl
             heroCanvasCoverUrl = previewSong?.thumbnail
             heroCanvasOverlayVisible = true
             val audioJob =
                 previewSong?.let { matchedSong ->
                     launch {
-                        val audioStream =
-                            withTimeoutOrNull(HERO_CANVAS_AUDIO_RESOLVE_TIMEOUT_MS) {
-                                resolveHeroPreviewAudioStream(playbackController, matchedSong)
-                            } ?: return@launch
-                        if (dismissSignal.isCompleted || heroCanvasDismissed || heroCanvasFailed) return@launch
                         val durSec = matchedSong.duration ?: 0L
                         heroCanvasAudioStartMs =
                             if (durSec >= 25L) {
@@ -659,11 +675,40 @@ internal fun MobileArtistScreen(
                             } else {
                                 0L
                             }
-                        heroCanvasAudioStream = audioStream
-                        val audioReady =
-                            withTimeoutOrNull(HERO_CANVAS_AUDIO_RESOLVE_TIMEOUT_MS) {
-                                audioReadySignal.await()
-                            } == true
+                        val failedAudioKeys = mutableSetOf<String>()
+                        var audioReady = false
+                        for (attempt in 0..1) {
+                            if (dismissSignal.isCompleted || heroCanvasDismissed || heroCanvasFailed) break
+                            val resolved =
+                                withTimeoutOrNull(HERO_CANVAS_AUDIO_RESOLVE_TIMEOUT_MS) {
+                                    resolveHeroPreviewAudioStream(
+                                        playbackController,
+                                        matchedSong,
+                                        forceRefresh = attempt > 0,
+                                    )
+                                } ?: continue
+                            val candidateStream =
+                                if (failedAudioKeys.isEmpty()) {
+                                    resolved
+                                } else {
+                                    resolved.withoutFailedCandidates(failedAudioKeys) ?: continue
+                                }
+                            if (dismissSignal.isCompleted || heroCanvasDismissed || heroCanvasFailed) break
+                            val attemptSignal = CompletableDeferred<Boolean>()
+                            heroCanvasAudioReadySignal = attemptSignal
+                            heroCanvasAudioStream = candidateStream
+                            val ready =
+                                withTimeoutOrNull(HERO_CANVAS_AUDIO_READY_TIMEOUT_MS) {
+                                    attemptSignal.await()
+                                } == true
+                            if (ready) {
+                                audioReady = true
+                                break
+                            }
+                            attemptSignal.complete(false)
+                            failedAudioKeys += candidateStream.allCandidates().map { it.candidateKey() }
+                            heroCanvasAudioStream = null
+                        }
                         if (!audioReady || dismissSignal.isCompleted || heroCanvasDismissed || heroCanvasFailed) {
                             heroCanvasAudioStream = null
                             return@launch
@@ -677,10 +722,13 @@ internal fun MobileArtistScreen(
                             heroCanvasAudioStream = null
                             return@launch
                         }
-                        if (pauseMainPlaybackForPreview()) {
+                        val pausedMain = pauseMainPlaybackForPreview()
+                        if (pausedMain) {
                             previewPausedMainSession = true
                         }
-                        if (dismissSignal.isCompleted || heroCanvasDismissed || heroCanvasFailed) {
+                        if (dismissSignal.isCompleted || heroCanvasDismissed || heroCanvasFailed ||
+                            playbackController.state.value.isPlaying
+                        ) {
                             heroCanvasAudioStream = null
                             return@launch
                         }
@@ -700,7 +748,7 @@ internal fun MobileArtistScreen(
                 delay(HERO_PREVIEW_FADE_MS + 30L)
             } finally {
                 audioJob?.cancel()
-                audioReadySignal.complete(false)
+                heroCanvasAudioReadySignal?.complete(false)
                 dismissSignal.complete(Unit)
                 heroCanvasAudioReadySignal = null
                 heroCanvasDismissSignal = null
@@ -751,8 +799,10 @@ internal fun MobileArtistScreen(
             }
         // Begin header load + seek right when probe hits, before mounting any native video surface.
         prewarmHeroPreview(stream, startMs)
-        val readySignal = CompletableDeferred<Boolean>()
+        var activeReadySignal = CompletableDeferred<Boolean>()
         val endSignal = CompletableDeferred<Unit>()
+        heroMvUserDismissed = false
+        heroMvPassExhausted = false
         heroPreviewStream = stream
         heroMvCoverUrl = mv.thumbnail
         heroMvStartMs = startMs
@@ -760,19 +810,44 @@ internal fun MobileArtistScreen(
         heroMvReady = false
         heroMvAudioEnabled = false
         heroMvEnding = false
-        heroMvReadySignal = readySignal
+        heroMvReadySignal = activeReadySignal
         heroMvEndSignal = endSignal
         heroMvOverlayVisible = true
         heroMvActive = true
         try {
-            // Abandon back to the artist cover if no decoded first frame arrives within ~6s.
-            val firstFrameLanded =
-                withTimeoutOrNull(HERO_MV_FIRST_FRAME_TIMEOUT_MS) { readySignal.await() } == true
-            if (firstFrameLanded) {
+            // Give the candidate ladder room to step past throttled/403 direct URLs, then run one
+            // automatic forceRefresh=true rescue pass via PO-token StreamResolver before giving up.
+            var firstFrameLanded =
+                withTimeoutOrNull(HERO_MV_PASS_FIRST_FRAME_TIMEOUT_MS) { activeReadySignal.await() } == true
+            if (!firstFrameLanded && !heroMvUserDismissed) {
+                val pass1Exhausted = heroMvPassExhausted
+                val failedKeys = stream.allCandidates().map { it.candidateKey() }.toSet()
+                activeReadySignal.complete(false)
+                heroPreviewStream = null
+                releasePrewarmedHeroPreview()
+                val refreshed =
+                    withTimeoutOrNull(HERO_MV_REFRESH_RESOLVE_TIMEOUT_MS) {
+                        resolveHeroPreviewStream(playbackController, mv, forceRefresh = true)
+                    }
+                val retryStream =
+                    refreshed?.let { base ->
+                        base.withoutFailedCandidates(failedKeys) ?: base.takeUnless { pass1Exhausted }
+                    }
+                if (!heroMvUserDismissed && retryStream != null) {
+                    heroMvPassExhausted = false
+                    activeReadySignal = CompletableDeferred()
+                    heroMvReadySignal = activeReadySignal
+                    prewarmHeroPreview(retryStream, startMs)
+                    heroPreviewStream = retryStream
+                    firstFrameLanded =
+                        withTimeoutOrNull(HERO_MV_REFRESH_FIRST_FRAME_TIMEOUT_MS) { activeReadySignal.await() } == true
+                }
+            }
+            if (firstFrameLanded && !heroMvUserDismissed) {
                 if (pauseMainPlaybackForPreview()) {
                     previewPausedMainSession = true
                 }
-                heroMvAudioEnabled = true
+                heroMvAudioEnabled = !playbackController.state.value.isPlaying
                 heroMvReady = true
                 // Skip tap, end of trimmed clip, or a stream failure all end the playback window.
                 withTimeoutOrNull(windowMs) { endSignal.await() }
@@ -786,10 +861,12 @@ internal fun MobileArtistScreen(
             heroMvOverlayVisible = false
             delay(HERO_PREVIEW_FADE_MS + 30L)
         } finally {
-            readySignal.complete(false)
+            activeReadySignal.complete(false)
             endSignal.complete(Unit)
             heroMvReadySignal = null
             heroMvEndSignal = null
+            heroMvUserDismissed = false
+            heroMvPassExhausted = false
             heroMvActive = false
             heroMvOverlayVisible = false
             heroMvEnding = false
@@ -938,7 +1015,7 @@ internal fun MobileArtistScreen(
                                 onReadyChanged = { ready ->
                                     if (ready) heroMvReadySignal?.complete(true)
                                 },
-                                onFailed = dismissHeroMv,
+                                onFailed = onHeroMvCandidatePassFailed,
                                 endMs = heroMvEndMs,
                                 onEnded = dismissHeroMv,
                                 audioEnabled = heroMvAudioEnabled && !previewUserMuted,
@@ -1118,6 +1195,17 @@ private fun HeroPreviewCoverBackdrop(
     modifier: Modifier = Modifier,
 ) {
     val coverShape = RoundedCornerShape(24.dp)
+    var showSpinner by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(HERO_COVER_SPINNER_DELAY_MS)
+        showSpinner = true
+    }
+    val spinnerAlpha by
+        animateFloatAsState(
+            targetValue = if (showSpinner) 1f else 0f,
+            animationSpec = tween(250),
+            label = "heroCoverSpinnerAlpha",
+        )
     Box(
         modifier = modifier.background(MaterialTheme.colorScheme.surface),
         contentAlignment = Alignment.Center,
@@ -1142,6 +1230,19 @@ private fun HeroPreviewCoverBackdrop(
                         .fillMaxWidth()
                         .aspectRatio(1f)
                         .shadow(24.dp, coverShape, clip = false),
+            )
+        }
+        if (spinnerAlpha > 0.01f) {
+            CircularProgressIndicator(
+                color = Color.White.copy(alpha = 0.72f),
+                trackColor = Color.White.copy(alpha = 0.16f),
+                strokeWidth = 2.5.dp,
+                modifier =
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 72.dp)
+                        .size(24.dp)
+                        .graphicsLayer { alpha = spinnerAlpha },
             )
         }
     }

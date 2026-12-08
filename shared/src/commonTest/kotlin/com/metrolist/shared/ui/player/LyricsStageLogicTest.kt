@@ -9,12 +9,22 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import com.metrolist.shared.model.LyricsEntry
+import com.metrolist.shared.model.MUSIC_VIDEO_TYPE_OMV
+import com.metrolist.shared.model.SongItem
+import com.metrolist.shared.settings.HeroPick
+import com.metrolist.shared.settings.HeroPickKind
+import com.metrolist.shared.ui.mobile.HeroPreviewAudioStream
+import com.metrolist.shared.ui.mobile.HeroPreviewStream
+import com.metrolist.shared.ui.mobile.clampHeroPreviewSeekMs
 import com.metrolist.shared.ui.mobile.heroCanvasFrameWidth
+import com.metrolist.shared.ui.mobile.heroPreviewCanvasProbeSongs
 import com.metrolist.shared.viewmodels.shouldPrefetchNextTrackLyrics
+import com.metrolist.shared.youtube.playback.PlaybackResource
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class LyricsStageLogicTest {
@@ -330,5 +340,89 @@ class LyricsStageLogicTest {
         assertTrue(blackBg.luminance() > 0.5f)
         assertEquals(24.dp, appleMusicPortraitHorizontalPadding(393.dp))
         assertEquals(40.dp, appleMusicPortraitHorizontalPadding(834.dp))
+    }
+
+    @Test
+    fun heroPreviewAudioAndVideoCandidateChainsDeduplicateAndFilterFailed() {
+        val rangeResource =
+            PlaybackResource(
+                videoId = "v1",
+                url = "https://example.com/audio-range.m4a",
+                headers = emptyMap(),
+                loudnessDb = null,
+                expiresAt = null,
+                mimeType = "audio/mp4",
+                requireBoundedRange = true,
+            )
+        val audio =
+            HeroPreviewAudioStream(
+                url = "https://example.com/a1.m4a",
+                headers = emptyMap(),
+                label = "PRIMARY",
+                fallbacks =
+                    listOf(
+                        HeroPreviewAudioStream(url = "https://example.com/a1.m4a", headers = emptyMap(), label = "DUP"),
+                        HeroPreviewAudioStream(
+                            url = rangeResource.url,
+                            headers = emptyMap(),
+                            label = "RANGE",
+                            resource = rangeResource,
+                        ),
+                    ),
+            )
+        assertEquals(listOf("PRIMARY", "RANGE"), audio.allCandidates().map { it.label })
+        val afterFirstFailed = audio.withoutFailedCandidates(setOf("https://example.com/a1.m4a"))
+        assertEquals(listOf("RANGE"), afterFirstFailed?.allCandidates()?.map { it.label })
+        assertNull(audio.withoutFailedCandidates(setOf("https://example.com/a1.m4a", rangeResource.url)))
+
+        val video =
+            HeroPreviewStream(
+                url = "https://example.com/v.mp4",
+                headers = emptyMap(),
+                label = "VIDEO_ONLY",
+                fallbacks =
+                    listOf(
+                        HeroPreviewStream(
+                            url = "https://example.com/v.mp4",
+                            headers = emptyMap(),
+                            audioUrl = null,
+                            label = "VIDEO_WITH_RESOURCE",
+                            audioResource = rangeResource,
+                        ),
+                    ),
+            )
+        assertEquals(listOf("VIDEO_ONLY", "VIDEO_WITH_RESOURCE"), video.allCandidates().map { it.label })
+        val filteredVideo = video.withoutFailedCandidates(setOf("https://example.com/v.mp4" to null))
+        assertEquals(listOf("VIDEO_WITH_RESOURCE"), filteredVideo?.allCandidates()?.map { it.label })
+    }
+
+    @Test
+    fun clampHeroPreviewSeekMsPreventsPastEofSeeksOnShortOrUnknownClips() {
+        assertEquals(20_000L, clampHeroPreviewSeekMs(targetMs = 20_000L, durationMs = null))
+        assertEquals(20_000L, clampHeroPreviewSeekMs(targetMs = 20_000L, durationMs = 0L))
+        assertEquals(42_000L, clampHeroPreviewSeekMs(targetMs = 42_000L, durationMs = 180_000L))
+        assertEquals(3_500L, clampHeroPreviewSeekMs(targetMs = 20_000L, durationMs = 10_000L))
+        assertEquals(0L, clampHeroPreviewSeekMs(targetMs = 20_000L, durationMs = 1_000L))
+        assertEquals(0L, clampHeroPreviewSeekMs(targetMs = -500L, durationMs = 120_000L))
+    }
+
+    @Test
+    fun heroPreviewCanvasProbeSongsSkipsMvPicksAndAvoidsUnrelatedProbes() {
+        fun song(
+            id: String,
+            isMv: Boolean = false,
+        ) = SongItem(
+            id = id,
+            title = id,
+            thumbnail = null,
+            artists = emptyList(),
+            album = null,
+            musicVideoType = if (isMv) MUSIC_VIDEO_TYPE_OMV else null,
+        )
+
+        val songs = listOf(song("mv1", isMv = true), song("s1"), song("s2"), song("mv2", isMv = true))
+        assertEquals(emptyList(), heroPreviewCanvasProbeSongs(songs, HeroPick("missing-mv", HeroPickKind.MV)))
+        assertEquals(listOf("s2"), heroPreviewCanvasProbeSongs(songs, HeroPick("s2", HeroPickKind.CANVAS)).map { it.id })
+        assertEquals(listOf("s1", "s2", "mv1", "mv2"), heroPreviewCanvasProbeSongs(songs, null).map { it.id })
     }
 }
