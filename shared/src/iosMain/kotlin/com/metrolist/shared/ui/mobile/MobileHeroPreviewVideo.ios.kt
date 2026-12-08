@@ -133,8 +133,21 @@ internal actual fun prewarmHeroPreview(
         )
     player.setForeground(UIApplication.sharedApplication.applicationState == UIApplicationState.UIApplicationStateActive)
     player.setFillContainer(true)
-    player.prepareStandaloneAt(targetMs)
+    player.prepareStandaloneAt(targetMs, seekToleranceSec = 0.5)
     prewarmedHeroPreview = PrewarmedHeroPreview(stream = primary, startMs = targetMs, player = player)
+}
+
+internal actual suspend fun awaitPrewarmedHeroPreviewReady(timeoutMs: Long): Boolean {
+    val safeTimeout = timeoutMs.coerceAtLeast(0L)
+    val startedAt = TimeSource.Monotonic.markNow()
+    while (true) {
+        val current = prewarmedHeroPreview ?: return false
+        current.player.pollStandalonePreparation()
+        if (current.player.standaloneSurfaceReady) return true
+        if (current.player.hasFailed()) return false
+        if (startedAt.elapsedNow().inWholeMilliseconds >= safeTimeout) return false
+        delay(30)
+    }
 }
 
 internal actual fun releasePrewarmedHeroPreview() {

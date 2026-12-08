@@ -757,7 +757,7 @@ private fun ArtistScreenContent(
                 windowInsets = headerWindowInsets,
             )
         }
-        if (unfold.active) {
+        if (unfold.active && !Settings.shared.artistHeroVideoPreview) {
             CollectionUnfoldOverlay(
                 thumbnail = aboutImageUrl,
                 artworkRect = unfold.artworkRectLocal,

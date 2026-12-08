@@ -15,6 +15,76 @@ import com.metrolist.shared.settings.HeroPick
 import com.metrolist.shared.settings.HeroPickKind
 import com.metrolist.shared.ui.playback.PlaybackController
 import com.metrolist.shared.youtube.playback.PlaybackResource
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
+
+/** Short-TTL UI-thread cache for resolved artist hero Canvas matches and MV streams. */
+internal object HeroPreviewSessionCache {
+    private const val CAPACITY = 32
+    private val canvasTtl = 10.minutes
+    private val streamTtl = 5.minutes
+
+    internal data class CanvasHit(
+        val url: String,
+        val song: SongItem,
+    )
+
+    private class Entry<T>(
+        val value: T,
+        val storedAt: TimeMark = TimeSource.Monotonic.markNow(),
+    )
+
+    private val canvases = LinkedHashMap<String, Entry<CanvasHit?>>()
+    private val mvStreams = LinkedHashMap<String, Entry<HeroPreviewStream>>()
+
+    fun canvasKey(
+        artistId: String,
+        pickSongId: String?,
+    ): String = if (pickSongId.isNullOrBlank()) artistId else "$artistId:$pickSongId"
+
+    /** Returns `null` on cache miss, or a wrapped `Pair(true, hit)` (where `hit == null` caches a miss). */
+    fun getCanvas(key: String): Pair<Boolean, CanvasHit?>? {
+        val entry = canvases.remove(key) ?: return null
+        if (entry.storedAt.elapsedNow() >= canvasTtl) return null
+        canvases[key] = entry
+        return true to entry.value
+    }
+
+    fun putCanvas(
+        key: String,
+        hit: CanvasHit?,
+    ) {
+        canvases.remove(key)
+        canvases[key] = Entry(hit)
+        if (canvases.size > CAPACITY) canvases.remove(canvases.keys.first())
+    }
+
+    fun getMvStream(songId: String): HeroPreviewStream? {
+        val entry = mvStreams.remove(songId) ?: return null
+        if (entry.storedAt.elapsedNow() >= streamTtl) return null
+        mvStreams[songId] = entry
+        return entry.value
+    }
+
+    fun putMvStream(
+        songId: String,
+        stream: HeroPreviewStream,
+    ) {
+        mvStreams.remove(songId)
+        mvStreams[songId] = Entry(stream)
+        if (mvStreams.size > CAPACITY) mvStreams.remove(mvStreams.keys.first())
+    }
+
+    fun invalidateMvStream(songId: String) {
+        mvStreams.remove(songId)
+    }
+
+    fun clearForTests() {
+        canvases.clear()
+        mvStreams.clear()
+    }
+}
 
 /**
  * Root-level edge-to-edge overlay host provided by [MobileApp]. Rendering video previews and the
@@ -212,6 +282,12 @@ internal expect fun prewarmHeroPreview(
     stream: HeroPreviewStream,
     startMs: Long,
 )
+
+/**
+ * Suspends briefly while the prewarmed hero preview finishes header load and initial seek so the
+ * fullscreen video overlay can appear right as frames are ready. Returns true if surface-ready.
+ */
+internal expect suspend fun awaitPrewarmedHeroPreviewReady(timeoutMs: Long): Boolean
 
 /** Disposes any unconsumed prewarmed hero preview player (e.g. on cancellation or timeout). */
 internal expect fun releasePrewarmedHeroPreview()

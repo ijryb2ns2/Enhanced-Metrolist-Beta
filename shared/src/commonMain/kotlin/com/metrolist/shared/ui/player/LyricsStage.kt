@@ -178,7 +178,6 @@ import com.metrolist.shared.ui.components.FloatingVocalControlPill
 import com.metrolist.shared.ui.components.PlayerPrimaryControls
 import com.metrolist.shared.ui.components.artworkBackdropRequest
 import com.metrolist.shared.ui.components.autoMixNextMetadata
-import com.metrolist.shared.ui.components.cyclingGlowEdge
 import com.metrolist.shared.ui.components.lyrics.LYRICS_FORCED_SCROLL_MS
 import com.metrolist.shared.ui.components.lyrics.LyPlusScrollEasing
 import com.metrolist.shared.ui.components.lyrics.LyricsItemFlip
@@ -729,20 +728,8 @@ internal fun LyricsStageScreen(
                             }
                         },
             )
-            // Ambient light edge: reserved for the legacy single-line stage; Apple Music layouts stay clean full-bleed.
-            if (legacySingleLineLayout) {
-                Box(
-                    modifier =
-                        Modifier
-                            .fillMaxSize()
-                            .cyclingGlowEdge(
-                                accent = accent,
-                                cornerRadius = 34.dp,
-                                inset = 10.dp,
-                                strength = if (onLight) 0.7f else 1f,
-                            ),
-                )
-            }
+            // Perimeter lighting is rendered by AmbientRimGlow along the physical outer screen edges
+            // inside PlayerScreen so no inset rounded-rectangle frame ever wraps the lyrics stage.
             val safeTop = with(density) { WindowInsets.safeDrawing.getTop(density).toDp() }
             val safeBottom = with(density) { WindowInsets.safeDrawing.getBottom(density).toDp() }
             val compactControls = maxHeight < 480.dp

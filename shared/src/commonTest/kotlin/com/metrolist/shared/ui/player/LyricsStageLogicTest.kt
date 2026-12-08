@@ -13,8 +13,11 @@ import com.metrolist.shared.model.MUSIC_VIDEO_TYPE_OMV
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.settings.HeroPick
 import com.metrolist.shared.settings.HeroPickKind
+import com.metrolist.shared.settings.PlayerBackgroundStyle
 import com.metrolist.shared.ui.mobile.HeroPreviewAudioStream
+import com.metrolist.shared.ui.mobile.HeroPreviewSessionCache
 import com.metrolist.shared.ui.mobile.HeroPreviewStream
+import com.metrolist.shared.ui.mobile.MobileDetailPageCache
 import com.metrolist.shared.ui.mobile.clampHeroPreviewSeekMs
 import com.metrolist.shared.ui.mobile.heroCanvasFrameWidth
 import com.metrolist.shared.ui.mobile.heroPreviewCanvasProbeSongs
@@ -424,5 +427,45 @@ class LyricsStageLogicTest {
         assertEquals(emptyList(), heroPreviewCanvasProbeSongs(songs, HeroPick("missing-mv", HeroPickKind.MV)))
         assertEquals(listOf("s2"), heroPreviewCanvasProbeSongs(songs, HeroPick("s2", HeroPickKind.CANVAS)).map { it.id })
         assertEquals(listOf("s1", "s2", "mv1", "mv2"), heroPreviewCanvasProbeSongs(songs, null).map { it.id })
+    }
+
+    @Test
+    fun warmAlbumPlayerBackdropAndRimEdgeGlowLift() {
+        assertTrue(shouldUseWarmAlbumPlayerBackdrop(PlayerBackgroundStyle.SOLID, isPureBlackTheme = false, hasThumbnail = true))
+        assertFalse(shouldUseWarmAlbumPlayerBackdrop(PlayerBackgroundStyle.SOLID, isPureBlackTheme = true, hasThumbnail = true))
+        assertFalse(shouldUseWarmAlbumPlayerBackdrop(PlayerBackgroundStyle.SOLID, isPureBlackTheme = false, hasThumbnail = false))
+        assertFalse(shouldUseWarmAlbumPlayerBackdrop(PlayerBackgroundStyle.LIQUID, isPureBlackTheme = false, hasThumbnail = true))
+        assertFalse(shouldUseWarmAlbumPlayerBackdrop(PlayerBackgroundStyle.BLURRED_ARTWORK, isPureBlackTheme = false, hasThumbnail = true))
+
+        val dark = Color(0xFF10180C)
+        val lifted = ambientRimEdgeColor(dark)
+        assertEquals(1f, lifted.alpha)
+        assertTrue(lifted.luminance() > dark.luminance())
+    }
+
+    @Test
+    fun heroPreviewAndDetailCachesTrackHitsMissesAndInvalidations() {
+        HeroPreviewSessionCache.clearForTests()
+        val key = HeroPreviewSessionCache.canvasKey("UC123", null)
+        assertNull(HeroPreviewSessionCache.getCanvas(key))
+        HeroPreviewSessionCache.putCanvas(key, null)
+        assertEquals(true to null, HeroPreviewSessionCache.getCanvas(key))
+
+        val sampleSong = SongItem("mv9", "MV", null, emptyList(), null, musicVideoType = MUSIC_VIDEO_TYPE_OMV)
+        val hit = HeroPreviewSessionCache.CanvasHit("https://example.com/c.mp4", sampleSong)
+        HeroPreviewSessionCache.putCanvas(key, hit)
+        assertEquals(true to hit, HeroPreviewSessionCache.getCanvas(key))
+
+        val stream = HeroPreviewStream("https://example.com/v.mp4", emptyMap(), label = "TEST")
+        HeroPreviewSessionCache.putMvStream("mv9", stream)
+        assertEquals(stream, HeroPreviewSessionCache.getMvStream("mv9"))
+        HeroPreviewSessionCache.invalidateMvStream("mv9")
+        assertNull(HeroPreviewSessionCache.getMvStream("mv9"))
+
+        val sections = mapOf("songs" to listOf(sampleSong))
+        MobileDetailPageCache.putPlaylist("VLPLabc", sections)
+        assertEquals(sections, MobileDetailPageCache.playlist("PLabc"))
+        MobileDetailPageCache.invalidatePlaylist("PLabc")
+        assertNull(MobileDetailPageCache.playlist("VLPLabc"))
     }
 }

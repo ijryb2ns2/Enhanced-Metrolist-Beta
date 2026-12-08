@@ -43,14 +43,14 @@ import com.metrolist.shared.ui.navigation.rememberNavigationMotion
  * page unfolds out of it - two surface halves slide apart vertically while the cover
  * settles into its header slot. Every knob lives here so the feel is tunable in one place.
  */
-internal const val UNFOLD_TOTAL_MS = 680
-internal const val UNFOLD_HERO_FRACTION = 0.42f
-internal const val UNFOLD_OPEN_START = 0.50f
+internal const val UNFOLD_TOTAL_MS = 220
+internal const val UNFOLD_HERO_FRACTION = 0.18f
+internal const val UNFOLD_OPEN_START = 0.0f
 internal val UNFOLD_HERO_SIZE_X = 0.62f
 internal val UNFOLD_HERO_SIZE_Y = 0.46f
-internal val UNFOLD_HERO_CORNER = 24.dp
+internal val UNFOLD_HERO_CORNER = 20.dp
 internal val UNFOLD_SLOT_CORNER = 16.dp
-internal val UNFOLD_HERO_START_SCALE = 0.55f
+internal val UNFOLD_HERO_START_SCALE = 0.86f
 internal val UNFOLD_SHADOW_DP = 10.dp
 
 private fun easeOutBack(t: Float): Float {

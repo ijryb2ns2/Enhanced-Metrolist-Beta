@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,7 +25,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -61,7 +59,6 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -91,6 +88,7 @@ import com.metrolist.shared.model.AlbumPage
 import com.metrolist.shared.model.ArtistItem
 import com.metrolist.shared.model.ArtistPageResult
 import com.metrolist.shared.model.EpisodeItem
+import com.metrolist.shared.model.MUSIC_VIDEO_TYPE_OMV
 import com.metrolist.shared.model.PlaylistItem
 import com.metrolist.shared.model.PlaylistSongSort
 import com.metrolist.shared.model.PodcastPage
@@ -133,13 +131,11 @@ import com.metrolist.shared.ui.components.AddSongSheetContent
 import com.metrolist.shared.ui.components.BlurredArtworkBackground
 import com.metrolist.shared.ui.components.CollectionPreviews
 import com.metrolist.shared.ui.components.ContainedLoadingIndicator
-import com.metrolist.shared.ui.components.LoadingScreen
 import com.metrolist.shared.ui.components.ModalBottomSheet
 import com.metrolist.shared.ui.components.PlaylistOrderControls
 import com.metrolist.shared.ui.components.PopupVisibility
 import com.metrolist.shared.ui.components.SongSelectionControls
 import com.metrolist.shared.ui.components.SongSwipeActions
-import com.metrolist.shared.ui.components.images.AsyncImage
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.navigation.AdaptiveWidthBreakpoint
 import com.metrolist.shared.ui.navigation.NavigationBackHandler
@@ -167,6 +163,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -178,14 +176,16 @@ import org.jetbrains.compose.resources.stringResource
 import org.koin.mp.KoinPlatform
 import kotlin.time.TimeSource
 
-private const val DETAIL_LOADING_SPINNER_DELAY_MS = 400L
-private const val HERO_PREVIEW_FADE_MS = 250
+private const val HERO_PREVIEW_FADE_MS = 140
+private const val HERO_CANVAS_PROBE_TIMEOUT_MS = 3_800L
+private const val HERO_CANVAS_MAX_PARALLEL_PROBES = 4
+private const val HERO_MV_PREWARM_WAIT_MS = 1_800L
 private const val HERO_MV_PASS_FIRST_FRAME_TIMEOUT_MS = 10_000L
 private const val HERO_MV_REFRESH_FIRST_FRAME_TIMEOUT_MS = 12_000L
 private const val HERO_MV_REFRESH_RESOLVE_TIMEOUT_MS = 12_000L
 private const val HERO_CANVAS_AUDIO_RESOLVE_TIMEOUT_MS = 18_000L
 private const val HERO_CANVAS_AUDIO_READY_TIMEOUT_MS = 18_000L
-private const val HERO_COVER_SPINNER_DELAY_MS = 600L
+private const val HERO_COVER_SPINNER_DELAY_MS = 1_400L
 
 @Composable
 internal fun MobileAlbumScreen(
@@ -224,24 +224,38 @@ internal fun MobileAlbumScreen(
         if (loader.failed && albumPage != null) onSwipeFeedback(errorText)
     }
 
-    // A cached page should open straight into the entrance animation; only a genuinely slow
-    // fetch earns the spinner, and only after a short grace period.
-    var slowLoadSpinner by remember { mutableStateOf(false) }
-    LaunchedEffect(isLoading, albumPage == null) {
-        slowLoadSpinner = false
-        if (isLoading && albumPage == null) {
-            delay(DETAIL_LOADING_SPINNER_DELAY_MS)
-            slowLoadSpinner = isLoading && albumPage == null
-        }
-    }
-
     when {
         isLoading && albumPage == null -> {
-            if (slowLoadSpinner) {
-                LoadingScreen(modifier.fillMaxSize())
-            } else {
-                Box(modifier.fillMaxSize())
-            }
+            // Render the tapped album cover and metadata immediately on frame 0 with quiet track
+            // placeholders instead of stalling behind a blank delay and rotating center spinner.
+            val previewAlbum =
+                remember(albumId, fallbackTitle) {
+                    CollectionPreviews.album(albumId)
+                        ?: AlbumItem(
+                            id = albumId,
+                            title = fallbackTitle.orEmpty(),
+                            thumbnail = null,
+                            artists = emptyList(),
+                        )
+                }
+            AlbumContent(
+                album = previewAlbum,
+                songs = emptyList(),
+                text = albumContentText(),
+                paginationContent = { DetailTrackSkeletonRows(showArtwork = false) },
+                onPlayAll = {},
+                onShuffle = {},
+                onArtistClick = onArtistClick,
+                onAlbumClick = onAlbumClick,
+                onTrackClick = { _, _, _ -> },
+                onTrackMenuClick = {},
+                onBackClick = onBack,
+                searchAvailable = false,
+                sortAvailable = false,
+                topBarPadding = topContentPadding,
+                contentPadding = PaddingValues(bottom = 88.dp + bottomContentPadding),
+                modifier = modifier.fillMaxSize(),
+            )
         }
 
         albumPage == null -> {
@@ -578,24 +592,50 @@ internal fun MobileArtistScreen(
             return !playbackController.state.value.isPlaying
         }
 
-        val artistName = artist?.title ?: fallbackTitle ?: return@LaunchedEffect
+        val pick = heroPickFor(Settings.shared.artistHeroPicks, artistId)
+        // If the user pinned an explicit MV, start resolving its stream immediately on frame 0 in
+        // parallel with waiting for the artist page browse response so playback feels instant.
+        val eagerPinnedMvDeferred =
+            pick
+                ?.takeIf { it.kind == HeroPickKind.MV }
+                ?.let { pinned ->
+                    HeroPreviewSessionCache.getMvStream(pinned.songId)?.let { cached ->
+                        CompletableDeferred(cached)
+                    } ?: async {
+                        val stub =
+                            SongItem(
+                                id = pinned.songId,
+                                title = fallbackTitle.orEmpty(),
+                                thumbnail = null,
+                                artists = emptyList(),
+                                album = null,
+                                musicVideoType = MUSIC_VIDEO_TYPE_OMV,
+                            )
+                        resolveHeroPreviewStream(playbackController, stub)?.also {
+                            HeroPreviewSessionCache.putMvStream(pinned.songId, it)
+                        }
+                    }
+                }
         val songs =
             withTimeoutOrNull(15_000) {
-                var list: List<SongItem> = emptyList()
-                while (list.isEmpty()) {
-                    list =
-                        latestPage.value
-                            ?.sections
-                            ?.values
-                            ?.flatten()
-                            ?.filterIsInstance<SongItem>()
-                            ?.distinctBy { it.id }
-                            .orEmpty()
-                    if (list.isEmpty()) delay(300)
-                }
-                list
-            } ?: return@LaunchedEffect
-        val pick = heroPickFor(Settings.shared.artistHeroPicks, artistId)
+                snapshotFlow {
+                    latestPage.value
+                        ?.sections
+                        ?.values
+                        ?.flatten()
+                        ?.filterIsInstance<SongItem>()
+                        ?.distinctBy { it.id }
+                        .orEmpty()
+                }.first { it.isNotEmpty() }
+            }
+        if (songs == null) {
+            eagerPinnedMvDeferred?.cancel()
+            return@LaunchedEffect
+        }
+        val artistName =
+            (latestPage.value?.sections?.get("header")?.firstOrNull() as? ArtistItem)?.title
+                ?: artist?.title
+                ?: fallbackTitle
         // An explicit MV row is authoritative: skip canvas probes immediately, and fetch metadata
         // if YouTube rotated the chosen MV off the artist page's initial top shelves.
         val pickedMv =
@@ -605,58 +645,123 @@ internal fun MobileArtistScreen(
                     songs.firstOrNull { it.id == picked.songId && it.isVideoSong }
                         ?: if (picked.kind == HeroPickKind.MV) {
                             runCatching {
-                                withTimeoutOrNull(5_000L) {
+                                withTimeoutOrNull(3_500L) {
                                     withContext(Dispatchers.IO) {
                                         GlobalYouTubeRepository.instance.getSongMetadata(picked.songId)
                                     }
                                 }
                             }.getOrNull()
+                                ?: SongItem(
+                                    id = picked.songId,
+                                    title = artistName.orEmpty(),
+                                    thumbnail = null,
+                                    artists = emptyList(),
+                                    album = null,
+                                    musicVideoType = MUSIC_VIDEO_TYPE_OMV,
+                                )
                         } else {
                             null
                         }
                 }
-        val ordered = heroPreviewCanvasProbeSongs(songs, pick)
-        var previewUrl: String? = null
-        var previewSong: SongItem? = null
-        for (song in ordered) {
-            val spotifyUrl =
-                try {
-                    SpotifyCanvasResolver.resolve(
-                        title = song.title,
-                        artist = artistName,
-                        album = song.album?.name,
-                        durationMs = song.duration?.takeIf { it > 0 }?.times(1000L),
-                        primaryArtist = song.artists.firstOrNull()?.name,
-                    )
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    null
-                }
-            val url =
-                spotifyUrl
-                    ?: try {
-                        heroCanvasService
-                            .fetchAnimatedCover(
-                                title = song.title,
-                                artist = artistName,
-                                album = song.album?.name,
-                                explicit = song.artworkExplicitness,
-                                resolution = AnimatedCoverResolution.ORIGINAL,
-                                ignoreSettingsGate = true,
-                            )?.let { it.url.takeIf(String::isNotBlank) ?: it.tallUrl?.takeIf(String::isNotBlank) }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        null
+        val candidateMv =
+            pickedMv
+                ?: songs.firstOrNull { it.isOfficialMusicVideo }
+                ?: songs.firstOrNull { it.isVideoSong }
+        // Speculatively resolve the MV stream IN PARALLEL with Canvas probes so an artist with no
+        // Canvas jumps straight into MV playback without waiting through another full round-trip.
+        val speculativeMvDeferred =
+            eagerPinnedMvDeferred
+                ?: candidateMv
+                    ?.takeIf { pick?.kind != HeroPickKind.CANVAS }
+                    ?.let { mvSong ->
+                        HeroPreviewSessionCache.getMvStream(mvSong.id)?.let { cached ->
+                            CompletableDeferred(cached)
+                        } ?: async {
+                            resolveHeroPreviewStream(playbackController, mvSong)?.also {
+                                HeroPreviewSessionCache.putMvStream(mvSong.id, it)
+                            }
+                        }
                     }
-            if (url != null && (pick == null || pick.songId == song.id)) {
-                previewUrl = url
-                previewSong = song
-                break
-            }
+        val ordered = heroPreviewCanvasProbeSongs(songs, pick, maxAutoProbes = HERO_CANVAS_MAX_PARALLEL_PROBES)
+        val canvasCacheKey = HeroPreviewSessionCache.canvasKey(artistId, pick?.songId)
+        val cachedCanvas = if (ordered.isNotEmpty()) HeroPreviewSessionCache.getCanvas(canvasCacheKey) else null
+        var previewUrl: String? = cachedCanvas?.second?.url
+        var previewSong: SongItem? = cachedCanvas?.second?.song
+        if (cachedCanvas == null && ordered.isNotEmpty() && !artistName.isNullOrBlank()) {
+            val canvasHit =
+                coroutineScope {
+                    val probeJobs =
+                        ordered.map { song ->
+                            async {
+                                val spotifyDeferred =
+                                    async {
+                                        try {
+                                            withTimeoutOrNull(HERO_CANVAS_PROBE_TIMEOUT_MS) {
+                                                SpotifyCanvasResolver.resolve(
+                                                    title = song.title,
+                                                    artist = artistName,
+                                                    album = song.album?.name,
+                                                    durationMs = song.duration?.takeIf { it > 0 }?.times(1000L),
+                                                    primaryArtist = song.artists.firstOrNull()?.name,
+                                                )
+                                            }
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (_: Exception) {
+                                            null
+                                        }
+                                    }
+                                val appleDeferred =
+                                    async {
+                                        try {
+                                            withTimeoutOrNull(HERO_CANVAS_PROBE_TIMEOUT_MS) {
+                                                heroCanvasService
+                                                    .fetchAnimatedCover(
+                                                        title = song.title,
+                                                        artist = artistName,
+                                                        album = song.album?.name,
+                                                        explicit = song.artworkExplicitness,
+                                                        resolution = AnimatedCoverResolution.ORIGINAL,
+                                                        ignoreSettingsGate = true,
+                                                    )?.let {
+                                                        it.url.takeIf(String::isNotBlank)
+                                                            ?: it.tallUrl?.takeIf(String::isNotBlank)
+                                                    }
+                                            }
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (_: Exception) {
+                                            null
+                                        }
+                                    }
+                                val url =
+                                    spotifyDeferred.await()?.also { appleDeferred.cancel() }
+                                        ?: appleDeferred.await()
+                                url?.takeIf { pick == null || pick.songId == song.id }?.let {
+                                    HeroPreviewSessionCache.CanvasHit(url = it, song = song)
+                                }
+                            }
+                        }
+                    var matched: HeroPreviewSessionCache.CanvasHit? = null
+                    try {
+                        for (job in probeJobs) {
+                            val hit = job.await()
+                            if (hit != null) {
+                                matched = hit
+                                break
+                            }
+                        }
+                    } finally {
+                        probeJobs.forEach { it.cancel() }
+                    }
+                    matched
+                }
+            HeroPreviewSessionCache.putCanvas(canvasCacheKey, canvasHit)
+            previewUrl = canvasHit?.url
+            previewSong = canvasHit?.song
         }
         if (previewUrl != null) {
+            speculativeMvDeferred?.cancel()
             // Canvas loops are video-only: show the visual loop immediately while resolving the
             // matching song's standalone audio stream in parallel, pausing the main listening
             // session only once the companion audio is actually ready so tracks never overlap.
@@ -771,12 +876,18 @@ internal fun MobileArtistScreen(
         // No canvas (or the picked track has none): highlight the chorus of the chosen MV in a
         // standalone preview player. Nothing in the listening session changes: it only waits
         // (paused) once the first video frame actually lands, then resumes where it stopped.
-        val mv =
-            pickedMv
-                ?: songs.firstOrNull { it.isOfficialMusicVideo }
-                ?: songs.firstOrNull { it.isVideoSong }
-        if (mv == null) return@LaunchedEffect
-        val stream = resolveHeroPreviewStream(playbackController, mv) ?: return@LaunchedEffect
+        val mv = candidateMv
+        if (mv == null) {
+            speculativeMvDeferred?.cancel()
+            return@LaunchedEffect
+        }
+        val stream =
+            speculativeMvDeferred?.await()
+                ?: HeroPreviewSessionCache.getMvStream(mv.id)
+                ?: resolveHeroPreviewStream(playbackController, mv)?.also {
+                    HeroPreviewSessionCache.putMvStream(mv.id, it)
+                }
+                ?: return@LaunchedEffect
         val durationSec = mv.duration ?: 0L
         val durationMs = durationSec.takeIf { it > 0L }?.times(1000L)
         val trimmedPick = pick?.takeIf { it.songId == mv.id && it.hasTrimRange }
@@ -797,8 +908,10 @@ internal fun MobileArtistScreen(
             } else {
                 Settings.shared.artistHeroMvSeconds.coerceIn(5, 20) * 1000L
             }
-        // Begin header load + seek right when probe hits, before mounting any native video surface.
+        // Prewarm headers + initial seek silently while the user already sees the live artist
+        // page so the fullscreen video drops in right as frames become ready with zero cover box.
         prewarmHeroPreview(stream, startMs)
+        awaitPrewarmedHeroPreviewReady(HERO_MV_PREWARM_WAIT_MS)
         var activeReadySignal = CompletableDeferred<Boolean>()
         val endSignal = CompletableDeferred<Unit>()
         heroMvUserDismissed = false
@@ -825,9 +938,12 @@ internal fun MobileArtistScreen(
                 activeReadySignal.complete(false)
                 heroPreviewStream = null
                 releasePrewarmedHeroPreview()
+                HeroPreviewSessionCache.invalidateMvStream(mv.id)
                 val refreshed =
                     withTimeoutOrNull(HERO_MV_REFRESH_RESOLVE_TIMEOUT_MS) {
-                        resolveHeroPreviewStream(playbackController, mv, forceRefresh = true)
+                        resolveHeroPreviewStream(playbackController, mv, forceRefresh = true)?.also {
+                            HeroPreviewSessionCache.putMvStream(mv.id, it)
+                        }
                     }
                 val retryStream =
                     refreshed?.let { base ->
@@ -982,12 +1098,6 @@ internal fun MobileArtistScreen(
             val overlayAlpha = if (isMv) heroMvOverlayAlpha else heroCanvasOverlayAlpha
             val videoAlpha = if (isMv) heroMvVideoAlpha else heroCanvasVideoAlpha
             val backdropUrl = artist?.banner ?: artist?.thumbnail ?: heroMvCoverUrl ?: heroCanvasCoverUrl
-            val coverUrl =
-                if (isMv) {
-                    heroMvCoverUrl ?: artist?.thumbnail ?: artist?.banner
-                } else {
-                    heroCanvasCoverUrl ?: artist?.thumbnail ?: artist?.banner
-                }
             val coverLayerAlpha = ((1f - videoAlpha) * overlayAlpha).coerceIn(0f, 1f)
             val canvasAudio = heroCanvasAudioStream
             val hasActiveAudio = if (isMv) heroMvAudioEnabled else heroCanvasAudioEnabled
@@ -1036,7 +1146,7 @@ internal fun MobileArtistScreen(
                             // flanking them with a warm blurred album backdrop on landscape tablets
                             // avoids stretching ~400px video 5-6x across the whole viewport.
                             BlurredArtworkBackground(
-                                url = backdropUrl ?: coverUrl,
+                                url = backdropUrl,
                                 modifier = Modifier.fillMaxSize(),
                                 blurRadiusPx = with(LocalDensity.current) { 72.dp.toPx() },
                                 scrimAlpha = 0.24f,
@@ -1086,13 +1196,11 @@ internal fun MobileArtistScreen(
                             )
                         }
                     }
-                    // Drawn after the native video view so Compose composites it on top: before the
-                    // first decoded frame arrives, only this cover + blurred artwork is visible (no
-                    // black surface is mounted), then it fades out over ~250ms to reveal live video.
+                    // Full-bleed blurred backdrop masks the native host while the very first video
+                    // frame decodes (no centered square cover card), then dissolves in ~140ms.
                     if (coverLayerAlpha > 0.005f) {
                         HeroPreviewCoverBackdrop(
                             backdropUrl = backdropUrl,
-                            coverUrl = coverUrl,
                             modifier =
                                 Modifier
                                     .fillMaxSize()
@@ -1191,10 +1299,8 @@ private const val HERO_VERTICAL_CANVAS_MAX_ASPECT = 0.68f
 @Composable
 private fun HeroPreviewCoverBackdrop(
     backdropUrl: String?,
-    coverUrl: String?,
     modifier: Modifier = Modifier,
 ) {
-    val coverShape = RoundedCornerShape(24.dp)
     var showSpinner by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         delay(HERO_COVER_SPINNER_DELAY_MS)
@@ -1203,7 +1309,7 @@ private fun HeroPreviewCoverBackdrop(
     val spinnerAlpha by
         animateFloatAsState(
             targetValue = if (showSpinner) 1f else 0f,
-            animationSpec = tween(250),
+            animationSpec = tween(220),
             label = "heroCoverSpinnerAlpha",
         )
     Box(
@@ -1214,36 +1320,79 @@ private fun HeroPreviewCoverBackdrop(
             url = backdropUrl,
             modifier = Modifier.fillMaxSize(),
             blurRadiusPx = with(LocalDensity.current) { 48.dp.toPx() },
-            scrimAlpha = 0.45f,
+            scrimAlpha = 0.40f,
         )
-        if (coverUrl != null) {
-            AsyncImage(
-                url = coverUrl,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                alignment = Alignment.Center,
-                shape = coverShape,
-                modifier =
-                    Modifier
-                        .padding(horizontal = 40.dp, vertical = 72.dp)
-                        .widthIn(max = 320.dp)
-                        .fillMaxWidth()
-                        .aspectRatio(1f)
-                        .shadow(24.dp, coverShape, clip = false),
-            )
-        }
         if (spinnerAlpha > 0.01f) {
             CircularProgressIndicator(
-                color = Color.White.copy(alpha = 0.72f),
-                trackColor = Color.White.copy(alpha = 0.16f),
-                strokeWidth = 2.5.dp,
+                color = Color.White.copy(alpha = 0.56f),
+                trackColor = Color.White.copy(alpha = 0.14f),
+                strokeWidth = 2.dp,
                 modifier =
                     Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = 72.dp)
-                        .size(24.dp)
+                        .padding(bottom = 56.dp)
+                        .size(20.dp)
                         .graphicsLayer { alpha = spinnerAlpha },
             )
+        }
+    }
+}
+
+@Composable
+private fun DetailTrackSkeletonRows(
+    showArtwork: Boolean,
+    modifier: Modifier = Modifier,
+    count: Int = 7,
+) {
+    val barColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.58f)
+    val subBarColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.36f)
+    val titleFractions = remember { listOf(0.58f, 0.72f, 0.46f, 0.66f, 0.52f, 0.68f, 0.44f) }
+    Column(
+        modifier = modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+        repeat(count) { index ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                if (showArtwork) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(48.dp)
+                                .background(barColor, RoundedCornerShape(8.dp)),
+                    )
+                } else {
+                    Box(
+                        modifier =
+                            Modifier
+                                .width(20.dp)
+                                .height(14.dp)
+                                .background(subBarColor, RoundedCornerShape(4.dp)),
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth(titleFractions[index % titleFractions.size])
+                                .height(14.dp)
+                                .background(barColor, RoundedCornerShape(6.dp)),
+                    )
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth(0.32f)
+                                .height(11.dp)
+                                .background(subBarColor, RoundedCornerShape(5.dp)),
+                    )
+                }
+            }
         }
     }
 }
@@ -1268,14 +1417,15 @@ internal fun MobilePlaylistScreen(
     val scope = rememberCoroutineScope()
     val editMutex = remember(playlistId) { Mutex() }
     val missingPlaylistText = stringResource(Res.string.playlist_removed_from_youtube)
-    var isLoading by remember(playlistId) { mutableStateOf(true) }
+    val initialCachedSections = remember(playlistId) { MobileDetailPageCache.playlist(playlistId) }
+    var isLoading by remember(playlistId) { mutableStateOf(initialCachedSections == null) }
     var loadError by remember(playlistId) { mutableStateOf<String?>(null) }
     var reloadKey by remember(playlistId) { mutableIntStateOf(0) }
     val loader = remember(playlistId, reloadKey) { PlaylistPageLoader(GlobalYouTubeRepository.instance, playlistId) }
     val page by loader.page.collectAsState()
     var pageFailed by remember(loader) { mutableStateOf(false) }
     var editingPrepared by remember(loader) { mutableStateOf(false) }
-    var cachedSections by remember(loader) { mutableStateOf<Map<String, List<YTItem>>?>(null) }
+    var cachedSections by remember(loader) { mutableStateOf(MobileDetailPageCache.playlist(playlistId)) }
     var customThumbnail by remember(playlistId) { mutableStateOf<String?>(null) }
     var storedRemote by remember(loader) { mutableStateOf(false) }
     val playlistData = page?.sections ?: cachedSections
@@ -1328,25 +1478,40 @@ internal fun MobilePlaylistScreen(
 
     LaunchedEffect(playlistId) {
         PlaylistChanges.flow.collect { changedId ->
-            if (playlistId.removePrefix("VL") == changedId) reloadKey++
+            if (playlistId.removePrefix("VL") == changedId) {
+                MobileDetailPageCache.invalidatePlaylist(playlistId)
+                reloadKey++
+            }
         }
     }
     LaunchedEffect(playlistId, reloadKey) {
-        isLoading = true
+        if (cachedSections == null) isLoading = true
         loadError = null
         try {
-            customThumbnail = withContext(Dispatchers.Default) { database.dao().findPlaylistEntity(playlistId)?.customThumbnailUrl }
             val started = TimeSource.Monotonic.markNow()
-            cachedSections =
+            val (entityThumb, dbCached) =
                 withContext(Dispatchers.Default) {
-                    if (PlaybackNetworkStateStore.current.connected) database.cachedRemotePlaylistSections(playlistId) else null
+                    coroutineScope {
+                        val thumbDeferred = async { database.dao().findPlaylistEntity(playlistId)?.customThumbnailUrl }
+                        val cacheDeferred =
+                            async {
+                                if (PlaybackNetworkStateStore.current.connected) database.cachedRemotePlaylistSections(playlistId) else null
+                            }
+                        thumbDeferred.await() to cacheDeferred.await()
+                    }
                 }
-            Logger.d("MobilePlaylist", "cached lookup ms=${started.elapsedNow().inWholeMilliseconds} hit=${cachedSections != null}")
+            customThumbnail = entityThumb
+            if (dbCached != null) {
+                cachedSections = dbCached
+                MobileDetailPageCache.putPlaylist(playlistId, dbCached)
+            }
+            Logger.d("MobilePlaylist", "cached lookup ms=${started.elapsedNow().inWholeMilliseconds} hit=${dbCached != null}")
             if (cachedSections != null) {
                 isLoading = false
             } else {
                 val fetchStarted = TimeSource.Monotonic.markNow()
                 withContext(Dispatchers.Default) { loader.loadFirst() }
+                loader.page.value?.sections?.let { MobileDetailPageCache.putPlaylist(playlistId, it) }
                 Logger.d(
                     "MobilePlaylist",
                     "first page ms=${fetchStarted.elapsedNow().inWholeMilliseconds} songs=${loader.page.value?.songs?.size}",
@@ -1357,6 +1522,7 @@ internal fun MobilePlaylistScreen(
                     try {
                         val syncStarted = TimeSource.Monotonic.markNow()
                         val complete = withContext(Dispatchers.Default) { loader.complete() }
+                        MobileDetailPageCache.putPlaylist(playlistId, complete.sections)
                         Logger.d(
                             "MobilePlaylist",
                             "initial sync ms=${syncStarted.elapsedNow().inWholeMilliseconds} songs=${complete.songs.size}",
@@ -1373,6 +1539,7 @@ internal fun MobilePlaylistScreen(
         } catch (error: Exception) {
             if (error is PlaylistNotFoundException) {
                 cachedSections = null
+                MobileDetailPageCache.invalidatePlaylist(playlistId)
                 loadError = missingPlaylistText
             } else if (cachedSections == null) {
                 loadError = errorText
@@ -1417,24 +1584,37 @@ internal fun MobilePlaylistScreen(
         if (selectionQuery.isNotBlank()) loadRemaining()
     }
 
-    // A cached playlist should open straight into the entrance animation; the spinner only
-    // appears once a fetch proves genuinely slow, and reloads never blank the page.
-    var slowLoadSpinner by remember { mutableStateOf(false) }
-    LaunchedEffect(isLoading, playlistData == null) {
-        slowLoadSpinner = false
-        if (isLoading && playlistData == null) {
-            delay(DETAIL_LOADING_SPINNER_DELAY_MS)
-            slowLoadSpinner = isLoading && playlistData == null
-        }
-    }
-
     when {
         isLoading && playlistData == null -> {
-            if (slowLoadSpinner) {
-                LoadingScreen(modifier.fillMaxSize())
-            } else {
-                Box(modifier.fillMaxSize())
-            }
+            // Render the tapped playlist cover and metadata immediately on frame 0 with quiet
+            // track placeholders instead of a blank screen followed by a rotating center spinner.
+            val previewPlaylist =
+                remember(playlistId, fallbackTitle, customThumbnail) {
+                    val known =
+                        CollectionPreviews.playlist(playlistId)
+                            ?: PlaylistItem(
+                                id = playlistId,
+                                title = fallbackTitle.orEmpty(),
+                                thumbnail = null,
+                                author = null,
+                            )
+                    known.copy(customThumbnail = customThumbnail ?: known.customThumbnail)
+                }
+            PlaylistContent(
+                playlist = previewPlaylist,
+                songs = emptyList(),
+                isLoading = false,
+                text = playlistContentText(),
+                onPlayAll = {},
+                onShuffle = {},
+                onTrackClick = { _, _ -> },
+                onTrackMenuClick = { _, _ -> },
+                onBackClick = onBack,
+                searchEnabled = false,
+                emptyContent = { DetailTrackSkeletonRows(showArtwork = true) },
+                contentPadding = PaddingValues(bottom = 88.dp + bottomContentPadding),
+                modifier = modifier.fillMaxSize(),
+            )
         }
 
         loadError != null || playlistData == null -> {

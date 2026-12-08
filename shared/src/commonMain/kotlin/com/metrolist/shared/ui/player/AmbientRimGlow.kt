@@ -25,7 +25,24 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import kotlin.math.min
+
+/**
+ * Lifts very dark or muted album tones into a gentle luminous edge tint so the outer-screen rim
+ * glow reads clearly against both dark surfaces and warm mid-tone album-adaptive backdrops.
+ */
+internal fun ambientRimEdgeColor(color: Color): Color {
+    val opaque = color.copy(alpha = 1f)
+    val lum = opaque.luminance()
+    val lift =
+        when {
+            lum < 0.08f -> 0.34f
+            lum < 0.22f -> 0.24f
+            else -> 0.18f
+        }
+    return lerp(opaque, Color.White, lift)
+}
 
 /**
  * Ambient rim light along the screen edges.
@@ -82,14 +99,19 @@ internal fun AmbientRimGlow(
         val alpha = (intensity.coerceIn(0f, 1f) * breath * (0.6f + 0.4f * pulse.value)).coerceIn(0f, 1f)
         if (alpha <= 0f) return@Canvas
         val side = lerp(primary, secondary, 0.5f)
+        val topRim = ambientRimEdgeColor(primary)
+        val bottomRim = ambientRimEdgeColor(secondary)
+        val sideRim = ambientRimEdgeColor(side)
         val vertical = size.height
         val horizontal = size.width
-        // Corners overlap, so they read slightly brighter like a real light source.
+        // Soft exponential-style inward bleed right from pixel 0 on all four screen edges (never
+        // an inset rounded-rect stroke). Corners overlap naturally like physical edge lighting.
         drawRect(
             brush =
                 Brush.verticalGradient(
-                    0f to primary.copy(alpha = alpha),
-                    0.4f to primary.copy(alpha = alpha * 0.34f),
+                    0f to topRim.copy(alpha = alpha),
+                    0.20f to primary.copy(alpha = alpha * 0.54f),
+                    0.52f to primary.copy(alpha = alpha * 0.15f),
                     1f to Color.Transparent,
                     startY = 0f,
                     endY = edge,
@@ -101,8 +123,9 @@ internal fun AmbientRimGlow(
             brush =
                 Brush.verticalGradient(
                     0f to Color.Transparent,
-                    0.6f to secondary.copy(alpha = alpha * 0.34f),
-                    1f to secondary.copy(alpha = alpha),
+                    0.48f to secondary.copy(alpha = alpha * 0.15f),
+                    0.80f to secondary.copy(alpha = alpha * 0.54f),
+                    1f to bottomRim.copy(alpha = alpha),
                     startY = vertical - edge,
                     endY = vertical,
                 ),
@@ -113,8 +136,9 @@ internal fun AmbientRimGlow(
         drawRect(
             brush =
                 Brush.horizontalGradient(
-                    0f to side.copy(alpha = alpha),
-                    0.4f to side.copy(alpha = alpha * 0.34f),
+                    0f to sideRim.copy(alpha = alpha),
+                    0.20f to side.copy(alpha = alpha * 0.54f),
+                    0.52f to side.copy(alpha = alpha * 0.15f),
                     1f to Color.Transparent,
                     startX = 0f,
                     endX = edge,
@@ -126,8 +150,9 @@ internal fun AmbientRimGlow(
             brush =
                 Brush.horizontalGradient(
                     0f to Color.Transparent,
-                    0.6f to side.copy(alpha = alpha * 0.34f),
-                    1f to side.copy(alpha = alpha),
+                    0.48f to side.copy(alpha = alpha * 0.15f),
+                    0.80f to side.copy(alpha = alpha * 0.54f),
+                    1f to sideRim.copy(alpha = alpha),
                     startX = horizontal - edge,
                     endX = horizontal,
                 ),

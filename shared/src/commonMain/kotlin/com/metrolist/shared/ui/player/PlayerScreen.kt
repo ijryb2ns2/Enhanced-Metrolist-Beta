@@ -303,6 +303,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
@@ -1230,10 +1231,25 @@ fun PlayerScreen(
             !bottomSheetState.isCollapsed &&
             !showVideoSurface &&
             !uiState.isLyricsVisible
+    val useWarmAlbumBackdrop =
+        shouldUseWarmAlbumPlayerBackdrop(
+            playerBackground = playerBackground,
+            isPureBlackTheme = Settings.shared.isPureBlackTheme(),
+            hasThumbnail = !currentSong?.displayThumbnail.isNullOrBlank(),
+        )
+    val stageArtworkLuminance =
+        remember(gradientColors) {
+            gradientColors
+                .takeIf { it.isNotEmpty() }
+                ?.map { it.luminance() }
+                ?.average()
+                ?.toFloat() ?: 0.08f
+        }
     val textBackgroundColor by animateColorAsState(
         targetValue =
             if (
                 isCanvasBackdropVisible ||
+                useWarmAlbumBackdrop ||
                 (
                     usesFullscreenThumbnail && currentSong?.displayThumbnail != null && !uiState.isLyricsVisible &&
                         !(
@@ -1348,10 +1364,10 @@ fun PlayerScreen(
         }
 
     val (sideButtonContainerColor, sideButtonContentColor) =
-        if (isCanvasBackdropVisible) {
-            Pair(Color.Black.copy(alpha = 0.2f), Color.White)
-        } else {
-            Pair(MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
+        when {
+            isCanvasBackdropVisible -> Pair(Color.Black.copy(alpha = 0.2f), Color.White)
+            useWarmAlbumBackdrop -> Pair(Color.White.copy(alpha = 0.14f), Color.White)
+            else -> Pair(MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
         }
 
     val palette = MaterialTheme.colorScheme
@@ -1768,6 +1784,14 @@ fun PlayerScreen(
                                     alpha = 1f,
                                     artworkCrossfade = artworkCrossfade,
                                 )
+                            } else if (useWarmAlbumBackdrop && currentSong?.displayThumbnail != null) {
+                                WarmAlbumPlayerBackdrop(
+                                    thumbnailUrl = currentSong.displayThumbnail!!,
+                                    washColors = gradientColors,
+                                    artworkLuminance = stageArtworkLuminance,
+                                    artworkCrossfade = artworkCrossfade,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
                             }
                             if (playerBackground != PlayerBackgroundStyle.SOLID) {
                                 val hasArtwork =
@@ -1928,14 +1952,6 @@ fun PlayerScreen(
                                 },
                     ) {
                         val sharedTransitionScope = this
-                        val stageArtworkLuminance =
-                            remember(gradientColors) {
-                                gradientColors
-                                    .takeIf { it.isNotEmpty() }
-                                    ?.map { it.luminance() }
-                                    ?.average()
-                                    ?.toFloat() ?: 0.08f
-                            }
                         if (showLyricsStage) {
                             val stageCanvasLayer =
                                 remember(
@@ -3377,8 +3393,7 @@ fun PlayerScreen(
 
                                                 PlayerType.MODERN -> {
                                                     CompositionLocalProvider(
-                                                        LocalContentColor provides
-                                                            if (applePortraitNowPlaying) applePortraitInk else LocalContentColor.current,
+                                                        LocalContentColor provides textBackgroundColor,
                                                     ) {
                                                         PlayerPrimaryControls(
                                                             isPlaying = isPlaying,
@@ -3929,3 +3944,90 @@ private fun SongItem.toTransitionSongUiModel(
         canvasState = preloaded?.canvasState ?: CanvasArtworkState.NOT_REQUESTED,
         pendingCanvasSources = preloaded?.pendingCanvasSources.orEmpty(),
     )
+
+/**
+ * Returns true when the unexpanded player should render the same gentle, warm album-adaptive room
+ * as the expanded lyrics stage instead of a flat dark slab. Honors OLED Pure Black and explicit
+ * alternative background styles (Blurred Artwork, Gradient, Liquid).
+ */
+internal fun shouldUseWarmAlbumPlayerBackdrop(
+    playerBackground: PlayerBackgroundStyle,
+    isPureBlackTheme: Boolean,
+    hasThumbnail: Boolean,
+): Boolean = playerBackground == PlayerBackgroundStyle.SOLID && !isPureBlackTheme && hasThumbnail
+
+@Composable
+private fun WarmAlbumPlayerBackdrop(
+    thumbnailUrl: String,
+    washColors: List<Color>,
+    artworkLuminance: Float,
+    artworkCrossfade: PlayerArtworkCrossfade,
+    modifier: Modifier = Modifier,
+) {
+    val targetPalette =
+        remember(washColors, artworkLuminance) {
+            resolveStageBackdropPalette(
+                washColors = washColors,
+                artworkLuminance = artworkLuminance,
+                motionBackgroundReady = false,
+            )
+        }
+    val baseTop by animateColorAsState(targetPalette.baseTop, tween(650), label = "warmPlayerTop")
+    val baseBottom by animateColorAsState(targetPalette.baseBottom, tween(650), label = "warmPlayerBottom")
+    val warmGlow by animateColorAsState(targetPalette.warmGlow, tween(650), label = "warmPlayerGlow")
+    val edgeTint by animateColorAsState(targetPalette.edgeTint, tween(650), label = "warmPlayerEdge")
+    val blurPx = with(LocalDensity.current) { 96.dp.toPx() }
+    val scrimAlpha = targetPalette.veilAlpha
+    Box(modifier = modifier) {
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .background(Brush.linearGradient(colors = listOf(baseTop, baseBottom))),
+        )
+        PlayerBackgroundArtwork(thumbnailUrl, artworkCrossfade) { backgroundUrl ->
+            BlurredArtworkBackground(
+                url = backgroundUrl,
+                modifier = Modifier.fillMaxSize(),
+                blurRadiusPx = blurPx,
+                scrimAlpha = 0f,
+                verticalBias = -0.08f,
+                crossfade = false,
+            )
+        }
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.linearGradient(
+                            0f to warmGlow.copy(alpha = targetPalette.warmGlowAlpha),
+                            0.55f to baseTop.copy(alpha = scrimAlpha),
+                            1f to baseBottom.copy(alpha = (scrimAlpha + 0.12f).coerceAtMost(0.64f)),
+                        ),
+                    ),
+        )
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .drawBehind {
+                        val radius = hypot(size.width, size.height) * 0.62f
+                        if (radius <= 0f) return@drawBehind
+                        drawRect(
+                            brush =
+                                Brush.radialGradient(
+                                    colorStops =
+                                        arrayOf(
+                                            0f to warmGlow.copy(alpha = 0.08f),
+                                            0.62f to Color.Transparent,
+                                            1f to edgeTint.copy(alpha = targetPalette.edgeAlpha * 0.85f),
+                                        ),
+                                    center = Offset(size.width * 0.42f, size.height * 0.46f),
+                                    radius = radius,
+                                ),
+                        )
+                    },
+        )
+    }
+}

@@ -25,6 +25,8 @@ internal actual fun prewarmHeroPreview(
     startMs: Long,
 ) = Unit
 
+internal actual suspend fun awaitPrewarmedHeroPreviewReady(timeoutMs: Long): Boolean = false
+
 internal actual fun releasePrewarmedHeroPreview() = Unit
 
 @Composable

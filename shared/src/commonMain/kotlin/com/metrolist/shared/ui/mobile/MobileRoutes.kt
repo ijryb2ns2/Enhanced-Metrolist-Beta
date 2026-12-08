@@ -116,6 +116,7 @@ internal fun routeForMobileItem(item: YTItem): MobileRoute? =
         }
 
         is PlaylistItem -> {
+            CollectionPreviews.record(item)
             val builtin = BuiltinPlaylist.fromId(item.id)
             when {
                 builtin == BuiltinPlaylist.HISTORY -> MobileRoute.History
@@ -128,6 +129,7 @@ internal fun routeForMobileItem(item: YTItem): MobileRoute? =
         }
 
         is AlbumItem -> {
+            CollectionPreviews.record(item)
             MobileRoute.Album(item.id, item.title)
         }
 

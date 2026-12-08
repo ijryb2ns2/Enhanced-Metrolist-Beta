@@ -53,11 +53,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -139,7 +141,6 @@ import com.metrolist.shared.ui.components.PlayerLikeShareButtons
 import com.metrolist.shared.ui.components.PlayerPrimaryControls
 import com.metrolist.shared.ui.components.applySheetBackContentTransform
 import com.metrolist.shared.ui.components.applySheetBackTransform
-import com.metrolist.shared.ui.components.cyclingGlowEdge
 import com.metrolist.shared.ui.components.formatSleepTimerRemaining
 import com.metrolist.shared.ui.components.images.AsyncImage
 import com.metrolist.shared.ui.components.lyrics.ActiveLyricsLineContent
@@ -288,11 +289,7 @@ fun FullscreenPlayerContent(
                                 .fillMaxWidth(0.8f)
                                 .aspectRatio(1f)
                                 .clip(RoundedCornerShape(uiEnhanced(16.dp, 28.dp)))
-                                .shadow(24.dp, RoundedCornerShape(uiEnhanced(16.dp, 28.dp)))
-                                .cyclingGlowEdge(
-                                    accent = MaterialTheme.colorScheme.primary,
-                                    cornerRadius = uiEnhanced(16.dp, 28.dp),
-                                ),
+                                .shadow(24.dp, RoundedCornerShape(uiEnhanced(16.dp, 28.dp))),
                         contentScale = ContentScale.Crop,
                         alignment = Alignment.Center,
                     )
@@ -631,20 +628,22 @@ private fun FullscreenControlsOverlay(
                     Box(
                         modifier = Modifier.align(Alignment.Center).widthIn(max = 300.dp).fillMaxWidth(),
                     ) {
-                        PlayerPrimaryControls(
-                            isPlaying = isPlaying,
-                            isLoading = isPlaybackLoading && contentActive,
-                            playText = stringResource(Res.string.play),
-                            pauseText = stringResource(Res.string.pause),
-                            plainGlyphs = true,
-                            onSkipPrevious = onSkipPrevious,
-                            onTogglePlay = onTogglePlay,
-                            onSkipNext = onSkipNext,
-                            buttonHeight = 56.dp,
-                            showLabels = false,
-                            useRoundedRect = false,
-                            playPauseFocusRequester = if (isTv) playPauseFocusRequester else null,
-                        )
+                        CompositionLocalProvider(LocalContentColor provides Color.White) {
+                            PlayerPrimaryControls(
+                                isPlaying = isPlaying,
+                                isLoading = isPlaybackLoading && contentActive,
+                                playText = stringResource(Res.string.play),
+                                pauseText = stringResource(Res.string.pause),
+                                plainGlyphs = true,
+                                onSkipPrevious = onSkipPrevious,
+                                onTogglePlay = onTogglePlay,
+                                onSkipNext = onSkipNext,
+                                buttonHeight = 56.dp,
+                                showLabels = false,
+                                useRoundedRect = false,
+                                playPauseFocusRequester = if (isTv) playPauseFocusRequester else null,
+                            )
+                        }
                     }
                 }
 

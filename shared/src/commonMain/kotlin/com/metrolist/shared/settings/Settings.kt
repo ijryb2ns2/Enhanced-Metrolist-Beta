@@ -593,7 +593,7 @@ class Settings(
     var lyricsStageEnabled by preference(LyricsStageEnabledKey, true)
     var lyricsStageMotionBackground by preference(LyricsStageMotionBackgroundKey, true)
     var lyricsStageStyle by preference(LyricsStageStyleKey, 2)
-    var albumUnfoldEnter by preference(AlbumUnfoldEnterKey, true)
+    var albumUnfoldEnter by preference(AlbumUnfoldEnterKey, false)
     var ambientGlowEnabled by preference(AmbientGlowEnabledKey, true)
     var ambientGlowIntensity by preference(AmbientGlowIntensityKey, 0.65f)
     var ambientGlowThickness by preference(AmbientGlowThicknessKey, 0.14f)
