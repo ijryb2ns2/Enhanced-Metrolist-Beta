@@ -1544,7 +1544,16 @@ internal class IosPlaybackController(
                 if (!shouldPreResolve || eligibleNextSong == null) return@collect
 
                 val playbackInstanceId = instance ?: return@collect
-                if (nextSongKey == null || nextSongKey == preResolveKey) return@collect
+                if (nextSongKey == null) return@collect
+                if (nextSongKey == preResolveKey) {
+                    val preparedMissing =
+                        (autoMixEnabled || crossfadeEnabled) &&
+                            preResolveJob?.isActive != true &&
+                            preResolveFailureKey != nextSongKey &&
+                            !player.hasPreparedPlayback(eligibleNextSong.id)
+                    if (!preparedMissing) return@collect
+                    preResolveKey = null
+                }
 
                 preResolveKey = nextSongKey
                 preResolveJob?.cancel()
@@ -1671,7 +1680,9 @@ internal class IosPlaybackController(
                                 repeatMode.value != RepeatMode.ONE &&
                                 (!wrapsQueue || repeatMode.value == RepeatMode.ALL)
                             ) {
-                                player.prepareNext(resolvedNextSong, resource, preparedQueueIndex)
+                                if (!player.prepareNext(resolvedNextSong, resource, preparedQueueIndex)) {
+                                    throw IllegalStateException("Prepared playback unavailable for ${resolvedNextSong.id}")
+                                }
                                 preparedSucceeded = true
                                 preResolveFailureKey = null
                                 preResolveFailureCount = 0

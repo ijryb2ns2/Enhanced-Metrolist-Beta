@@ -1647,11 +1647,16 @@ class PlayerViewModel(
                                     lyricsUserSelected = result?.isUserSelected == true,
                                     lyricsProvider = lyricsProviderLabel(result?.provider, lyricsDoc),
                                     lyricsOffsetMs = if (loaded) _uiState.value.lyricsOffsetMs else lyricsOffsetMs,
-                                    isLyricsLoading = skipCache || entries.isEmpty(),
+                                    isLyricsLoading = entries.isEmpty(),
                                     manualAiTranslationEnabled = forceAiTranslation,
                                     mvLyricsRetimed = false,
                                 )
                             loaded = entries.isNotEmpty()
+                        }
+                        // Publish parsed lines immediately when the stage is empty so romanization or
+                        // local translation cache lookups never delay first-frame lyrics rendering.
+                        if (parsedLyrics.isNotEmpty() && _uiState.value.lyrics.isEmpty()) {
+                            publishEntries(parsedLyrics)
                         }
                         val enriched =
                             enrichLyrics(

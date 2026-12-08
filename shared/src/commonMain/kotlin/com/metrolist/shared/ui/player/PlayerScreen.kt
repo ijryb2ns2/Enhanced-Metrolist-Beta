@@ -167,6 +167,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -232,6 +233,7 @@ import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.LocalIsInPipMode
 import com.metrolist.shared.ui.LocalIsTv
 import com.metrolist.shared.ui.LocalPlayerImmersiveMode
+import com.metrolist.shared.ui.components.AutoMixNextArtworkOverlay
 import com.metrolist.shared.ui.components.BlurredArtworkBackground
 import com.metrolist.shared.ui.components.BottomSheet
 import com.metrolist.shared.ui.components.BottomSheetState
@@ -1317,13 +1319,19 @@ fun PlayerScreen(
         if (shouldLoadLyrics) {
             viewModel.loadLyrics(authoritativeSong)
         } else if (canPrewarmCurrentLyrics) {
-            // Wait until the current track stops loading/buffering plus a short settle window
+            // Wait until the current track stops loading/buffering plus a brief settle window
             // so background lyrics prewarm never competes with audio startup or rapid skips,
             // while still preloading lyrics before the user expands the lyrics view.
-            delay(600L)
+            delay(250L)
             viewModel.loadLyrics(authoritativeSong)
         }
     }
+
+    val autoMixHandoff = rememberAutoMixMetadataHandoff(uiState)
+    val autoMixHandoffEase = FastOutSlowInEasing.transform(autoMixHandoff.incomingAlpha.coerceIn(0f, 1f))
+    val showUnexpandedAutoMixHandoff =
+        autoMixHandoff.hasIncoming && autoMixHandoff.incomingSongId != currentSong?.id
+    val prefetchedNextLyrics by viewModel.prefetchedLyrics.collectWhilePlayerActive()
 
     val nextSong = uiState.autoMixNextMetadata()
     val prefetchSession = LocalPlayerSession.current
@@ -1335,12 +1343,13 @@ fun PlayerScreen(
         nextSong?.id,
         nextSong?.thumbnail,
         shouldFetchLyrics,
+        playerContentState.isActive,
         duration,
         autoMixWindow?.startMs,
         autoMixEnabled,
     ) {
         if (nextSong == null) return@LaunchedEffect
-        val shouldPrewarmLyrics = shouldFetchLyrics || autoMixEnabled
+        val shouldPrewarmLyrics = shouldFetchLyrics || autoMixEnabled || playerContentState.isActive
         val nextBackdropUrl = nextSong.thumbnail?.takeIf(String::isNotBlank)
         viewModel.currentPosition
             .map { posMs ->
@@ -1685,7 +1694,7 @@ fun PlayerScreen(
             val canvasVisible =
                 artworkAllowedOnNetwork && contentActive && !showVideoSurface &&
                     (
-                        (showLyricsStage && Settings.shared.lyricsStageMotionBackground) ||
+                        (showLyricsStage && shouldAllowLyricsStageMotionBackground() && Settings.shared.lyricsStageMotionBackground) ||
                             (!uiState.isLyricsVisible && isArtworkCover && renderAnimatedCover)
                     )
             DisposableEffect(viewModel, canvasVisible) {
@@ -1796,6 +1805,9 @@ fun PlayerScreen(
                                     washColors = gradientColors,
                                     artworkLuminance = stageArtworkLuminance,
                                     artworkCrossfade = artworkCrossfade,
+                                    incomingThumbnailUrl =
+                                        autoMixHandoff.incomingThumbnail.takeIf { showUnexpandedAutoMixHandoff },
+                                    incomingAlpha = if (showUnexpandedAutoMixHandoff) autoMixHandoffEase else 0f,
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             } else if (playerBackground == PlayerBackgroundStyle.BLURRED_ARTWORK &&
@@ -1987,7 +1999,10 @@ fun PlayerScreen(
                                     Settings.shared.lyricsStageMotionBackground,
                                     isLandscape,
                                 ) {
-                                    if (artworkAllowedOnNetwork && Settings.shared.lyricsStageMotionBackground) {
+                                    if (artworkAllowedOnNetwork &&
+                                        shouldAllowLyricsStageMotionBackground() &&
+                                        Settings.shared.lyricsStageMotionBackground
+                                    ) {
                                         canvasLayers.select(
                                             song = currentSong,
                                             platform = platform,
@@ -2709,28 +2724,73 @@ fun PlayerScreen(
                                                     label = "activeLyricsSpace",
                                                 )
                                                 val activeLyricsLine = @Composable { lineModifier: Modifier ->
-                                                    ActiveLyricsLine(
-                                                        viewModel = viewModel,
-                                                        lyrics = uiState.lyrics,
-                                                        songId = currentSong?.id,
-                                                        timingOffsetMs = uiState.lyricsOffsetMs,
-                                                        isPlaying = isPlaying,
-                                                        showLyrics = showActiveLyrics,
-                                                        textColor =
-                                                            if (usesFullscreenThumbnail || canvasMinimalUi) {
-                                                                Color.White
-                                                            } else {
-                                                                textBackgroundColor
-                                                            },
-                                                        isCasting = castState.isConnected,
-                                                        isBuffering = castState.isBuffering,
-                                                        hasBackground = usesFullscreenThumbnail || canvasMinimalUi,
-                                                        aboveArtwork = activeLyricsAboveArtwork,
-                                                        fillHeight = activeLyricsFillHeight,
-                                                        onVisibleChange = { activeLyricsVisible = it },
-                                                        onActiveHeightChanged = { activeLyricsHeight = it },
-                                                        modifier = lineModifier,
-                                                    )
+                                                    val inlineLyricsColor =
+                                                        if (usesFullscreenThumbnail || canvasMinimalUi) {
+                                                            Color.White
+                                                        } else {
+                                                            textBackgroundColor
+                                                        }
+                                                    val incomingLine =
+                                                        if (showUnexpandedAutoMixHandoff) {
+                                                            prefetchedNextLyrics
+                                                                ?.takeIf { it.songId == autoMixHandoff.incomingSongId }
+                                                                ?.entries
+                                                                ?.firstOrNull { it.text.isNotBlank() }
+                                                                ?.text
+                                                                ?: autoMixHandoff.incomingTitle
+                                                        } else {
+                                                            null
+                                                        }
+                                                    Box(modifier = lineModifier, contentAlignment = Alignment.Center) {
+                                                        ActiveLyricsLine(
+                                                            viewModel = viewModel,
+                                                            lyrics = uiState.lyrics,
+                                                            songId = currentSong?.id,
+                                                            timingOffsetMs = uiState.lyricsOffsetMs,
+                                                            isPlaying = isPlaying,
+                                                            showLyrics = showActiveLyrics,
+                                                            textColor = inlineLyricsColor,
+                                                            isCasting = castState.isConnected,
+                                                            isBuffering = castState.isBuffering,
+                                                            hasBackground = usesFullscreenThumbnail || canvasMinimalUi,
+                                                            aboveArtwork = activeLyricsAboveArtwork,
+                                                            fillHeight = activeLyricsFillHeight,
+                                                            onVisibleChange = { activeLyricsVisible = it },
+                                                            onActiveHeightChanged = { activeLyricsHeight = it },
+                                                            modifier =
+                                                                Modifier
+                                                                    .fillMaxWidth()
+                                                                    .graphicsLayer {
+                                                                        alpha =
+                                                                            if (showUnexpandedAutoMixHandoff && incomingLine != null) {
+                                                                                autoMixHandoff.outgoingAlpha
+                                                                            } else {
+                                                                                1f
+                                                                            }
+                                                                    },
+                                                        )
+                                                        if (showActiveLyrics &&
+                                                            showUnexpandedAutoMixHandoff &&
+                                                            !incomingLine.isNullOrBlank()
+                                                        ) {
+                                                            Text(
+                                                                text = incomingLine,
+                                                                style = MaterialTheme.typography.titleMedium,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                color = inlineLyricsColor.copy(alpha = 0.92f),
+                                                                textAlign = TextAlign.Center,
+                                                                maxLines = 2,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                                modifier =
+                                                                    Modifier
+                                                                        .fillMaxWidth()
+                                                                        .padding(horizontal = 12.dp)
+                                                                        .graphicsLayer {
+                                                                            alpha = autoMixHandoffEase
+                                                                        },
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                                 val placeActiveLyrics = @Composable {
                                                     if (activeLyricsFillHeight) {
@@ -2928,10 +2988,35 @@ fun PlayerScreen(
                                                                     nextUrl = crossfadeNextArtworkUrl,
                                                                     progress = artworkCrossfadeProgress,
                                                                     contentDescription = stringResource(Res.string.album_art),
-                                                                    modifier = Modifier.fillMaxSize(),
+                                                                    modifier =
+                                                                        Modifier
+                                                                            .fillMaxSize()
+                                                                            .graphicsLayer {
+                                                                                val s =
+                                                                                    if (showUnexpandedAutoMixHandoff) {
+                                                                                        1f - 0.025f * autoMixHandoffEase
+                                                                                    } else {
+                                                                                        1f
+                                                                                    }
+                                                                                scaleX = s
+                                                                                scaleY = s
+                                                                            },
                                                                     contentScale = ContentScale.Crop,
                                                                 )
-                                                                if (!uiState.isLyricsVisible) artworkOverlay(Modifier.fillMaxSize())
+                                                                if (!uiState.isLyricsVisible && !showUnexpandedAutoMixHandoff) {
+                                                                    artworkOverlay(Modifier.fillMaxSize())
+                                                                }
+                                                                AutoMixNextArtworkOverlay(
+                                                                    uiState = uiState,
+                                                                    modifier =
+                                                                        Modifier
+                                                                            .fillMaxSize()
+                                                                            .graphicsLayer {
+                                                                                val s = 0.96f + 0.04f * autoMixHandoffEase
+                                                                                scaleX = s
+                                                                                scaleY = s
+                                                                            },
+                                                                )
                                                             }
                                                         }
                                                     }
@@ -2976,18 +3061,26 @@ fun PlayerScreen(
                                         ) {
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 if (usesFullscreenThumbnail) {
-                                                    CrossfadeArtwork(
-                                                        animate = LocalPlayerContentActive.current,
-                                                        currentUrl = currentSong?.displayThumbnail,
-                                                        nextUrl = crossfadeNextArtworkUrl,
-                                                        progress = artworkCrossfadeProgress,
-                                                        contentDescription = stringResource(Res.string.small_album_art),
+                                                    Box(
                                                         modifier =
                                                             Modifier
                                                                 .size(48.dp)
                                                                 .clip(smallAlbumArtShape),
-                                                        contentScale = ContentScale.Crop,
-                                                    )
+                                                    ) {
+                                                        CrossfadeArtwork(
+                                                            animate = LocalPlayerContentActive.current,
+                                                            currentUrl = currentSong?.displayThumbnail,
+                                                            nextUrl = crossfadeNextArtworkUrl,
+                                                            progress = artworkCrossfadeProgress,
+                                                            contentDescription = stringResource(Res.string.small_album_art),
+                                                            modifier = Modifier.fillMaxSize(),
+                                                            contentScale = ContentScale.Crop,
+                                                        )
+                                                        AutoMixNextArtworkOverlay(
+                                                            uiState = uiState,
+                                                            modifier = Modifier.fillMaxSize(),
+                                                        )
+                                                    }
                                                 } else {
                                                     with(sharedTransitionScope) {
                                                         Box(
@@ -3016,7 +3109,13 @@ fun PlayerScreen(
                                                                 modifier = Modifier.fillMaxSize(),
                                                                 contentScale = ContentScale.Crop,
                                                             )
-                                                            if (uiState.isLyricsVisible) artworkOverlay(Modifier.fillMaxSize())
+                                                            if (uiState.isLyricsVisible && !showUnexpandedAutoMixHandoff) {
+                                                                artworkOverlay(Modifier.fillMaxSize())
+                                                            }
+                                                            AutoMixNextArtworkOverlay(
+                                                                uiState = uiState,
+                                                                modifier = Modifier.fillMaxSize(),
+                                                            )
                                                         }
                                                     }
                                                 }
@@ -3024,9 +3123,24 @@ fun PlayerScreen(
                                             }
                                         }
 
-                                        Column(
+                                        val portraitMetaSlidePx = with(LocalDensity.current) { 8.dp.toPx() }
+                                        val portraitArtistColor =
+                                            metadataColor.copy(
+                                                alpha =
+                                                    if ((currentArtworkContrast != null) ||
+                                                        (
+                                                            playerBackground == PlayerBackgroundStyle.LIQUID &&
+                                                                MaterialTheme.colorScheme.surface.luminance() >= 0.5f
+                                                        )
+                                                    ) {
+                                                        1f
+                                                    } else {
+                                                        0.7f
+                                                    },
+                                            )
+                                        Box(
                                             modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                            contentAlignment = Alignment.CenterStart,
                                         ) {
                                             val titleEffectsSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
                                             AnimatedContent(
@@ -3039,18 +3153,35 @@ fun PlayerScreen(
                                                 contentAlignment = Alignment.CenterStart,
                                                 label = "titleAnimation",
                                                 modifier =
-                                                    if (usesFullscreenThumbnail) {
-                                                        Modifier.onGloballyPositioned { coordinates ->
-                                                            playerRootCoordinates?.let { root ->
-                                                                // Exclude the sheet translation from the artwork crop bounds.
-                                                                songTitleTopPx = root.localPositionOf(coordinates, Offset.Zero).y
-                                                                fullscreenTextBounds =
-                                                                    root.localBoundingBoxOf(coordinates, clipBounds = false)
-                                                            }
-                                                        }
-                                                    } else {
-                                                        Modifier
-                                                    },
+                                                    Modifier
+                                                        .fillMaxWidth()
+                                                        .graphicsLayer {
+                                                            alpha =
+                                                                if (showUnexpandedAutoMixHandoff) {
+                                                                    autoMixHandoff.outgoingAlpha
+                                                                } else {
+                                                                    1f
+                                                                }
+                                                            translationY =
+                                                                if (showUnexpandedAutoMixHandoff) {
+                                                                    -portraitMetaSlidePx * autoMixHandoffEase
+                                                                } else {
+                                                                    0f
+                                                                }
+                                                        }.then(
+                                                            if (usesFullscreenThumbnail) {
+                                                                Modifier.onGloballyPositioned { coordinates ->
+                                                                    playerRootCoordinates?.let { root ->
+                                                                        // Exclude the sheet translation from the artwork crop bounds.
+                                                                        songTitleTopPx = root.localPositionOf(coordinates, Offset.Zero).y
+                                                                        fullscreenTextBounds =
+                                                                            root.localBoundingBoxOf(coordinates, clipBounds = false)
+                                                                    }
+                                                                }
+                                                            } else {
+                                                                Modifier
+                                                            },
+                                                        ),
                                             ) { displayedSong ->
                                                 Column(
                                                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -3104,20 +3235,7 @@ fun PlayerScreen(
                                                             } else {
                                                                 MaterialTheme.typography.titleMedium
                                                             },
-                                                        color =
-                                                            metadataColor.copy(
-                                                                alpha =
-                                                                    if ((currentArtworkContrast != null) ||
-                                                                        (
-                                                                            playerBackground == PlayerBackgroundStyle.LIQUID &&
-                                                                                MaterialTheme.colorScheme.surface.luminance() >= 0.5f
-                                                                        )
-                                                                    ) {
-                                                                        1f
-                                                                    } else {
-                                                                        0.7f
-                                                                    },
-                                                            ),
+                                                        color = portraitArtistColor,
                                                         modifier =
                                                             Modifier
                                                                 .then(
@@ -3134,6 +3252,48 @@ fun PlayerScreen(
                                                                     },
                                                                 ),
                                                     )
+                                                }
+                                            }
+                                            if (showUnexpandedAutoMixHandoff) {
+                                                Column(
+                                                    modifier =
+                                                        Modifier
+                                                            .fillMaxWidth()
+                                                            .graphicsLayer {
+                                                                alpha = autoMixHandoff.incomingAlpha
+                                                                translationY = portraitMetaSlidePx * (1f - autoMixHandoffEase)
+                                                            },
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                                ) {
+                                                    Text(
+                                                        text = autoMixHandoff.incomingTitle.orEmpty(),
+                                                        style =
+                                                            if (usesCanvasThumbnail) {
+                                                                MaterialTheme.typography.titleMedium
+                                                            } else {
+                                                                MaterialTheme.typography.titleLarge
+                                                            },
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = metadataColor,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    if (!autoMixHandoff.incomingArtists.isNullOrBlank()) {
+                                                        Text(
+                                                            text = autoMixHandoff.incomingArtists,
+                                                            style =
+                                                                if (usesCanvasThumbnail) {
+                                                                    MaterialTheme.typography.bodyMedium
+                                                                } else {
+                                                                    MaterialTheme.typography.titleMedium
+                                                                },
+                                                            color = portraitArtistColor,
+                                                            maxLines = 1,
+                                                            softWrap = false,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -3270,6 +3430,12 @@ fun PlayerScreen(
                                                 songId = currentSong?.id,
                                                 ink = applePortraitInk,
                                                 isAutoMixing = portraitIsAutoMixing,
+                                                onAutoMixClick =
+                                                    if (currentSong != null && Settings.shared.autoMixEnabled) {
+                                                        { showAutoMixEditor = true }
+                                                    } else {
+                                                        null
+                                                    },
                                             )
                                         }
                                     } else {
@@ -3976,6 +4142,12 @@ private fun SongItem.toTransitionSongUiModel(
 internal fun shouldAllowUnexpandedCanvasBackdrop(): Boolean = false
 
 /**
+ * Expanded lyrics stage always renders the warm blurred album-adaptive backdrop instead of an
+ * unblurred Apple Music animated album cover directly behind white scrolling lyrics.
+ */
+internal fun shouldAllowLyricsStageMotionBackground(): Boolean = false
+
+/**
  * Returns true when the unexpanded player should render the same gentle, warm album-adaptive room
  * as the expanded lyrics stage instead of a flat slab or animated Canvas/Apple Music backdrop.
  * Honors OLED Pure Black and falls back gracefully when artwork is missing.
@@ -3992,6 +4164,8 @@ internal fun WarmAlbumPlayerBackdrop(
     washColors: List<Color>,
     artworkLuminance: Float,
     artworkCrossfade: PlayerArtworkCrossfade = PlayerArtworkCrossfade(),
+    incomingThumbnailUrl: String? = null,
+    incomingAlpha: Float = 0f,
     modifier: Modifier = Modifier,
 ) {
     val targetPalette =
@@ -4019,6 +4193,20 @@ internal fun WarmAlbumPlayerBackdrop(
             BlurredArtworkBackground(
                 url = backgroundUrl,
                 modifier = Modifier.fillMaxSize(),
+                blurRadiusPx = blurPx,
+                scrimAlpha = 0f,
+                verticalBias = -0.08f,
+                crossfade = false,
+            )
+        }
+        val nextUrl = incomingThumbnailUrl?.takeIf { it.isNotBlank() && it != thumbnailUrl }
+        if (nextUrl != null && incomingAlpha > 0.004f) {
+            BlurredArtworkBackground(
+                url = nextUrl,
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = incomingAlpha.coerceIn(0f, 1f) },
                 blurRadiusPx = blurPx,
                 scrimAlpha = 0f,
                 verticalBias = -0.08f,

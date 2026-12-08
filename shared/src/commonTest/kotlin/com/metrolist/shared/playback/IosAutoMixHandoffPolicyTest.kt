@@ -76,6 +76,49 @@ class IosAutoMixHandoffPolicyTest {
                 isLocalOrPreview = false,
             ),
         )
+        // Paused remote AVPlayer stalling with empty range wakes Deck B once the buffer wait cap expires.
+        assertFalse(
+            shouldStartIncomingCrossfade(
+                positionMs = 173_500L,
+                triggerPositionMs = 172_000L,
+                durationMs = 180_000L,
+                fadeDurationMs = 8_000L,
+                bufferedAheadMs = 0L,
+                isLocalOrPreview = false,
+                waitElapsedMs = AUTOMIX_DEFAULT_MAX_BUFFER_WAIT_MS - 1L,
+            ),
+        )
+        assertTrue(
+            shouldStartIncomingCrossfade(
+                positionMs = 174_000L,
+                triggerPositionMs = 172_000L,
+                durationMs = 180_000L,
+                fadeDurationMs = 8_000L,
+                bufferedAheadMs = 0L,
+                isLocalOrPreview = false,
+                waitElapsedMs = AUTOMIX_DEFAULT_MAX_BUFFER_WAIT_MS,
+            ),
+        )
+    }
+
+    @Test
+    fun shouldWaitForPreCueSeekBoundsStalledSeekCallbacks() {
+        assertFalse(shouldWaitForPreCueSeek(isPreCueInFlight = false, preCueElapsedMs = 0L, remainingOutgoingMs = 10_000L))
+        assertTrue(
+            shouldWaitForPreCueSeek(
+                isPreCueInFlight = true,
+                preCueElapsedMs = AUTOMIX_DEFAULT_PRECUE_WAIT_CAP_MS - 1L,
+                remainingOutgoingMs = 10_000L,
+            ),
+        )
+        assertFalse(
+            shouldWaitForPreCueSeek(
+                isPreCueInFlight = true,
+                preCueElapsedMs = AUTOMIX_DEFAULT_PRECUE_WAIT_CAP_MS,
+                remainingOutgoingMs = 10_000L,
+            ),
+        )
+        assertFalse(shouldWaitForPreCueSeek(isPreCueInFlight = true, preCueElapsedMs = 200L, remainingOutgoingMs = 1_500L))
     }
 
     @Test

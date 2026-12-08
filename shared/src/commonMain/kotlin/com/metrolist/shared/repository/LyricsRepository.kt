@@ -39,6 +39,7 @@ import com.metrolist.shared.youtube.playback.PlaybackEventLog
 import com.metrolist.shared.youtube.playback.PlaybackNetworkStateStore
 import io.ktor.http.Url
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -47,7 +48,6 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
@@ -476,6 +476,8 @@ class LyricsRepository(
                     if (i !in candidateIndices) completed[i] = true
                 }
                 val primaryCount = minOf(AUTO_FETCH_PRIMARY_PARALLEL, candidateIndices.size)
+                val primaryIndices = candidateIndices.take(primaryCount).toSet()
+                val primaryExhausted = CompletableDeferred<Unit>()
                 // Single structured parent Job cancels every primary & staggered fallback worker cleanly
                 // without sharing a mutable job collection across Dispatchers.Default threads.
                 val fetchWorkersJob =
@@ -501,13 +503,13 @@ class LyricsRepository(
                         }
 
                         // Race top-priority providers immediately in parallel so fast providers (LrcLib,
-                        // lrc.red, BetterLyrics) appear within ~200ms instead of blocking up to 50s behind
-                        // a slow or stalled Lyprio request.
+                        // lrc.red, BetterLyrics, Unison) appear immediately instead of stalling behind
+                        // a slow Lyprio request.
                         for (k in 0 until primaryCount) {
                             launchProvider(candidateIndices[k])
                         }
                         if (primaryCount < candidateIndices.size) {
-                            delay(AUTO_FETCH_FALLBACK_STAGGER_MS)
+                            withTimeoutOrNull(AUTO_FETCH_FALLBACK_STAGGER_MS) { primaryExhausted.await() }
                             for (k in primaryCount until candidateIndices.size) {
                                 launchProvider(candidateIndices[k])
                             }
@@ -528,6 +530,7 @@ class LyricsRepository(
                         allHigherPriorityCompleted()
 
                 var received = 0
+                var primaryCompleted = 0
                 var firstUsableMark: TimeSource.Monotonic.ValueTimeMark? =
                     if (finalResult != null) TimeSource.Monotonic.markNow() else null
                 var firstSyncedMark: TimeSource.Monotonic.ValueTimeMark? =
@@ -569,9 +572,15 @@ class LyricsRepository(
                         val (idx, fetch) = nextPair
                         completed[idx] = true
                         received += 1
+                        if (idx in primaryIndices) {
+                            primaryCompleted += 1
+                        }
                         val hadResult = finalResult != null
                         val hadSynced = hadResult && bestTimingKind != LyricsTimingKind.UNSYNCED
                         acceptFetch(fetch, idx)
+                        if (primaryCompleted >= primaryCount && finalResult == null) {
+                            primaryExhausted.complete(Unit)
+                        }
                         if (!hadResult && finalResult != null) {
                             firstUsableMark = TimeSource.Monotonic.markNow()
                         }
@@ -1782,19 +1791,19 @@ class LyricsRepository(
         val LEGACY_AI_TRANSLATION_CACHE_VERSIONS = listOf("v2", "v3", "v4", "v5")
         const val SYNCED_TRANSLATION_PREFIX = "METROLIST_TRANSLATION_V2:"
         const val PROVIDER_TIMEOUT_MS = 10_000L
-        const val AUTO_FETCH_CONCURRENCY = 3
-        const val AUTO_FETCH_PRIMARY_PARALLEL = 3
-        const val AUTO_FETCH_FALLBACK_STAGGER_MS = 1_200L
-        const val AUTO_FETCH_SYNCED_UPGRADE_GRACE_MS = 1_800L
-        const val AUTO_FETCH_WORD_UPGRADE_GRACE_MS = 2_800L
-        const val AUTO_FETCH_UNSYNCED_UPGRADE_GRACE_MS = 4_000L
+        const val AUTO_FETCH_CONCURRENCY = 6
+        const val AUTO_FETCH_PRIMARY_PARALLEL = 5
+        const val AUTO_FETCH_FALLBACK_STAGGER_MS = 350L
+        const val AUTO_FETCH_SYNCED_UPGRADE_GRACE_MS = 1_000L
+        const val AUTO_FETCH_WORD_UPGRADE_GRACE_MS = 1_800L
+        const val AUTO_FETCH_UNSYNCED_UPGRADE_GRACE_MS = 2_200L
         const val PROVIDER_RESULTS_CONCURRENCY = 12
         const val NEGATIVE_CACHE_TTL_MS = 7 * 24 * 60 * 60_000L
     }
 }
 
-internal const val AUTO_LYRICS_PROVIDER_TIMEOUT_MS = 7_000L
-internal const val AUTO_LYPRIO_PROVIDER_TIMEOUT_MS = 12_000L
+internal const val AUTO_LYRICS_PROVIDER_TIMEOUT_MS = 5_500L
+internal const val AUTO_LYPRIO_PROVIDER_TIMEOUT_MS = 8_500L
 
 internal fun lyricsAutoFetchTimeoutMs(provider: LyricsProvider): Long =
     if (provider == LyricsProvider.LYPRIO) AUTO_LYPRIO_PROVIDER_TIMEOUT_MS else AUTO_LYRICS_PROVIDER_TIMEOUT_MS

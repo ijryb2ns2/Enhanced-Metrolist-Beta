@@ -591,7 +591,7 @@ class Settings(
     var lyricsProgressiveBlur by preference(LyricsProgressiveBlurKey, true)
     var hideTopPillBar by preference(HideTopPillBarKey, false)
     var lyricsStageEnabled by preference(LyricsStageEnabledKey, true)
-    var lyricsStageMotionBackground by preference(LyricsStageMotionBackgroundKey, true)
+    var lyricsStageMotionBackground by preference(LyricsStageMotionBackgroundKey, false)
     var lyricsStageStyle by preference(LyricsStageStyleKey, 2)
     var albumUnfoldEnter by preference(AlbumUnfoldEnterKey, false)
     var ambientGlowEnabled by preference(AmbientGlowEnabledKey, true)

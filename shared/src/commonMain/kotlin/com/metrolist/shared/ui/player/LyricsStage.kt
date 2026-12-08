@@ -7,6 +7,7 @@
 
 package com.metrolist.shared.ui.player
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -21,9 +22,12 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -1037,7 +1041,14 @@ internal fun LyricsStageScreen(
                                         nextUrl = crossfadeNextArtworkUrl,
                                         progress = artworkCrossfadeProgress,
                                         contentDescription = stringResource(Res.string.album_art),
-                                        modifier = Modifier.fillMaxSize(),
+                                        modifier =
+                                            Modifier
+                                                .fillMaxSize()
+                                                .graphicsLayer {
+                                                    val s = if (showPortraitHandoff) 1f - 0.025f * handoffEase else 1f
+                                                    scaleX = s
+                                                    scaleY = s
+                                                },
                                         contentScale = ContentScale.Crop,
                                     )
                                 } else {
@@ -1058,7 +1069,14 @@ internal fun LyricsStageScreen(
                                 }
                                 AutoMixNextArtworkOverlay(
                                     uiState = stageUiState,
-                                    modifier = Modifier.fillMaxSize(),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxSize()
+                                            .graphicsLayer {
+                                                val s = 0.96f + 0.04f * handoffEase
+                                                scaleX = s
+                                                scaleY = s
+                                            },
                                 )
                             }
                             Spacer(modifier = Modifier.width(12.dp))
@@ -1255,6 +1273,8 @@ internal fun LyricsStageScreen(
                                         textShadow = portraitShadow,
                                         isPlaying = isPlaying,
                                         centered = false,
+                                        fontSizeSp = if (isWidePortrait) 34f else 27f,
+                                        lineHeightSp = if (isWidePortrait) 42f else 34f,
                                         modifier =
                                             Modifier
                                                 .fillMaxSize()
@@ -1341,6 +1361,7 @@ internal fun LyricsStageScreen(
                                 songId = songId,
                                 ink = portraitText,
                                 isAutoMixing = isAutoMixing,
+                                onAutoMixClick = onShowAutoMixEditor?.takeIf { Settings.shared.autoMixEnabled },
                             )
                             if (canControlPlayback) {
                                 PlayerPrimaryControls(
@@ -1617,45 +1638,38 @@ internal fun LyricsStageScreen(
                                         color = splitText.copy(alpha = 0.8f),
                                     )
                                     Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                                        if (isAutoMixing) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                                modifier =
-                                                    Modifier
-                                                        .clip(RoundedCornerShape(6.dp))
-                                                        .background(splitText.copy(alpha = 0.22f))
-                                                        .padding(horizontal = 7.dp, vertical = 2.dp),
-                                            ) {
-                                                Icon(
-                                                    imageVector = MetrolistIcons.Outlined.AutoAwesome,
-                                                    contentDescription = null,
-                                                    tint = splitText.copy(alpha = 0.92f),
-                                                    modifier = Modifier.size(11.dp),
+                                        AnimatedContent(
+                                            targetState = isAutoMixing,
+                                            transitionSpec = {
+                                                (fadeIn(tween(240)) + scaleIn(tween(240), initialScale = 0.90f)) togetherWith
+                                                    (fadeOut(tween(180)) + scaleOut(tween(180), targetScale = 0.92f))
+                                            },
+                                            contentAlignment = Alignment.Center,
+                                            label = "splitMixBadge",
+                                        ) { mixing ->
+                                            if (mixing) {
+                                                AutoMixMixingCapsule(
+                                                    ink = splitText,
+                                                    onClick = onShowAutoMixEditor?.takeIf { Settings.shared.autoMixEnabled },
                                                 )
-                                                Text(
-                                                    text = stringResource(Res.string.mixing),
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    letterSpacing = 0.4.sp,
-                                                    color = splitText.copy(alpha = 0.92f),
-                                                )
-                                            }
-                                        } else if (Settings.shared.audioQuality == "HIGH") {
-                                            Box(
-                                                modifier =
-                                                    Modifier
-                                                        .clip(RoundedCornerShape(6.dp))
-                                                        .background(splitText.copy(alpha = 0.16f))
-                                                        .padding(horizontal = 7.dp, vertical = 2.dp),
-                                            ) {
-                                                Text(
-                                                    text = stringResource(Res.string.player_quality_lossless),
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    letterSpacing = 0.4.sp,
-                                                    color = splitText.copy(alpha = 0.8f),
-                                                )
+                                            } else if (Settings.shared.audioQuality == "HIGH") {
+                                                Box(
+                                                    modifier =
+                                                        Modifier
+                                                            .clip(RoundedCornerShape(6.dp))
+                                                            .background(splitText.copy(alpha = 0.16f))
+                                                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                                                ) {
+                                                    Text(
+                                                        text = stringResource(Res.string.player_quality_lossless),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        letterSpacing = 0.4.sp,
+                                                        color = splitText.copy(alpha = 0.8f),
+                                                    )
+                                                }
+                                            } else {
+                                                Spacer(modifier = Modifier.height(1.dp))
                                             }
                                         }
                                     }
@@ -2177,6 +2191,53 @@ private fun AppleMusicTranslateFloatingButton(
 }
 
 @Composable
+internal fun AutoMixMixingCapsule(
+    ink: Color,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+) {
+    val pulseTransition = rememberInfiniteTransition(label = "autoMixCapsulePulse")
+    val pulse by
+        pulseTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec =
+                infiniteRepeatable(
+                    animation = tween(durationMillis = 1_150, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+            label = "autoMixCapsuleGlow",
+        )
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        modifier =
+            modifier
+                .clip(CircleShape)
+                .background(ink.copy(alpha = 0.20f + 0.10f * pulse))
+                .border(0.75.dp, ink.copy(alpha = 0.34f + 0.18f * pulse), CircleShape)
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+                .padding(horizontal = 11.dp, vertical = 3.dp),
+    ) {
+        Icon(
+            imageVector = MetrolistIcons.Outlined.AutoAwesome,
+            contentDescription = null,
+            tint = ink.copy(alpha = 0.86f + 0.14f * pulse),
+            modifier = Modifier.size(12.dp),
+        )
+        Text(
+            text = stringResource(Res.string.mixing),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.35.sp,
+            color = ink.copy(alpha = 0.94f),
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+@Composable
 internal fun AppleMusicProgressDock(
     viewModel: PlayerViewModel,
     duration: Long,
@@ -2190,6 +2251,7 @@ internal fun AppleMusicProgressDock(
     isAutoMixing: Boolean,
     modifier: Modifier = Modifier,
     overridePositionMs: Long? = null,
+    onAutoMixClick: (() -> Unit)? = null,
 ) {
     val clampedPos = positionMs.coerceAtLeast(0L)
     Column(modifier = modifier.fillMaxWidth()) {
@@ -2216,45 +2278,38 @@ internal fun AppleMusicProgressDock(
                 color = ink.copy(alpha = 0.78f),
             )
             Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                if (isAutoMixing) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier =
-                            Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(ink.copy(alpha = 0.22f))
-                                .padding(horizontal = 9.dp, vertical = 2.dp),
-                    ) {
-                        Icon(
-                            imageVector = MetrolistIcons.Outlined.AutoAwesome,
-                            contentDescription = null,
-                            tint = ink.copy(alpha = 0.92f),
-                            modifier = Modifier.size(11.dp),
+                AnimatedContent(
+                    targetState = isAutoMixing,
+                    transitionSpec = {
+                        (fadeIn(tween(240)) + scaleIn(tween(240), initialScale = 0.90f)) togetherWith
+                            (fadeOut(tween(180)) + scaleOut(tween(180), targetScale = 0.92f))
+                    },
+                    contentAlignment = Alignment.Center,
+                    label = "appleMixBadge",
+                ) { mixing ->
+                    if (mixing) {
+                        AutoMixMixingCapsule(
+                            ink = ink,
+                            onClick = onAutoMixClick,
                         )
-                        Text(
-                            text = stringResource(Res.string.mixing),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 0.3.sp,
-                            color = ink.copy(alpha = 0.92f),
-                        )
-                    }
-                } else if (Settings.shared.audioQuality == "HIGH") {
-                    Box(
-                        modifier =
-                            Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(ink.copy(alpha = 0.16f))
-                                .padding(horizontal = 10.dp, vertical = 2.dp),
-                    ) {
-                        Text(
-                            text = stringResource(Res.string.player_quality_lossless),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 0.3.sp,
-                            color = ink.copy(alpha = 0.80f),
-                        )
+                    } else if (Settings.shared.audioQuality == "HIGH") {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(ink.copy(alpha = 0.16f))
+                                    .padding(horizontal = 10.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                text = stringResource(Res.string.player_quality_lossless),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.3.sp,
+                                color = ink.copy(alpha = 0.80f),
+                            )
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.height(1.dp))
                     }
                 }
             }
@@ -3735,6 +3790,8 @@ private fun StageIncomingLyricsPreview(
     isPlaying: Boolean,
     centered: Boolean,
     modifier: Modifier = Modifier,
+    fontSizeSp: Float = 30f,
+    lineHeightSp: Float = 38f,
 ) {
     val previewLines =
         remember(entries) {
@@ -3772,8 +3829,8 @@ private fun StageIncomingLyricsPreview(
                         style =
                             MaterialTheme.typography.headlineMedium.copy(
                                 fontWeight = FontWeight.Bold,
-                                fontSize = if (centered) 28.sp else 30.sp,
-                                lineHeight = if (centered) 35.sp else 38.sp,
+                                fontSize = if (centered) 28.sp else fontSizeSp.sp,
+                                lineHeight = if (centered) 35.sp else lineHeightSp.sp,
                                 shadow = textShadow,
                             ),
                         color = Color.White.copy(alpha = lineAlpha),

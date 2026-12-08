@@ -5,6 +5,17 @@
 
 package com.metrolist.shared.ui.player
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -202,8 +213,26 @@ internal fun PlayerProgressSlider(
         }
 
     Box(Modifier.fillMaxWidth()) {
-        // Painted under the track: the AutoMix zone shows where this song hands over to the next.
+        // Painted under the track: the AutoMix zone shows where this song hands over to the next,
+        // pulsing luminously while an actual (non-preview) AutoMix transition is active.
         val mixWindow = autoMixWindow
+        val mixGlowPulse =
+            if (isAutoMixTransitioning && !isLive && active) {
+                val pulseTransition = rememberInfiniteTransition(label = "sliderAutoMixPulse")
+                pulseTransition
+                    .animateFloat(
+                        initialValue = 0f,
+                        targetValue = 1f,
+                        animationSpec =
+                            infiniteRepeatable(
+                                animation = tween(durationMillis = 1_000, easing = FastOutSlowInEasing),
+                                repeatMode = RepeatMode.Reverse,
+                            ),
+                        label = "sliderAutoMixGlow",
+                    ).value
+            } else {
+                0f
+            }
         if (!isLive && mixWindow != null && duration > 0L) {
             val startFraction = (mixWindow.startMs.toFloat() / duration).coerceIn(0f, 1f)
             val endFraction = (mixWindow.endMs.toFloat() / duration).coerceIn(0f, 1f)
@@ -214,18 +243,35 @@ internal fun PlayerProgressSlider(
                     .drawWithContent {
                         drawContent()
                         if (endFraction > startFraction) {
-                            val zoneHeight = if (useAppleMusicStyle) 6.dp.toPx() else 5.dp.toPx()
+                            val baseHeight = if (useAppleMusicStyle) 6.dp.toPx() else 5.dp.toPx()
+                            val zoneHeight = if (isAutoMixTransitioning) baseHeight + 2.dp.toPx() else baseHeight
                             val left = size.width * startFraction
                             val right = size.width * endFraction
                             val top = (size.height - zoneHeight) / 2f
+                            val width = (right - left).coerceAtLeast(1f)
+                            if (isAutoMixTransitioning) {
+                                val haloPad = 3.dp.toPx()
+                                drawRoundRect(
+                                    color = zoneColor.copy(alpha = 0.20f + 0.16f * mixGlowPulse),
+                                    topLeft = Offset(left - haloPad * 0.5f, top - haloPad),
+                                    size = Size(width + haloPad, zoneHeight + haloPad * 2f),
+                                    cornerRadius = CornerRadius((zoneHeight + haloPad * 2f) / 2f, (zoneHeight + haloPad * 2f) / 2f),
+                                )
+                            }
+                            val zoneAlpha =
+                                if (isAutoMixTransitioning) {
+                                    0.58f + 0.26f * mixGlowPulse
+                                } else {
+                                    0.4f
+                                }
                             drawRoundRect(
-                                color = zoneColor.copy(alpha = 0.4f),
+                                color = zoneColor.copy(alpha = zoneAlpha),
                                 topLeft = Offset(left, top),
-                                size = Size((right - left).coerceAtLeast(1f), zoneHeight),
+                                size = Size(width, zoneHeight),
                                 cornerRadius = CornerRadius(zoneHeight / 2f, zoneHeight / 2f),
                             )
                             drawRect(
-                                color = zoneColor,
+                                color = zoneColor.copy(alpha = if (isAutoMixTransitioning) 1f else 0.9f),
                                 topLeft = Offset(left, top - 1.dp.toPx()),
                                 size = Size(2.dp.toPx(), zoneHeight + 2.dp.toPx()),
                             )
@@ -331,6 +377,15 @@ internal fun PlayerProgressSlider(
                     style = timerTextStyle,
                     color = textBackgroundColor.copy(alpha = 0.75f),
                 )
+                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    AnimatedVisibility(
+                        visible = isAutoMixTransitioning,
+                        enter = fadeIn(tween(240)) + scaleIn(tween(240), initialScale = 0.90f),
+                        exit = fadeOut(tween(180)) + scaleOut(tween(180), targetScale = 0.92f),
+                    ) {
+                        AutoMixMixingCapsule(ink = textBackgroundColor)
+                    }
+                }
                 Text(
                     text = durationText,
                     style = timerTextStyle,

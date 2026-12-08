@@ -437,6 +437,7 @@ class LyricsStageLogicTest {
     @Test
     fun warmAlbumPlayerBackdropAndRimEdgeGlowLift() {
         assertFalse(shouldAllowUnexpandedCanvasBackdrop())
+        assertFalse(shouldAllowLyricsStageMotionBackground())
         assertTrue(shouldUseWarmAlbumPlayerBackdrop(PlayerBackgroundStyle.SOLID, isPureBlackTheme = false, hasThumbnail = true))
         assertTrue(shouldUseWarmAlbumPlayerBackdrop(PlayerBackgroundStyle.LIQUID, isPureBlackTheme = false, hasThumbnail = true))
         assertTrue(shouldUseWarmAlbumPlayerBackdrop(PlayerBackgroundStyle.BLURRED_ARTWORK, isPureBlackTheme = false, hasThumbnail = true))

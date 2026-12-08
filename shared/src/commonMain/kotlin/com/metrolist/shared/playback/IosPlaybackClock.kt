@@ -30,6 +30,8 @@ internal fun nextIosPlaybackBoundaryMs(
 
 internal const val AUTOMIX_DEFAULT_PRE_CUE_LEAD_MS = 20_000L
 internal const val AUTOMIX_DEFAULT_MIN_START_BUFFER_MS = 3_500L
+internal const val AUTOMIX_DEFAULT_MAX_BUFFER_WAIT_MS = 2_000L
+internal const val AUTOMIX_DEFAULT_PRECUE_WAIT_CAP_MS = 2_000L
 internal const val AUTOMIX_DEFAULT_STALL_GRACE_MS = 1_800L
 internal const val AUTOMIX_DEFAULT_FORCED_START_REMAINING_MS = 2_500L
 internal const val AUTOMIX_LOOKAHEAD_WARM_DELAY_MS = 3_500L
@@ -39,7 +41,7 @@ internal const val AUTO_AUDIO_SWITCH_PARALLEL_DELAY_MS = 350L
 internal const val IOS_MV_PREWARM_SETTLE_DELAY_MS = 2_500L
 internal const val IOS_LOCAL_ANALYSIS_DEFER_MS = 1_200L
 internal const val IOS_PENDING_SEEK_TIMEOUT_MS = 2_500L
-private const val AUTOMIX_RANGE_START_TOLERANCE_MS = 250L
+private const val AUTOMIX_RANGE_START_TOLERANCE_MS = 500L
 internal const val AUTOMIX_PRE_RESOLVE_MIN_POS_MS = 1_500L
 private const val AUTOMIX_PRE_RESOLVE_TAIL_MS = 45_000L
 private const val CROSSFADE_PRE_RESOLVE_MIN_POS_MS = 3_000L
@@ -158,16 +160,25 @@ internal fun shouldStartIncomingCrossfade(
     minBufferedAheadMs: Long = AUTOMIX_DEFAULT_MIN_START_BUFFER_MS,
     isLocalOrPreview: Boolean = false,
     forcedFallbackRemainingMs: Long = AUTOMIX_DEFAULT_FORCED_START_REMAINING_MS,
+    waitElapsedMs: Long = 0L,
+    maxBufferWaitMs: Long = AUTOMIX_DEFAULT_MAX_BUFFER_WAIT_MS,
 ): Boolean {
     if (fadeDurationMs <= 0L || positionMs <= 0L || positionMs < triggerPositionMs || positionMs >= durationMs) {
         return false
     }
-    if (isLocalOrPreview || bufferedAheadMs >= minBufferedAheadMs) {
+    if (isLocalOrPreview || bufferedAheadMs >= minBufferedAheadMs || waitElapsedMs >= maxBufferWaitMs) {
         return true
     }
     val remainingMs = durationMs - positionMs
     return remainingMs <= minOf(fadeDurationMs, forcedFallbackRemainingMs)
 }
+
+internal fun shouldWaitForPreCueSeek(
+    isPreCueInFlight: Boolean,
+    preCueElapsedMs: Long,
+    remainingOutgoingMs: Long,
+    maxPreCueWaitMs: Long = AUTOMIX_DEFAULT_PRECUE_WAIT_CAP_MS,
+): Boolean = isPreCueInFlight && remainingOutgoingMs > 1_500L && preCueElapsedMs < maxPreCueWaitMs
 
 internal fun shouldAbortStalledCrossfade(
     stallElapsedMs: Long,
