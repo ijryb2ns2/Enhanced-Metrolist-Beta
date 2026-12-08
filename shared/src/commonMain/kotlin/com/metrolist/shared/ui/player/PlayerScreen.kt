@@ -1146,10 +1146,16 @@ fun PlayerScreen(
             Settings.shared.isCanvasEnabled &&
             currentCanvasLayer != null &&
             currentCanvasLayer.source != CanvasContentSource.APPLE_MUSIC
-    val isArtworkCover = currentCanvasLayer?.source == CanvasContentSource.APPLE_MUSIC
+    val isArtworkCover =
+        shouldAllowPlayerArtworkAnimatedCover() &&
+            currentCanvasLayer?.source == CanvasContentSource.APPLE_MUSIC
     val renderAnimatedCover = artworkAllowedOnNetwork && canvasLayers.shouldRender(currentCanvasLayer, playerContentState)
     val artworkOverlayContent by rememberUpdatedState<@Composable (Modifier) -> Unit> { artworkModifier ->
-        if (renderAnimatedCover && isArtworkCover && (!isTv || !uiState.isLyricsVisible)) {
+        if (shouldAllowPlayerArtworkAnimatedCover() &&
+            renderAnimatedCover &&
+            isArtworkCover &&
+            (!isTv || !uiState.isLyricsVisible)
+        ) {
             canvasLayers.Render(
                 current = currentCanvasLayer,
                 playing = isPlaying && !uiState.isLyricsVisible,
@@ -4146,6 +4152,13 @@ internal fun shouldAllowUnexpandedCanvasBackdrop(): Boolean = false
  * unblurred Apple Music animated album cover directly behind white scrolling lyrics.
  */
 internal fun shouldAllowLyricsStageMotionBackground(): Boolean = false
+
+/**
+ * Keeps Apple Music animated album covers on the system lock screen (MPNowPlayingInfoCenter)
+ * instead of mounting a native video overlay over in-app player artwork cards, where an iOS
+ * UIKitView would sit above AutoMix cover crossfades on iPhone and iPad.
+ */
+internal fun shouldAllowPlayerArtworkAnimatedCover(): Boolean = false
 
 /**
  * Returns true when the unexpanded player should render the same gentle, warm album-adaptive room
