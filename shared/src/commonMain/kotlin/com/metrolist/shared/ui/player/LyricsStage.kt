@@ -924,10 +924,11 @@ internal fun LyricsStageScreen(
                 val hairlinePosition by viewModel.currentPosition.collectWhilePlayerActive()
                 val hairlineFraction = if (duration > 0) (hairlinePosition.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
                 val hairlineTrack = Color.White.copy(alpha = 0.16f)
+                val hairlineFill = Color.White.copy(alpha = 0.85f)
                 Canvas(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp)) {
                     val y = size.height / 2f
                     drawLine(hairlineTrack, Offset(0f, y), Offset(size.width, y), strokeWidth = size.height)
-                    drawLine(accent, Offset(0f, y), Offset(size.width * hairlineFraction, y), strokeWidth = size.height)
+                    drawLine(hairlineFill, Offset(0f, y), Offset(size.width * hairlineFraction, y), strokeWidth = size.height)
                 }
             }
 

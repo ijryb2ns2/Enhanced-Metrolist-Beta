@@ -1063,6 +1063,8 @@ fun PlayerScreen(
     val isAppleMobile = appDeviceType.isAppleMobile
     val isIpad = appDeviceType == AppDeviceType.IPAD
     val isInPipMode = LocalIsInPipMode.current
+    // The stage is the only lyrics experience now; unsynced lyrics render in caption mode.
+    val showLyricsStage = lyricsStageRequested && !showVideoTheater && !isInPipMode
 
     LaunchedEffect(bottomSheetState.isCollapsed, bottomSheetState.isDismissed, isInPipMode) {
         if ((bottomSheetState.isCollapsed || bottomSheetState.isDismissed || isInPipMode) && uiState.isFullscreen) {
@@ -1446,6 +1448,12 @@ fun PlayerScreen(
                 }
             }
 
+            LaunchedEffect(showLyricsStage) {
+                if (showLyricsStage && !queueSheetState.isCollapsed) {
+                    queueSheetState.collapseSoft()
+                }
+            }
+
             val queueSession = rememberQueueSession(viewModel)
             val queueFocusRequester = remember { FocusRequester() }
             val queueFocusModifier = if (isTv) Modifier.focusRequester(queueFocusRequester).focusGroup() else Modifier
@@ -1462,13 +1470,14 @@ fun PlayerScreen(
                     restorePlayerFocusAfterQueue = false
                 }
             }
-            val queueOpen by remember(queueSheetState, useLandscapeLayout) {
-                derivedStateOf { !useLandscapeLayout && queueSheetState.progress > 0f }
+            val queueOpen by remember(queueSheetState, useLandscapeLayout, showLyricsStage) {
+                derivedStateOf { !useLandscapeLayout && !showLyricsStage && queueSheetState.progress > 0f }
             }
-            val queueHandlesBack by remember(queueSheetState, useLandscapeLayout) {
-                derivedStateOf { !useLandscapeLayout && queueSheetState.progress > 0.2f }
+            val queueHandlesBack by remember(queueSheetState, useLandscapeLayout, showLyricsStage) {
+                derivedStateOf { !useLandscapeLayout && !showLyricsStage && queueSheetState.progress > 0.2f }
             }
-            val landscapeQueueVisible = useLandscapeLayout && !queueSheetState.isCollapsed && !queueSheetState.isDismissed
+            val landscapeQueueVisible =
+                useLandscapeLayout && !showLyricsStage && !queueSheetState.isCollapsed && !queueSheetState.isDismissed
             // Keep the expanded lyrics stage open while a track reloads/retries or when lyrics are
             // unavailable so the user can wait or retry in place instead of being ejected back to
             // the collapsed player view.
@@ -1616,7 +1625,7 @@ fun PlayerScreen(
             val queuePanelWidth = minOf(480.dp, screenWidth / 2)
             val queuePanelSlidePx = with(LocalDensity.current) { queuePanelWidth.toPx() } / 2f
             val queueSlideDirection = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
-            val queueCoversPlayer = !useLandscapeLayout && queueSheetState.isSettledExpanded
+            val queueCoversPlayer = !useLandscapeLayout && !showLyricsStage && queueSheetState.isSettledExpanded
             val contentActive = playerContentState.isActive && !queueCoversPlayer
             val isPlayerLoading =
                 isPlaybackLoading || (!useLandscapeLayout && playerActionsAtBottom && isVideoModeResolving)
@@ -1923,8 +1932,6 @@ fun PlayerScreen(
                                     ?.average()
                                     ?.toFloat() ?: 0.08f
                             }
-                        // The stage is the only lyrics experience now; unsynced lyrics render in caption mode.
-                        val showLyricsStage = lyricsStageRequested && !showVideoTheater && !isInPipMode
                         if (showLyricsStage) {
                             val stageCanvasLayer =
                                 remember(
@@ -3271,7 +3278,7 @@ fun PlayerScreen(
                         }
                     }
 
-                    if (!useLandscapeLayout) {
+                    if (!useLandscapeLayout && !showLyricsStage) {
                         playerControlsTransition.AnimatedVisibility(
                             visible = { (_, minimalUi) -> !minimalUi && !lyricsFullscreen },
                             enter =
@@ -3484,7 +3491,7 @@ fun PlayerScreen(
                         )
                     }
 
-                    if (useLandscapeLayout) {
+                    if (useLandscapeLayout && !showLyricsStage) {
                         Box(
                             Modifier
                                 .align(Alignment.CenterEnd)
