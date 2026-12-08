@@ -98,7 +98,7 @@ class IosAutoMixHandoffPolicyTest {
     }
 
     @Test
-    fun shouldStartPreResolvingNextTrackStartsImmediatelyForAutoMix() {
+    fun shouldStartPreResolvingNextTrackDefersAutoMixUntilUnbufferedAndSettled() {
         assertFalse(
             shouldStartPreResolvingNextTrack(
                 positionMs = 0L,
@@ -115,12 +115,54 @@ class IosAutoMixHandoffPolicyTest {
                 crossfadeEnabled = false,
             ),
         )
-        assertTrue(
+        assertFalse(
             shouldStartPreResolvingNextTrack(
                 positionMs = 0L,
                 durationMs = 180_000L,
                 autoMixEnabled = true,
                 crossfadeEnabled = false,
+            ),
+        )
+        assertFalse(
+            shouldStartPreResolvingNextTrack(
+                positionMs = AUTOMIX_PRE_RESOLVE_MIN_POS_MS - 1L,
+                durationMs = 180_000L,
+                autoMixEnabled = true,
+                crossfadeEnabled = false,
+            ),
+        )
+        assertFalse(
+            shouldStartPreResolvingNextTrack(
+                positionMs = AUTOMIX_PRE_RESOLVE_MIN_POS_MS,
+                durationMs = 180_000L,
+                autoMixEnabled = true,
+                crossfadeEnabled = false,
+                isBuffering = true,
+            ),
+        )
+        assertTrue(
+            shouldStartPreResolvingNextTrack(
+                positionMs = AUTOMIX_PRE_RESOLVE_MIN_POS_MS,
+                durationMs = 180_000L,
+                autoMixEnabled = true,
+                crossfadeEnabled = false,
+            ),
+        )
+        assertTrue(
+            shouldStartPreResolvingNextTrack(
+                positionMs = 0L,
+                durationMs = 40_000L,
+                autoMixEnabled = true,
+                crossfadeEnabled = false,
+            ),
+        )
+        assertFalse(
+            shouldStartPreResolvingNextTrack(
+                positionMs = 0L,
+                durationMs = 40_000L,
+                autoMixEnabled = true,
+                crossfadeEnabled = false,
+                isBuffering = true,
             ),
         )
         assertFalse(

@@ -956,6 +956,7 @@ internal class IosPlaybackController(
         val durationMs: Long,
         val queue: List<SongItem>,
         val currentIndex: Int,
+        val isBuffering: Boolean = false,
     )
 
     private data class PreResolvePolicySnapshot(
@@ -1133,7 +1134,7 @@ internal class IosPlaybackController(
                 if (songId != observedSongId) {
                     observedSongId = songId
                     if (songId == deferredVideoModeSongId || songId == videoModeSongId) {
-                        if (song != null) startMusicVideoPrewarm(song)
+                        if (song != null) startMusicVideoPrewarm(song, immediate = true)
                         return@collect
                     }
                     deferredVideoModeSongId = null
@@ -1439,7 +1440,7 @@ internal class IosPlaybackController(
         }
         scope.launch {
             var preResolveInstance: Long? = null
-            val playbackSignals =
+            val basePlaybackSignals =
                 combine(
                     player.playbackInstance,
                     player.currentPosition,
@@ -1448,6 +1449,10 @@ internal class IosPlaybackController(
                     player.currentMediaItemIndex,
                 ) { instance, pos, dur, queue, currentIndex ->
                     PreResolvePlaybackSnapshot(instance?.first, pos, dur, queue, currentIndex)
+                }
+            val playbackSignals =
+                combine(basePlaybackSignals, player.isWaitingToPlay) { snapshot, waiting ->
+                    snapshot.copy(isBuffering = waiting)
                 }
             val policySignals =
                 combine(
@@ -1534,6 +1539,7 @@ internal class IosPlaybackController(
                         durationMs = dur,
                         autoMixEnabled = autoMixEnabled,
                         crossfadeEnabled = crossfadeEnabled,
+                        isBuffering = playback.isBuffering,
                     )
                 if (!shouldPreResolve || eligibleNextSong == null) return@collect
 
@@ -3097,18 +3103,32 @@ internal class IosPlaybackController(
         )
     }
 
-    private fun startMusicVideoPrewarm(song: SongItem) {
+    private fun startMusicVideoPrewarm(
+        song: SongItem,
+        immediate: Boolean = false,
+    ) {
         if (!Settings.shared.musicVideoPlaybackEnabled || guestLocked) return
         if (song.isLocal || song.isUploaded || song.id.startsWith("local_")) return
         if (prewarmedVideoIfFresh(song.id) != null) return
-        if (videoPrewarmSongId == song.id && videoPrewarmJob?.isActive == true) return
+        if (videoPrewarmSongId == song.id && videoPrewarmJob?.isActive == true && (!immediate || videoPrewarmDeferred != null)) return
         videoPrewarmJob?.cancel()
         videoPrewarmDeferred?.cancel()
+        videoPrewarmDeferred = null
         videoPrewarmSongId = song.id
-        val deferred = CompletableDeferred<PrewarmedMusicVideo?>()
-        videoPrewarmDeferred = deferred
         videoPrewarmJob =
             scope.launch {
+                if (!immediate) {
+                    // Let the primary audio stream settle first so speculative MV extraction and
+                    // muted video AVPlayer buffering don't compete with initial audio playback.
+                    delay(IOS_MV_PREWARM_SETTLE_DELAY_MS)
+                    if (player.currentSong.value?.id != song.id) return@launch
+                    if (player.isWaitingToPlay.value) {
+                        withTimeoutOrNull(4_000L) { player.isWaitingToPlay.first { !it } }
+                        if (player.currentSong.value?.id != song.id) return@launch
+                    }
+                }
+                val deferred = CompletableDeferred<PrewarmedMusicVideo?>()
+                videoPrewarmDeferred = deferred
                 try {
                     val bundle = resolveMusicVideoBundle(song)
                     if (player.currentSong.value?.id == song.id && bundle != null) {
@@ -3608,6 +3628,12 @@ internal class IosPlaybackController(
         videoFallbackSongId = song.id
         isVideoResolving.value = true
         val inFlightPrewarm = videoPrewarmDeferred?.takeIf { videoPrewarmSongId == song.id && !it.isCancelled }
+        if (cached == null && inFlightPrewarm == null && videoPrewarmSongId == song.id) {
+            // Cancel a sleeping prewarm so an explicit switch to video mode resolves immediately without duplicating work.
+            videoPrewarmJob?.cancel()
+            videoPrewarmJob = null
+            videoPrewarmSongId = null
+        }
         videoModeJob =
             scope.launch {
                 try {
@@ -4682,19 +4708,9 @@ internal class IosPlaybackController(
                             }
                     }
                     var activeSong = song
-                    val swappedSong =
-                        resolvePreferredAudioTrack(
-                            song,
-                            startPositionMs = startPositionMs ?: resumePosition.takeIf { it > 0L },
-                        )
-                    currentCoroutineContext().ensureActive()
-                    if (generation != requestGeneration) return@launch
-                    if (swappedSong.id != song.id &&
-                        !isVideoModeActive.value &&
-                        deferredVideoModeSongId != song.id &&
-                        videoModeSongId != song.id
-                    ) {
-                        activeSong = swappedSong
+
+                    fun promoteSwappedSong(target: SongItem) {
+                        activeSong = target
                         audioRecovery.select(activeSong.id)
                         pendingPlayback.value =
                             pendingPlayback.value?.takeIf { it.generation == generation }?.let { pending ->
@@ -4706,12 +4722,103 @@ internal class IosPlaybackController(
                                 pending.copy(song = activeSong, queueSnapshot = updatedQueue.snapshot())
                             }
                     }
+
+                    val effectiveStartPositionMs = startPositionMs ?: resumePosition.takeIf { it > 0L }
+                    val canReusePrepared =
+                        failedCachedVideoId != song.id &&
+                            !refreshExpiredUrl &&
+                            audioRecovery.excludedProfiles(song.id).isEmpty()
+                    val preparedResource =
+                        if (canReusePrepared) player.preparedPlaybackResource(song.id) else null
                     var resource =
-                        resolveAudioResource(
-                            activeSong,
-                            skipCachedAudio = failedCachedVideoId == activeSong.id,
-                            refresh = refreshExpiredUrl,
-                        )
+                        if (preparedResource != null) {
+                            preparedResource
+                        } else {
+                            val canAutoSwitch =
+                                shouldAutoSwitchVideoToAudio(
+                                    song = song,
+                                    preferAudioOverVideo = Settings.shared.preferAudioOverVideoTrack,
+                                    isVideoModeActive = isVideoModeActive.value,
+                                    isVideoModeTarget = deferredVideoModeSongId == song.id || videoModeSongId == song.id,
+                                    guestLocked = guestLocked,
+                                    inListenTogether = inListenTogether,
+                                    isRemoteFollowing =
+                                        deviceConnectRemote?.isFollowing == true ||
+                                            externalControllerPlayback.value != null,
+                                    startPositionMs = effectiveStartPositionMs,
+                                )
+                            if (!canAutoSwitch) {
+                                resolveAudioResource(
+                                    activeSong,
+                                    skipCachedAudio = failedCachedVideoId == activeSong.id,
+                                    refresh = refreshExpiredUrl,
+                                )
+                            } else {
+                                coroutineScope {
+                                    val swapDeferred =
+                                        async {
+                                            resolvePreferredAudioTrack(
+                                                song,
+                                                startPositionMs = effectiveStartPositionMs,
+                                            )
+                                        }
+                                    val quickSwap =
+                                        withTimeoutOrNull(AUTO_AUDIO_SWITCH_PARALLEL_DELAY_MS) {
+                                            swapDeferred.await()
+                                        }
+                                    if (quickSwap != null) {
+                                        currentCoroutineContext().ensureActive()
+                                        if (generation != requestGeneration) throw CancellationException("Superseded playback request")
+                                        if (quickSwap.id != song.id &&
+                                            !isVideoModeActive.value &&
+                                            deferredVideoModeSongId != song.id &&
+                                            videoModeSongId != song.id
+                                        ) {
+                                            promoteSwappedSong(quickSwap)
+                                        }
+                                        resolveAudioResource(
+                                            activeSong,
+                                            skipCachedAudio = failedCachedVideoId == activeSong.id,
+                                            refresh = refreshExpiredUrl,
+                                        )
+                                    } else {
+                                        // Start resolving the original track in parallel once counterpart lookup
+                                        // exceeds a short head start, avoiding a serial up-to-2.5s stall on videos
+                                        // without an official audio counterpart.
+                                        val originalResourceDeferred =
+                                            async {
+                                                runCatching {
+                                                    resolveAudioResource(
+                                                        song,
+                                                        skipCachedAudio = failedCachedVideoId == song.id,
+                                                        refresh = refreshExpiredUrl,
+                                                    )
+                                                }.onFailure { error ->
+                                                    if (error is CancellationException) throw error
+                                                }
+                                            }
+                                        val swappedSong = swapDeferred.await()
+                                        currentCoroutineContext().ensureActive()
+                                        if (generation != requestGeneration) throw CancellationException("Superseded playback request")
+                                        if (swappedSong.id != song.id &&
+                                            !isVideoModeActive.value &&
+                                            deferredVideoModeSongId != song.id &&
+                                            videoModeSongId != song.id
+                                        ) {
+                                            originalResourceDeferred.cancel()
+                                            promoteSwappedSong(swappedSong)
+                                            resolveAudioResource(
+                                                activeSong,
+                                                skipCachedAudio = failedCachedVideoId == activeSong.id,
+                                                refresh = refreshExpiredUrl,
+                                            )
+                                        } else {
+                                            originalResourceDeferred.await().getOrThrow()
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     currentCoroutineContext().ensureActive()
                     if (generation != requestGeneration) return@launch
                     if (activeSong.isPodcast && activeSong.duration == null &&

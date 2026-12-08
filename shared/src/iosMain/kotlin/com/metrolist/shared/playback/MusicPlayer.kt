@@ -250,6 +250,9 @@ class MusicPlayer internal constructor(
     internal val playbackOverlapEvents: SharedFlow<IosPlaybackOverlapEvent> = crossfadeReportingEvents.asSharedFlow()
     private val completedPlaybackInstanceEvents = MutableSharedFlow<Long>(extraBufferCapacity = 8)
     internal val completedPlaybackInstances: SharedFlow<Long> = completedPlaybackInstanceEvents.asSharedFlow()
+    private var primaryTapTimeoutJob: Job? = null
+    private var currentAutoMixAnalysisJob: Job? = null
+    private var preparedAutoMixAnalysisJob: Job? = null
     private var silenceAnalysisJob: Job? = null
     private var silenceMapSongId: String? = null
     private var silenceMapPlaybackInstanceId: Long? = null
@@ -963,6 +966,8 @@ class MusicPlayer internal constructor(
 
         if (!preservePlaybackInstance) {
             clearAutoMixPreviewState()
+            currentAutoMixAnalysisJob?.cancel()
+            currentAutoMixAnalysisJob = null
             silenceAnalysisJob?.cancel()
             silenceAnalysisJob = null
             silenceMapSongId = null
@@ -1088,6 +1093,8 @@ class MusicPlayer internal constructor(
         activeAutoMixPlan = null
         activePitchAvailability.value = reusablePrepared?.pitchAvailability ?: MutableStateFlow(canUseIosAudioProcessingTap(resource, url))
         audioProcessingReady = reusablePrepared?.audioProcessingReady ?: !canUseIosAudioProcessingTap(resource, url)
+        primaryTapTimeoutJob?.cancel()
+        primaryTapTimeoutJob = null
         if (reusablePrepared == null && !audioProcessingReady) {
             installIosAudioProcessingTap(
                 scope,
@@ -1102,6 +1109,8 @@ class MusicPlayer internal constructor(
                 scope.launch(Dispatchers.Main.immediate) {
                     // currentItem may return a different Kotlin wrapper, so compare the native items.
                     if (player.currentItem != playerItem) return@launch
+                    primaryTapTimeoutJob?.cancel()
+                    primaryTapTimeoutJob = null
                     audioTapInstalled = installed
                     audioProcessingReady = true
                     applyPlaybackVolume()
@@ -1112,6 +1121,19 @@ class MusicPlayer internal constructor(
                     }
                 }
             }
+            primaryTapTimeoutJob =
+                scope.launch {
+                    delay(AUTOMIX_PRIMARY_TAP_TIMEOUT_MS)
+                    if (player.currentItem != playerItem || audioProcessingReady) return@launch
+                    Logger.w("MusicPlayer", "Primary audio tap install timed out; resuming playback without waiting id=${song.id}")
+                    audioProcessingReady = true
+                    applyPlaybackVolume()
+                    if (wantsPlayback && !isResourceReloadSeekPending) {
+                        configureAudioSession()
+                        player.play()
+                        if (_playbackSpeed.value != 1f) player.rate = _playbackSpeed.value
+                    }
+                }
         }
         observePlayerItem(playerItem)
         resource?.let {
@@ -1707,7 +1729,7 @@ class MusicPlayer internal constructor(
                 if (preparedPlayback === prepared && crossfadeReportingActiveFlow.value) sampleChanges.trySend(Unit)
             }
         sampleChanges.trySend(Unit)
-        startAutoMixAnalysisIfLocal(song, resource)
+        startAutoMixAnalysisIfLocal(song, resource, isPrepared = true)
         if (!prepared.audioProcessingReady) {
             var tapCallbackDelivered = false
             prepared.tapTimeoutJob =
@@ -1829,7 +1851,14 @@ class MusicPlayer internal constructor(
         sampleChanges.trySend(Unit)
     }
 
+    internal fun preparedPlaybackResource(songId: String): PlaybackResource? =
+        preparedPlayback
+            ?.takeIf { it.song.id == songId && it.item.status != AVPlayerItemStatusFailed }
+            ?.resource
+
     private fun cancelPreparedPlayback() {
+        preparedAutoMixAnalysisJob?.cancel()
+        preparedAutoMixAnalysisJob = null
         preparedPlayback?.let { prepared ->
             prepared.closeObservations()
             cancelCrossfadeReporting(prepared)
@@ -2790,22 +2819,46 @@ class MusicPlayer internal constructor(
     private fun startAutoMixAnalysisIfLocal(
         song: SongItem,
         resource: PlaybackResource,
+        isPrepared: Boolean = false,
     ) {
+        if (isPrepared) {
+            preparedAutoMixAnalysisJob?.cancel()
+            preparedAutoMixAnalysisJob = null
+        } else {
+            currentAutoMixAnalysisJob?.cancel()
+            currentAutoMixAnalysisJob = null
+        }
         if (!Settings.shared.autoMixEnabled) return
         if (!resource.url.startsWith("file:", ignoreCase = true)) return
         val durationMs = (song.duration ?: resource.durationSeconds ?: 180L) * 1000L
-        scope.launch {
-            val analyzed = runCatching { analyzeLocalAudioForAutoMix(song.id, resource.url, durationMs) }.getOrNull()
-            if (analyzed != null &&
-                (
-                    _currentSong.value?.id == song.id ||
-                        preparedPlayback?.song?.id == song.id ||
-                        upcomingAutoMixCandidate?.id == song.id
-                )
-            ) {
-                invalidateAutoMixPlanCache()
-                sampleChanges.trySend(Unit)
+        val job =
+            scope.launch {
+                // Defer full-track local AVAssetReader PCM/FFT decode briefly so rapid skips don't
+                // stack heavy background decodes against initial audio startup & UI frame rendering.
+                delay(IOS_LOCAL_ANALYSIS_DEFER_MS)
+                val stillRelevant =
+                    if (isPrepared) {
+                        preparedPlayback?.song?.id == song.id || _currentSong.value?.id == song.id
+                    } else {
+                        _currentSong.value?.id == song.id
+                    }
+                if (!stillRelevant) return@launch
+                val analyzed = runCatching { analyzeLocalAudioForAutoMix(song.id, resource.url, durationMs) }.getOrNull()
+                if (analyzed != null &&
+                    (
+                        _currentSong.value?.id == song.id ||
+                            preparedPlayback?.song?.id == song.id ||
+                            upcomingAutoMixCandidate?.id == song.id
+                    )
+                ) {
+                    invalidateAutoMixPlanCache()
+                    sampleChanges.trySend(Unit)
+                }
             }
+        if (isPrepared) {
+            preparedAutoMixAnalysisJob = job
+        } else {
+            currentAutoMixAnalysisJob = job
         }
     }
 
@@ -2826,6 +2879,15 @@ class MusicPlayer internal constructor(
         lastSilenceSkipEndMs = 0L
         silenceAnalysisJob =
             scope.launch {
+                delay(IOS_LOCAL_ANALYSIS_DEFER_MS)
+                if (playbackInstanceIdForCurrentPlayer(
+                        playbackInstanceId,
+                        crossfadeOutgoingInstance?.first,
+                    ) != analysisPlaybackInstanceId ||
+                    _currentSong.value?.id != song.id
+                ) {
+                    return@launch
+                }
                 val intervals = analyzeIosSilenceMap(resource.url)
                 if (playbackInstanceIdForCurrentPlayer(
                         playbackInstanceId,
@@ -3000,6 +3062,8 @@ class MusicPlayer internal constructor(
         cancelPreparedPlayback()
         upcomingAutoMixCandidate = null
         _autoMixWindow.value = null
+        currentAutoMixAnalysisJob?.cancel()
+        currentAutoMixAnalysisJob = null
         silenceAnalysisJob?.cancel()
         silenceAnalysisJob = null
         resourceReloadGeneration++
@@ -3725,6 +3789,8 @@ class MusicPlayer internal constructor(
     }
 
     private fun cleanupItemObservers() {
+        primaryTapTimeoutJob?.cancel()
+        primaryTapTimeoutJob = null
         playbackObservation?.close()
         playbackObservation = null
         clearPositionSeek()

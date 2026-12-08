@@ -174,7 +174,7 @@ import kotlin.time.TimeSource
 
 private const val HERO_PREVIEW_FADE_MS = 140
 private const val HERO_CANVAS_PROBE_TIMEOUT_MS = 3_800L
-private const val HERO_CANVAS_MAX_PARALLEL_PROBES = 4
+private const val HERO_CANVAS_MAX_PARALLEL_PROBES = 3
 private const val HERO_MV_PREWARM_WAIT_MS = 1_800L
 private const val HERO_MV_PASS_FIRST_FRAME_TIMEOUT_MS = 10_000L
 private const val HERO_MV_REFRESH_FIRST_FRAME_TIMEOUT_MS = 12_000L
@@ -545,8 +545,19 @@ internal fun MobileArtistScreen(
     }
     // Choosing a clip in Settings re-runs the preview even when this page is still on the back stack.
     val heroPicksNow by Settings.shared::artistHeroPicks
+    var heroPreviewSuppressedByPlayback by remember(artistId, heroPicksNow) { mutableStateOf(false) }
+    val cancelHeroPreviewForPlayback: () -> Unit = {
+        previewPausedMainSession = false
+        heroMvAudioEnabled = false
+        heroCanvasAudioEnabled = false
+        heroPreviewSuppressedByPlayback = true
+        heroMvReadySignal?.complete(false)
+        heroMvEndSignal?.complete(Unit)
+        heroCanvasAudioReadySignal?.complete(false)
+        heroCanvasDismissSignal?.complete(Unit)
+    }
     val latestPage = rememberUpdatedState(page)
-    LaunchedEffect(artistId, heroPreviewEnabled, heroPicksNow) {
+    LaunchedEffect(artistId, heroPreviewEnabled, heroPicksNow, heroPreviewSuppressedByPlayback) {
         heroCanvasAudioReadySignal?.complete(false)
         heroCanvasDismissSignal?.complete(Unit)
         heroCanvasAudioReadySignal = null
@@ -577,7 +588,7 @@ internal fun MobileArtistScreen(
         heroMvEndMs = null
         heroPreviewStream = null
         releasePrewarmedHeroPreview()
-        if (!heroPreviewEnabled) return@LaunchedEffect
+        if (!heroPreviewEnabled || heroPreviewSuppressedByPlayback) return@LaunchedEffect
 
         suspend fun pauseMainPlaybackForPreview(): Boolean {
             if (!playbackController.state.value.isPlaying) return false
@@ -996,6 +1007,7 @@ internal fun MobileArtistScreen(
     }
 
     fun playArtistSongs(shuffle: Boolean) {
+        cancelHeroPreviewForPlayback()
         scope.launch {
             val songs = GlobalYouTubeRepository.instance.getArtistSongs(artistId, page) { operationError = errorText }
             if (shuffle) {
@@ -1031,9 +1043,33 @@ internal fun MobileArtistScreen(
             },
             onItemClick = { sectionTitle, item ->
                 if (item is SongItem) {
-                    scope.launch {
-                        val songs = fullArtistShelfQueue(item, sectionTitle, sections, page?.sectionBrowseIds.orEmpty())
-                        playbackController.play(songs.first { it.id == item.id }, songs)
+                    cancelHeroPreviewForPlayback()
+                    val loaded =
+                        sections[sectionTitle]
+                            ?.filterIsInstance<SongItem>()
+                            ?.takeIf { songs -> songs.any { it.id == item.id } }
+                            ?: listOf(item)
+                    val browseIds = page?.sectionBrowseIds.orEmpty()
+                    // Start playback immediately with the already-loaded shelf rows so tapping a
+                    // song never blocks up to 3s on fetching the full VL... playlist first.
+                    playbackController.play(loaded.first { it.id == item.id }, loaded)
+                    if (browseIds[sectionTitle]?.first?.startsWith("VL") == true) {
+                        val expectedGeneration = playbackController.playbackReplacementGeneration
+                        scope.launch {
+                            val full =
+                                withContext(Dispatchers.IO) {
+                                    fullArtistShelfQueue(item, sectionTitle, sections, browseIds)
+                                }
+                            val loadedIds = loaded.mapTo(hashSetOf()) { it.id }
+                            val currentQueue = playbackController.state.value.queue
+                            val sameLoadedShelf =
+                                currentQueue.size == loaded.size &&
+                                    currentQueue.count { it.id in loadedIds } >= (loaded.size - 1).coerceAtLeast(1)
+                            val remaining = full.filter { it.id !in loadedIds }
+                            if (sameLoadedShelf && remaining.isNotEmpty()) {
+                                playbackController.addToQueueAtGeneration(expectedGeneration, remaining)
+                            }
+                        }
                     }
                 } else {
                     onItemClick(item)
@@ -1076,6 +1112,7 @@ internal fun MobileArtistScreen(
             onPlayAllClick = { playArtistSongs(false) },
             onShuffleClick = { playArtistSongs(true) },
             onMixClick = {
+                cancelHeroPreviewForPlayback()
                 allSongs.firstOrNull { !it.isUnavailable }?.let { playbackController.startRadio(it) }
             },
             contentPadding = PaddingValues(bottom = 88.dp),

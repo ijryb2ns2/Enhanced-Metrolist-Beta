@@ -26,6 +26,8 @@ import kotlinx.cinterop.set
 import kotlinx.cinterop.staticCFunction
 import kotlinx.cinterop.value
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -43,6 +45,7 @@ import platform.CoreAudioTypes.kAudioFormatFlagIsFloat
 import platform.CoreFoundation.CFRelease
 import platform.CoreMedia.CMItemCount
 import platform.CoreMedia.CMItemCountVar
+import platform.Foundation.NSLock
 import platform.MediaToolbox.MTAudioProcessingTapCallbacks
 import platform.MediaToolbox.MTAudioProcessingTapCreate
 import platform.MediaToolbox.MTAudioProcessingTapFlags
@@ -56,6 +59,8 @@ import platform.MediaToolbox.kMTAudioProcessingTapCreationFlag_PreEffects
 import platform.MediaToolbox.kMTAudioProcessingTapFlag_StartOfStream
 import platform.darwin.OSStatus
 import kotlin.concurrent.Volatile
+
+private const val VOCAL_ISOLATION_ACTIVE_THRESHOLD = 0.995f
 
 internal class IosAudioTapState(
     val scope: CoroutineScope,
@@ -72,6 +77,23 @@ internal class IosAudioTapState(
                 configuration = it
             }
         }
+    private val vocalUnitLock = NSLock()
+    private var vocalUnitGeneration = 0L
+    private var vocalUnitClosed = false
+    private var vocalUnitInitAttempted = false
+    private var vocalUnitInitJob: Job? = null
+    private var preparedSampleRate = 0.0
+    private var preparedChannels = 0
+    private var preparedMaxFrames = 0
+    private var preparedSupportsFloat32 = false
+    private val vocalLevelJob =
+        scope.launch {
+            vocalLevel.collect { level ->
+                if (level < VOCAL_ISOLATION_ACTIVE_THRESHOLD) {
+                    ensureVocalIsolationUnitAsync()
+                }
+            }
+        }
     var sampleRate = 0
     var channelCount = 0
     var maxFrames = 0
@@ -80,8 +102,121 @@ internal class IosAudioTapState(
     var equalizer: ParametricEqualizer? = null
     var autoMixFilter: AutoMixDeckFilter? = null
     var pitchUnit: IosPitchAudioUnit? = null
-    var vocalIsolationUnit: IosVocalIsolationAudioUnit? = null
+    @Volatile var vocalIsolationUnit: IosVocalIsolationAudioUnit? = null
     var vocalRemovalDsp: VocalRemovalDsp? = null
+
+    fun prepareVocalIsolation(
+        sampleRate: Double,
+        channels: Int,
+        maxFrames: Int,
+        supportsFloat32: Boolean,
+    ) {
+        val oldJob: Job?
+        val oldUnit: IosVocalIsolationAudioUnit?
+        val shouldStart: Boolean
+        vocalUnitLock.lock()
+        try {
+            vocalUnitGeneration++
+            oldJob = vocalUnitInitJob
+            vocalUnitInitJob = null
+            oldUnit = vocalIsolationUnit
+            vocalIsolationUnit = null
+            preparedSampleRate = sampleRate
+            preparedChannels = channels
+            preparedMaxFrames = maxFrames
+            preparedSupportsFloat32 = supportsFloat32
+            vocalUnitInitAttempted = false
+            shouldStart = !vocalUnitClosed && supportsFloat32 && vocalLevel.value < VOCAL_ISOLATION_ACTIVE_THRESHOLD
+        } finally {
+            vocalUnitLock.unlock()
+        }
+        oldJob?.cancel()
+        oldUnit?.close()
+        if (shouldStart) {
+            ensureVocalIsolationUnitAsync()
+        }
+    }
+
+    fun clearVocalIsolation(closing: Boolean) {
+        val oldJob: Job?
+        val oldUnit: IosVocalIsolationAudioUnit?
+        vocalUnitLock.lock()
+        try {
+            if (closing) vocalUnitClosed = true
+            vocalUnitGeneration++
+            preparedSupportsFloat32 = false
+            preparedSampleRate = 0.0
+            preparedChannels = 0
+            preparedMaxFrames = 0
+            vocalUnitInitAttempted = false
+            oldJob = vocalUnitInitJob
+            vocalUnitInitJob = null
+            oldUnit = vocalIsolationUnit
+            vocalIsolationUnit = null
+        } finally {
+            vocalUnitLock.unlock()
+        }
+        oldJob?.cancel()
+        oldUnit?.close()
+    }
+
+    private fun ensureVocalIsolationUnitAsync() {
+        val gen: Long
+        val sr: Double
+        val ch: Int
+        val mf: Int
+        vocalUnitLock.lock()
+        try {
+            if (vocalUnitClosed || !preparedSupportsFloat32 || vocalIsolationUnit != null ||
+                vocalUnitInitAttempted || vocalUnitInitJob?.isActive == true
+            ) {
+                return
+            }
+            sr = preparedSampleRate
+            ch = preparedChannels
+            mf = preparedMaxFrames
+            if (sr <= 0.0 || ch !in 1..2 || mf <= 0) return
+            gen = vocalUnitGeneration
+            vocalUnitInitAttempted = true
+            vocalUnitInitJob =
+                scope.launch(Dispatchers.Default) {
+                    val created = IosVocalIsolationAudioUnit.create(sr, ch, mf)
+                    val ready = created != null
+                    val highQuality = created?.isHighQualityModel == true
+                    val latencyFrames = created?.reportedLatencyFrames ?: 0
+                    var discard: IosVocalIsolationAudioUnit? = null
+                    var installed = false
+                    vocalUnitLock.lock()
+                    try {
+                        if (!vocalUnitClosed && vocalUnitGeneration == gen && vocalIsolationUnit == null) {
+                            vocalIsolationUnit = created
+                            installed = true
+                        } else {
+                            discard = created
+                        }
+                    } finally {
+                        vocalUnitLock.unlock()
+                    }
+                    discard?.close()
+                    if (installed) {
+                        scope.launch {
+                            PlaybackEventLog.info(
+                                PlaybackEventKind.PLAYER,
+                                "iOS Sing engine initialized",
+                                details =
+                                    mapOf(
+                                        "neuralSingReady" to ready.toString(),
+                                        "neuralSingHighQuality" to highQuality.toString(),
+                                        "neuralSingLatencyFrames" to latencyFrames.toString(),
+                                    ),
+                            )
+                        }
+                    }
+                }
+        } finally {
+            vocalUnitLock.unlock()
+        }
+    }
 
     fun process(sampleCount: Int) {
         val eq = equalizer ?: return
@@ -113,10 +248,10 @@ internal class IosAudioTapState(
 
     fun close() {
         configurationJob.cancel()
+        vocalLevelJob.cancel()
         pitchUnit?.close()
         pitchUnit = null
-        vocalIsolationUnit?.close()
-        vocalIsolationUnit = null
+        clearVocalIsolation(closing = true)
         vocalRemovalDsp = null
     }
 }
@@ -259,8 +394,6 @@ private fun prepareIosAudioTap(
     }
     state.pitchUnit?.close()
     state.pitchUnit = null
-    state.vocalIsolationUnit?.close()
-    state.vocalIsolationUnit = null
     state.pitchAvailable.value = false
     if (state.supportsFloat32) {
         state.pitchUnit =
@@ -269,21 +402,15 @@ private fun prepareIosAudioTap(
             }
         state.pitchAvailable.value = state.pitchUnit != null
         if (state.pitchUnit == null) Logger.e("MusicPlayer", "Unable to initialize iOS pitch audio unit")
-        val neuralUnit = IosVocalIsolationAudioUnit.create(processingFormat, frames)
-        state.vocalIsolationUnit = neuralUnit
-        state.scope.launch {
-            PlaybackEventLog.info(
-                PlaybackEventKind.PLAYER,
-                "iOS Sing engine initialized",
-                details =
-                    mapOf(
-                        "neuralSingReady" to (neuralUnit != null).toString(),
-                        "neuralSingHighQuality" to (neuralUnit?.isHighQualityModel == true).toString(),
-                        "neuralSingLatencyFrames" to (neuralUnit?.reportedLatencyFrames ?: 0).toString(),
-                    ),
-            )
-        }
     }
+    // Defer Neural Engine AUSoundIsolation initialization off the track-start prepare path until
+    // Sing / vocal reduction is actually requested (vocalLevel < 1f).
+    state.prepareVocalIsolation(
+        sampleRate = format.mSampleRate,
+        channels = channels,
+        maxFrames = frames,
+        supportsFloat32 = state.supportsFloat32,
+    )
 }
 
 @OptIn(ExperimentalForeignApi::class)
@@ -291,8 +418,7 @@ private fun unprepareIosAudioTap(tap: MTAudioProcessingTapRef?) {
     val state = audioTapState(tap) ?: return
     state.pitchUnit?.close()
     state.pitchUnit = null
-    state.vocalIsolationUnit?.close()
-    state.vocalIsolationUnit = null
+    state.clearVocalIsolation(closing = false)
     state.vocalRemovalDsp = null
     state.pitchAvailable.value = false
     state.sampleRate = 0

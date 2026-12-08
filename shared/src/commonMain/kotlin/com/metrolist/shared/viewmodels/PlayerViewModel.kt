@@ -1671,7 +1671,7 @@ class PlayerViewModel(
                         withContext(publicationContext) { publishLyrics(candidate) }
                     }
                     val result =
-                        withContext(Dispatchers.Default) {
+                        withContext(Dispatchers.IO) {
                             if (cacheOnly) {
                                 lyricsRepository.getCachedLyrics(songId, isVideoContext = isVideo)
                             } else {

@@ -361,9 +361,18 @@ internal class IosVocalIsolationAudioUnit private constructor(
         fun create(
             format: CPointer<AudioStreamBasicDescription>,
             maxFrames: Int,
+        ): IosVocalIsolationAudioUnit? =
+            create(
+                sampleRate = format.pointed.mSampleRate,
+                channels = format.pointed.mChannelsPerFrame.toInt(),
+                maxFrames = maxFrames,
+            )
+
+        fun create(
+            sampleRate: Double,
+            channels: Int,
+            maxFrames: Int,
         ): IosVocalIsolationAudioUnit? {
-            val channels = format.pointed.mChannelsPerFrame.toInt()
-            val sampleRate = format.pointed.mSampleRate
             if (channels !in 1..2 || maxFrames <= 0 || sampleRate <= 0.0) return null
             return memScoped {
                 val description = alloc<AudioComponentDescription>()

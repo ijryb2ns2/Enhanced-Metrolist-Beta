@@ -41,6 +41,7 @@ import io.ktor.http.Url
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
@@ -481,7 +482,7 @@ class LyricsRepository(
                     launch {
                         fun launchProvider(index: Int) {
                             val provider = providers[index]
-                            launch {
+                            launch(Dispatchers.IO) {
                                 val fetch =
                                     semaphore.withPermit {
                                         fetchProviderLyrics(
@@ -904,7 +905,7 @@ class LyricsRepository(
                 val completed = BooleanArray(providers.size)
                 val jobs =
                     providers.mapIndexed { index, provider ->
-                        launch {
+                        launch(Dispatchers.IO) {
                             val fetch =
                                 fetchProviderLyrics(
                                     videoId = videoId,
@@ -1781,9 +1782,9 @@ class LyricsRepository(
         val LEGACY_AI_TRANSLATION_CACHE_VERSIONS = listOf("v2", "v3", "v4", "v5")
         const val SYNCED_TRANSLATION_PREFIX = "METROLIST_TRANSLATION_V2:"
         const val PROVIDER_TIMEOUT_MS = 10_000L
-        const val AUTO_FETCH_CONCURRENCY = 4
-        const val AUTO_FETCH_PRIMARY_PARALLEL = 4
-        const val AUTO_FETCH_FALLBACK_STAGGER_MS = 850L
+        const val AUTO_FETCH_CONCURRENCY = 3
+        const val AUTO_FETCH_PRIMARY_PARALLEL = 3
+        const val AUTO_FETCH_FALLBACK_STAGGER_MS = 1_200L
         const val AUTO_FETCH_SYNCED_UPGRADE_GRACE_MS = 1_800L
         const val AUTO_FETCH_WORD_UPGRADE_GRACE_MS = 2_800L
         const val AUTO_FETCH_UNSYNCED_UPGRADE_GRACE_MS = 4_000L

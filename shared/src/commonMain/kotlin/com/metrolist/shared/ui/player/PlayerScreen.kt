@@ -1302,11 +1302,12 @@ fun PlayerScreen(
 
     val authoritativeSong = uiState.currentSong ?: currentSong
     val shouldPrewarmCurrentLyrics = playerContentState.isActive && !isInPipMode
+    val canPrewarmCurrentLyrics = shouldPrewarmCurrentLyrics && !isPlaybackLoading
     LaunchedEffect(
         authoritativeSong?.id,
         shouldLoadLyrics,
         shouldFetchLyrics,
-        shouldPrewarmCurrentLyrics,
+        canPrewarmCurrentLyrics,
         Settings.shared.lyricsProviderOrder,
         Settings.shared.lyricsEnabledProviders,
         Settings.shared.lyricsYoutubeCaptionsEnabled,
@@ -1315,10 +1316,11 @@ fun PlayerScreen(
         if (authoritativeSong == null) return@LaunchedEffect
         if (shouldLoadLyrics) {
             viewModel.loadLyrics(authoritativeSong)
-        } else if (shouldPrewarmCurrentLyrics) {
-            // Brief debounce avoids flooding lyrics providers when skipping rapidly through tracks,
-            // while ensuring lyrics are already loaded by the time the user expands the lyrics view.
-            delay(250L)
+        } else if (canPrewarmCurrentLyrics) {
+            // Wait until the current track stops loading/buffering plus a short settle window
+            // so background lyrics prewarm never competes with audio startup or rapid skips,
+            // while still preloading lyrics before the user expands the lyrics view.
+            delay(600L)
             viewModel.loadLyrics(authoritativeSong)
         }
     }
@@ -1784,7 +1786,11 @@ fun PlayerScreen(
 
                     if (isPlayerContentVisible && !isInPipMode && !isFullscreen) {
                         Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (queueCoversPlayer) 0f else 1f }) {
-                            if (!uiState.isLyricsVisible && useWarmAlbumBackdrop && currentSong?.displayThumbnail != null) {
+                            val landscapeFullscreenCoversBackdrop =
+                                showFullscreenThumbnailBackground && useLandscapeLayout && !showVideoSurface
+                            if (!uiState.isLyricsVisible && useWarmAlbumBackdrop && !landscapeFullscreenCoversBackdrop &&
+                                currentSong?.displayThumbnail != null
+                            ) {
                                 WarmAlbumPlayerBackdrop(
                                     thumbnailUrl = currentSong.displayThumbnail!!,
                                     washColors = gradientColors,
