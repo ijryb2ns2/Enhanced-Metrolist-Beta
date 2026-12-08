@@ -2253,13 +2253,13 @@ internal class IosPlaybackController(
         }
         val visitorData =
             if (forceRefresh) {
-                runCatching { withTimeoutOrNull(2_000L) { GlobalYouTube.innerTube.fetchFreshVisitorData() } }
+                runCatching { withTimeoutOrNull(1_200L) { GlobalYouTube.innerTube.fetchFreshVisitorData() } }
                     .getOrNull()
                     ?.takeIf { it.isNotBlank() }
                     ?: GlobalYouTube.innerTube.visitorData?.takeIf { it.isNotBlank() }
             } else {
                 GlobalYouTube.innerTube.visitorData?.takeIf { it.isNotBlank() }
-                    ?: runCatching { withTimeoutOrNull(2_000L) { GlobalYouTube.innerTube.fetchFreshVisitorData() } }
+                    ?: runCatching { withTimeoutOrNull(1_500L) { GlobalYouTube.innerTube.fetchFreshVisitorData() } }
                         .getOrNull()
                         ?.takeIf { it.isNotBlank() }
             }
@@ -2292,7 +2292,7 @@ internal class IosPlaybackController(
                             launch {
                                 val found =
                                     try {
-                                        withTimeoutOrNull(2_800L) {
+                                        withTimeoutOrNull(2_200L) {
                                             resolveDirectClientVideoVariants(client, videoSong.id, visitorData)
                                         }.orEmpty()
                                     } catch (e: CancellationException) {
@@ -2310,12 +2310,14 @@ internal class IosPlaybackController(
                         while (completed < directClients.size) {
                             val waitMs =
                                 hdHitAt?.let { (250L - it.elapsedNow().inWholeMilliseconds).coerceAtLeast(0L) }
-                                    ?: 2_800L
+                                    ?: 2_200L
                             if (hdHitAt != null && waitMs == 0L) break
                             val batch = withTimeoutOrNull(waitMs) { channel.receive() } ?: break
                             completed++
                             collected += batch
-                            if (hdHitAt == null && batch.any { it.hasAudio && it.height >= HERO_HD_MIN_HEIGHT }) {
+                            // Do not let untokenized HLS (hardcoded 1080p) cut off MP4 clients or skip
+                            // PO-token resolution: iOS HLS segments often return HTTP 403 on official MVs.
+                            if (hdHitAt == null && batch.any { it.hasAudio && !it.isHls && it.height >= HERO_HD_MIN_HEIGHT }) {
                                 hdHitAt = TimeSource.Monotonic.markNow()
                             }
                         }
@@ -2335,10 +2337,10 @@ internal class IosPlaybackController(
                     .thenByDescending { it.bitrate }
                     .thenBy { clientPriority[it.clientName] ?: Int.MAX_VALUE },
             )
-        val hasDirectHdAv = rankedDirect.any { it.hasAudio && it.height >= HERO_HD_MIN_HEIGHT }
+        val hasDirectHdAv = rankedDirect.any { it.hasAudio && !it.isHls && it.height >= HERO_HD_MIN_HEIGHT }
 
         // Run full StreamResolver (cipher decryption + PO token + TVHTML5/WEB_REMIX + explicit IOS_PRODUCER)
-        // when direct clients only returned sub-720p (e.g. 360p itag 18) or no audio+video candidate.
+        // when direct clients only returned sub-720p (e.g. 360p itag 18), untokenized HLS, or no A/V MP4.
         val resolverCandidates =
             when {
                 forceRefresh -> eagerResolverCandidates
@@ -2357,17 +2359,19 @@ internal class IosPlaybackController(
         }
 
         // On forceRefresh (automatic rescue or Retry after direct playback failed), prioritize fresh
-        // PO-token/cipher StreamResolver candidates first, then HD direct, then tokenless SD backups.
+        // PO-token/cipher StreamResolver candidates first, then HD direct MP4, then HLS/SD backups.
         if (forceRefresh) {
             resolverCandidates.filterNot { it.label.endsWith("_VIDEO_ONLY") }.forEach(::addStream)
-            rankedDirect.filter { it.hasAudio && it.height >= HERO_HD_MIN_HEIGHT }.forEach { addStream(it.stream) }
-            rankedDirect.filter { it.hasAudio && it.height < HERO_HD_MIN_HEIGHT }.forEach { addStream(it.stream) }
+            rankedDirect.filter { it.hasAudio && !it.isHls && it.height >= HERO_HD_MIN_HEIGHT }.forEach { addStream(it.stream) }
+            rankedDirect.filter { it.hasAudio && it.isHls }.forEach { addStream(it.stream) }
+            rankedDirect.filter { it.hasAudio && !it.isHls && it.height < HERO_HD_MIN_HEIGHT }.forEach { addStream(it.stream) }
             resolverCandidates.forEach(::addStream)
             rankedDirect.filter { !it.hasAudio }.forEach { addStream(it.stream) }
         } else {
-            rankedDirect.filter { it.hasAudio && it.height >= HERO_HD_MIN_HEIGHT }.forEach { addStream(it.stream) }
+            rankedDirect.filter { it.hasAudio && !it.isHls && it.height >= HERO_HD_MIN_HEIGHT }.forEach { addStream(it.stream) }
             resolverCandidates.filterNot { it.label.endsWith("_VIDEO_ONLY") }.forEach(::addStream)
-            rankedDirect.filter { it.hasAudio && it.height < HERO_HD_MIN_HEIGHT }.forEach { addStream(it.stream) }
+            rankedDirect.filter { it.hasAudio && it.isHls }.forEach { addStream(it.stream) }
+            rankedDirect.filter { it.hasAudio && !it.isHls && it.height < HERO_HD_MIN_HEIGHT }.forEach { addStream(it.stream) }
             resolverCandidates.forEach(::addStream)
             rankedDirect.filter { !it.hasAudio }.forEach { addStream(it.stream) }
         }
@@ -2387,6 +2391,7 @@ internal class IosPlaybackController(
         val clientName: String,
         val hasAudio: Boolean,
         val isProgressive: Boolean,
+        val isHls: Boolean = false,
         val stream: HeroPreviewStream,
     )
 
@@ -2577,6 +2582,7 @@ internal class IosPlaybackController(
                         clientName = client.clientName,
                         hasAudio = true,
                         isProgressive = false,
+                        isHls = true,
                         stream = HeroPreviewStream(hlsUrl, headers, label = "${client.clientName}_HLS"),
                     )
             }

@@ -6054,6 +6054,6 @@
     <string name="album_unfold_enter_desc">Opening an album, playlist or artist grows its picture to the centre, then unfolds the page out of it</string>
     <string name="apple_music_mode">Apple Music mode</string>
     <string name="hide_top_pill_bar">Hide top navigation bar</string>
-    <string name="hide_top_pill_bar_desc">Frees the top of the screen for artwork. Tap the top edge to bring the Home, Search and Library bar back.</string>
+    <string name="hide_top_pill_bar_desc">Frees the top of the screen for artwork. Tap or pull down from the top to bring the Home, Search and Library bar back.</string>
     <string name="automix_enable_in_settings_message">Please go to Settings ➡️ Player and audio ➡️ AutoMix and enable this setting before using this feature.</string>
 </resources>

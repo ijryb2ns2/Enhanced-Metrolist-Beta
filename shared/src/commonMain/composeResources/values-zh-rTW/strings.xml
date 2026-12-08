@@ -938,7 +938,7 @@
     <string name="appearance_navigation_tabs">導覽分頁</string>
     <string name="settings_layouts">版面配置</string>
     <string name="hide_top_pill_bar">隱藏頂部導覽列</string>
-    <string name="hide_top_pill_bar_desc">把螢幕上方完全留給封面與藝人圖片；點一下螢幕頂部即可再叫出首頁、搜尋與 Library 功能列。</string>
+    <string name="hide_top_pill_bar_desc">把螢幕上方完全留給封面與藝人圖片；點一下螢幕頂部或下拉即可再叫出首頁、搜尋與 Library 功能列。</string>
     <string name="crossfade_gapless">gapless 專輯不淡入淡出</string>
     <string name="crossfade_gapless_desc">僅適用於普通 crossfade：gapless 專輯不做淡入淡出。AutoMix 開啟時每個過渡照樣混音（同一張專輯內也會）。</string>
     <string name="automix_enable_in_settings_message">請去設置➡️播放與音訊➡️auto mix功能開放此設置才可以啟用此功能</string>

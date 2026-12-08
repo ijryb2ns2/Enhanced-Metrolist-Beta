@@ -17,6 +17,8 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -82,19 +84,26 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.window.core.layout.WindowSizeClass
 import com.metrolist.shared.constants.WideNavigationRailCollapsedWidth
@@ -110,6 +119,7 @@ import com.metrolist.shared.ui.utils.DragScrollableColumn
 import org.jetbrains.compose.resources.stringResource
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
+import kotlin.math.abs
 
 class AdaptiveNavigationItem<T>(
     val key: T,
@@ -448,6 +458,86 @@ fun <T> AdaptiveNavigationScaffold(
                     LaunchedEffect(selectedKey, autoHidePill, topPillForceVisible, topPillForceHidden) {
                         pillVisible = defaultPillVisible
                     }
+                    val contentObscured = LocalContentObscured.current
+                    val currentPillVisible by rememberUpdatedState(pillVisible)
+                    val currentContentObscured by rememberUpdatedState(contentObscured)
+                    val pillOverscrollRevealPx = with(density) { 24.dp.toPx() }
+                    val topPillNestedScroll =
+                        remember(topPillBar, pillOverscrollRevealPx) {
+                            object : NestedScrollConnection {
+                                private var overscrollDownPx = 0f
+
+                                override fun onPreScroll(
+                                    available: Offset,
+                                    source: NestedScrollSource,
+                                ): Offset {
+                                    if (available.y < 0f) overscrollDownPx = 0f
+                                    return Offset.Zero
+                                }
+
+                                override fun onPostScroll(
+                                    consumed: Offset,
+                                    available: Offset,
+                                    source: NestedScrollSource,
+                                ): Offset {
+                                    if (!topPillBar || currentPillVisible || currentContentObscured ||
+                                        source != NestedScrollSource.UserInput
+                                    ) {
+                                        overscrollDownPx = 0f
+                                        return Offset.Zero
+                                    }
+                                    if (available.y > 0f) {
+                                        overscrollDownPx += available.y
+                                        if (overscrollDownPx >= pillOverscrollRevealPx) {
+                                            pillVisible = true
+                                            overscrollDownPx = 0f
+                                        }
+                                    } else if (available.y < 0f || consumed.y < 0f) {
+                                        overscrollDownPx = 0f
+                                    }
+                                    return Offset.Zero
+                                }
+
+                                override suspend fun onPreFling(available: Velocity): Velocity {
+                                    overscrollDownPx = 0f
+                                    return Velocity.Zero
+                                }
+                            }
+                        }
+                    val statusBarTopPx = WindowInsets.statusBars.getTop(density).toFloat()
+                    val topBandBottomPx = statusBarTopPx + with(density) { 72.dp.toPx() }
+                    val topBandPullPx = with(density) { 28.dp.toPx() }
+                    val topPillPullWatcher =
+                        if (topPillBar && !pillVisible && !contentObscured) {
+                            // Passively watch downward drags starting near the top edge (without
+                            // consuming taps/swipes so search bars, back/menu buttons, and
+                            // pull-to-refresh stay untouched) while staying clear of the system
+                            // Notification Center bezel on iPad.
+                            Modifier.pointerInput(topBandBottomPx, topBandPullPx) {
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                    val startPos = down.position
+                                    if (startPos.y > topBandBottomPx) return@awaitEachGesture
+                                    val pointerId = down.id
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                                        if (!change.pressed) break
+                                        val dy = change.position.y - startPos.y
+                                        val dx = abs(change.position.x - startPos.x)
+                                        if (dy >= topBandPullPx && dy > dx * 1.4f) {
+                                            pillVisible = true
+                                            break
+                                        }
+                                        if (dy < -topBandPullPx || dx > topBandPullPx * 1.5f) {
+                                            break
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            Modifier
+                        }
                     val topPillPadding by
                         animateDpAsState(
                             targetValue = if (topPillBar && pillVisible) 56.dp else 0.dp,
@@ -456,6 +546,8 @@ fun <T> AdaptiveNavigationScaffold(
                     Box(
                         Modifier
                             .fillMaxSize()
+                            .then(if (topPillBar) Modifier.nestedScroll(topPillNestedScroll) else Modifier)
+                            .then(topPillPullWatcher)
                             .then(if (topPillBar) Modifier.padding(top = topPillPadding) else Modifier)
                             .then(if (floatingBar || slimBar) Modifier.clipToBounds() else Modifier),
                     ) {
@@ -521,17 +613,36 @@ fun <T> AdaptiveNavigationScaffold(
                                 }
                             }
                         }
-                        if (!pillVisible) {
+                        if (!pillVisible && !contentObscured) {
                             val statusBarTop = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
-                            // Re-trigger: tapping the bare top edge brings the bar back without blocking
-                            // overlaid back/menu buttons at the corners or the search/sort row below.
+                            var pullDownSum by remember { mutableFloatStateOf(0f) }
+                            val pillShowDragPx = with(density) { 18.dp.toPx() }
+                            // Re-trigger: tapping or pulling down from the bare top edge brings the bar
+                            // back without blocking overlaid back/menu buttons at the corners or the
+                            // search/sort row below.
                             Box(
                                 Modifier
                                     .align(Alignment.TopCenter)
                                     .fillMaxWidth()
                                     .padding(horizontal = 120.dp)
                                     .height((statusBarTop + 18.dp).coerceAtLeast(28.dp))
-                                    .clickable(interactionSource = null, indication = null) { pillVisible = true },
+                                    .pointerInput(pillShowDragPx) {
+                                        detectVerticalDragGestures(
+                                            onDragStart = { pullDownSum = 0f },
+                                            onDragEnd = { pullDownSum = 0f },
+                                            onDragCancel = { pullDownSum = 0f },
+                                        ) { _, delta ->
+                                            if (delta > 0f) {
+                                                pullDownSum += delta
+                                                if (pullDownSum >= pillShowDragPx) {
+                                                    pillVisible = true
+                                                    pullDownSum = 0f
+                                                }
+                                            } else {
+                                                pullDownSum = (pullDownSum + delta).coerceAtLeast(0f)
+                                            }
+                                        }
+                                    }.clickable(interactionSource = null, indication = null) { pillVisible = true },
                             )
                         }
                     }

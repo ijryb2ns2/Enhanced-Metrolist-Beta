@@ -105,6 +105,7 @@ import com.metrolist.shared.model.sortedForPlaylist
 import com.metrolist.shared.model.toSongItem
 import com.metrolist.shared.model.withDownloadsPlayable
 import com.metrolist.shared.playback.fullArtistShelfQueue
+import com.metrolist.shared.playback.requiresIosAudioCapture
 import com.metrolist.shared.playlist.PlaylistChanges
 import com.metrolist.shared.playlist.addSongToStoredPlaylist
 import com.metrolist.shared.playlist.moveSongInStoredPlaylist
@@ -175,10 +176,14 @@ import kotlin.time.TimeSource
 private const val HERO_PREVIEW_FADE_MS = 140
 private const val HERO_CANVAS_PROBE_TIMEOUT_MS = 3_800L
 private const val HERO_CANVAS_MAX_PARALLEL_PROBES = 3
-private const val HERO_MV_PREWARM_WAIT_MS = 1_800L
-private const val HERO_MV_PASS_FIRST_FRAME_TIMEOUT_MS = 10_000L
-private const val HERO_MV_REFRESH_FIRST_FRAME_TIMEOUT_MS = 12_000L
-private const val HERO_MV_REFRESH_RESOLVE_TIMEOUT_MS = 12_000L
+private const val HERO_CANVAS_FIRST_FRAME_TIMEOUT_MS = 8_000L
+private const val HERO_MV_PREWARM_CANDIDATE_MS = 3_000L
+private const val HERO_MV_PREWARM_TOTAL_MS = 7_500L
+private const val HERO_MV_REFRESH_PREWARM_CANDIDATE_MS = 3_500L
+private const val HERO_MV_REFRESH_PREWARM_TOTAL_MS = 8_000L
+private const val HERO_MV_PASS_FIRST_FRAME_TIMEOUT_MS = 4_500L
+private const val HERO_MV_CAPTURE_FIRST_FRAME_TIMEOUT_MS = 7_500L
+private const val HERO_MV_REFRESH_RESOLVE_TIMEOUT_MS = 8_000L
 private const val HERO_CANVAS_AUDIO_RESOLVE_TIMEOUT_MS = 18_000L
 private const val HERO_CANVAS_AUDIO_READY_TIMEOUT_MS = 18_000L
 private const val HERO_COVER_SPINNER_DELAY_MS = 1_400L
@@ -847,6 +852,13 @@ internal fun MobileArtistScreen(
                         heroCanvasAudioEnabled = true
                     }
                 }
+            val canvasTimeoutJob =
+                launch {
+                    delay(HERO_CANVAS_FIRST_FRAME_TIMEOUT_MS)
+                    if (!heroCanvasReady && !heroCanvasDismissed && !heroCanvasFailed) {
+                        dismissSignal.complete(Unit)
+                    }
+                }
             try {
                 dismissSignal.await()
                 heroCanvasAudioEnabled = false
@@ -859,6 +871,7 @@ internal fun MobileArtistScreen(
                 heroCanvasOverlayVisible = false
                 delay(HERO_PREVIEW_FADE_MS + 30L)
             } finally {
+                canvasTimeoutJob.cancel()
                 audioJob?.cancel()
                 heroCanvasAudioReadySignal?.complete(false)
                 dismissSignal.complete(Unit)
@@ -915,35 +928,110 @@ internal fun MobileArtistScreen(
             } else {
                 Settings.shared.artistHeroMvSeconds.coerceIn(5, 20) * 1000L
             }
-        // Prewarm headers + initial seek silently while the user already sees the live artist
-        // page so the fullscreen video drops in right as frames become ready with zero cover box.
-        prewarmHeroPreview(stream, startMs)
-        awaitPrewarmedHeroPreviewReady(HERO_MV_PREWARM_WAIT_MS)
-        var activeReadySignal = CompletableDeferred<Boolean>()
+
+        suspend fun prewarmFirstReady(
+            baseStream: HeroPreviewStream,
+            perCandidateMs: Long,
+            totalBudgetMs: Long,
+            failedKeys: MutableSet<Pair<String, String?>>,
+        ): Pair<HeroPreviewStream, Boolean>? {
+            val candidates = baseStream.allCandidates().filterNot { it.candidateKey() in failedKeys }
+            if (candidates.isEmpty()) return null
+            val startedAt = TimeSource.Monotonic.markNow()
+            var deferredCapture: HeroPreviewStream? = null
+            try {
+                for (candidate in candidates) {
+                    if (candidate.audioResource?.requiresIosAudioCapture == true) {
+                        if (deferredCapture == null) deferredCapture = candidate
+                        continue
+                    }
+                    val remaining = totalBudgetMs - startedAt.elapsedNow().inWholeMilliseconds
+                    if (remaining <= 0L) break
+                    prewarmHeroPreview(candidate, startMs)
+                    val ready = awaitPrewarmedHeroPreviewReady(minOf(perCandidateMs, remaining))
+                    if (ready) {
+                        val fallbacks =
+                            candidates.filter {
+                                it.candidateKey() != candidate.candidateKey() && it.candidateKey() !in failedKeys
+                            }
+                        return candidate.copy(fallbacks = fallbacks) to true
+                    }
+                    releasePrewarmedHeroPreview()
+                    failedKeys += candidate.candidateKey()
+                }
+            } catch (e: CancellationException) {
+                releasePrewarmedHeroPreview()
+                throw e
+            }
+            val captureCandidate = deferredCapture ?: return null
+            val fallbacks =
+                candidates.filter {
+                    it.candidateKey() != captureCandidate.candidateKey() && it.candidateKey() !in failedKeys
+                }
+            return captureCandidate.copy(fallbacks = fallbacks) to false
+        }
+
+        val failedKeys = mutableSetOf<Pair<String, String?>>()
+        var activeReadySignal: CompletableDeferred<Boolean>? = null
         val endSignal = CompletableDeferred<Unit>()
         heroMvUserDismissed = false
-        heroMvPassExhausted = false
-        heroPreviewStream = stream
-        heroMvCoverUrl = mv.thumbnail
-        heroMvStartMs = startMs
-        heroMvEndMs = endMs
-        heroMvReady = false
-        heroMvAudioEnabled = false
-        heroMvEnding = false
-        heroMvReadySignal = activeReadySignal
-        heroMvEndSignal = endSignal
-        heroMvOverlayVisible = true
-        heroMvActive = true
         try {
-            // Give the candidate ladder room to step past throttled/403 direct URLs, then run one
-            // automatic forceRefresh=true rescue pass via PO-token StreamResolver before giving up.
-            var firstFrameLanded =
-                withTimeoutOrNull(HERO_MV_PASS_FIRST_FRAME_TIMEOUT_MS) { activeReadySignal.await() } == true
+            suspend fun tryPresentStream(
+                candidateStream: HeroPreviewStream,
+                wasPrewarmed: Boolean,
+            ): Boolean {
+                val readySignal = CompletableDeferred<Boolean>()
+                activeReadySignal = readySignal
+                heroMvPassExhausted = false
+                heroPreviewStream = candidateStream
+                heroMvCoverUrl = mv.thumbnail
+                heroMvStartMs = startMs
+                heroMvEndMs = endMs
+                heroMvReady = false
+                heroMvAudioEnabled = false
+                heroMvEnding = false
+                heroMvReadySignal = readySignal
+                heroMvEndSignal = endSignal
+                heroMvOverlayVisible = true
+                heroMvActive = true
+                val timeoutMs =
+                    if (wasPrewarmed) {
+                        HERO_MV_PASS_FIRST_FRAME_TIMEOUT_MS
+                    } else {
+                        HERO_MV_CAPTURE_FIRST_FRAME_TIMEOUT_MS
+                    }
+                val landed = withTimeoutOrNull(timeoutMs) { readySignal.await() } == true
+                if (!landed) {
+                    readySignal.complete(false)
+                    // Release the fullscreen overlay right away so a stalled stream or rescue
+                    // refresh never traps the user on a spinning blurred screen.
+                    heroPreviewStream = null
+                    heroMvActive = false
+                    heroMvOverlayVisible = false
+                    releasePrewarmedHeroPreview()
+                }
+                return landed
+            }
+
+            // Prewarm headers + initial seek silently across candidates while the user stays on
+            // the live Artist page; only show the fullscreen preview once a stream is ready.
+            var firstFrameLanded = false
+            val pass1Prepared =
+                prewarmFirstReady(
+                    baseStream = stream,
+                    perCandidateMs = HERO_MV_PREWARM_CANDIDATE_MS,
+                    totalBudgetMs = HERO_MV_PREWARM_TOTAL_MS,
+                    failedKeys = failedKeys,
+                )
+            if (pass1Prepared != null && !heroMvUserDismissed) {
+                firstFrameLanded = tryPresentStream(pass1Prepared.first, pass1Prepared.second)
+                if (!firstFrameLanded) {
+                    failedKeys += pass1Prepared.first.allCandidates().map { it.candidateKey() }
+                }
+            }
             if (!firstFrameLanded && !heroMvUserDismissed) {
-                val pass1Exhausted = heroMvPassExhausted
-                val failedKeys = stream.allCandidates().map { it.candidateKey() }.toSet()
-                activeReadySignal.complete(false)
-                heroPreviewStream = null
+                val pass1Exhausted = heroMvPassExhausted || pass1Prepared == null
+                failedKeys += stream.allCandidates().map { it.candidateKey() }
                 releasePrewarmedHeroPreview()
                 HeroPreviewSessionCache.invalidateMvStream(mv.id)
                 val refreshed =
@@ -957,13 +1045,17 @@ internal fun MobileArtistScreen(
                         base.withoutFailedCandidates(failedKeys) ?: base.takeUnless { pass1Exhausted }
                     }
                 if (!heroMvUserDismissed && retryStream != null) {
-                    heroMvPassExhausted = false
-                    activeReadySignal = CompletableDeferred()
-                    heroMvReadySignal = activeReadySignal
-                    prewarmHeroPreview(retryStream, startMs)
-                    heroPreviewStream = retryStream
-                    firstFrameLanded =
-                        withTimeoutOrNull(HERO_MV_REFRESH_FIRST_FRAME_TIMEOUT_MS) { activeReadySignal.await() } == true
+                    val pass2Failed = mutableSetOf<Pair<String, String?>>()
+                    val pass2Prepared =
+                        prewarmFirstReady(
+                            baseStream = retryStream,
+                            perCandidateMs = HERO_MV_REFRESH_PREWARM_CANDIDATE_MS,
+                            totalBudgetMs = HERO_MV_REFRESH_PREWARM_TOTAL_MS,
+                            failedKeys = pass2Failed,
+                        )
+                    if (pass2Prepared != null && !heroMvUserDismissed) {
+                        firstFrameLanded = tryPresentStream(pass2Prepared.first, pass2Prepared.second)
+                    }
                 }
             }
             if (firstFrameLanded && !heroMvUserDismissed) {
@@ -978,13 +1070,14 @@ internal fun MobileArtistScreen(
                 delay(HERO_PREVIEW_FADE_MS + 30L)
             }
             // Drop the native surface while the opaque cover + blurred backdrop still masks it.
+            val hadOverlay = heroMvOverlayVisible || heroMvActive
             heroPreviewStream = null
             heroMvAudioEnabled = false
             releasePrewarmedHeroPreview()
             heroMvOverlayVisible = false
-            delay(HERO_PREVIEW_FADE_MS + 30L)
+            if (hadOverlay) delay(HERO_PREVIEW_FADE_MS + 30L)
         } finally {
-            activeReadySignal.complete(false)
+            activeReadySignal?.complete(false)
             endSignal.complete(Unit)
             heroMvReadySignal = null
             heroMvEndSignal = null
