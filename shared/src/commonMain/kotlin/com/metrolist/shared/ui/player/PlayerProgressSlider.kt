@@ -99,9 +99,10 @@ internal fun PlayerProgressSlider(
         }
     val isAutoMixPreviewing by previewActiveFlow?.collectAsState(initial = playerSession?.autoMixPreviewProgress?.value != null)
         ?: remember { mutableStateOf(false) }
-    val isAutoMixTransitioning by
+    val rawAutoMixTransitioning by
         playerSession?.isAutoMixTransitioning?.collectAsState()
             ?: remember { mutableStateOf(false) }
+    val isAutoMixTransitioning = !isAutoMixPreviewing && rawAutoMixTransitioning
     val isProgressAnimating = active && isPlaying && !isPlaybackLoading && !isLive && !isAutoMixPreviewing
     val latestPosition by rememberUpdatedState(currentPosition)
     val latestSpeed by rememberUpdatedState(interpolationSpeed)

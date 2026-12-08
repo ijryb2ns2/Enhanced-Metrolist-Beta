@@ -202,6 +202,8 @@ import com.metrolist.shared.utils.formatDuration
 import com.metrolist.shared.viewmodels.PlayerViewModel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.abs
@@ -328,8 +330,16 @@ internal fun LyricsStageScreen(
     val isTv = LocalIsTv.current
     val stageUiState by viewModel.uiState.collectWhilePlayerActive()
     val playerSession = LocalPlayerSession.current
-    val isAutoMixing by
+    val previewActiveFlow =
+        remember(playerSession) {
+            playerSession?.autoMixPreviewProgress?.map { it != null }?.distinctUntilChanged()
+        }
+    val isAutoMixPreviewing by
+        previewActiveFlow?.collectAsState(initial = playerSession?.autoMixPreviewProgress?.value != null)
+            ?: remember { mutableStateOf(false) }
+    val rawAutoMixing by
         playerSession?.isAutoMixTransitioning?.collectWhilePlayerActive() ?: remember { mutableStateOf(false) }
+    val isAutoMixing = !isAutoMixPreviewing && rawAutoMixing
     val autoMixHandoff = rememberAutoMixMetadataHandoff(stageUiState)
     val handoffEase = FastOutSlowInEasing.transform(autoMixHandoff.incomingAlpha.coerceIn(0f, 1f))
     val prefetchedLyrics by viewModel.prefetchedLyrics.collectWhilePlayerActive()
@@ -378,7 +388,9 @@ internal fun LyricsStageScreen(
     // paused - keeps track switches and seeks to 0:00 immediate without settling.
     val positionActive = LocalPlayerPositionActive.current
     val stagePositionMs = remember(trackKey) { mutableLongStateOf(viewModel.currentPositionMs().coerceAtLeast(0L)) }
-    LaunchedEffect(trackKey, songId, isPlaying, isBuffering, isCasting, positionActive, lyrics.isNotEmpty()) {
+    LaunchedEffect(trackKey, songId, isPlaying, isBuffering, isCasting, positionActive, isAutoMixPreviewing, lyrics.isNotEmpty()) {
+        // Keep lyrics and stage progress frozen while auditioning inside the AutoMix panel.
+        if (isAutoMixPreviewing) return@LaunchedEffect
         val initial = viewModel.currentPositionMs().coerceAtLeast(0L)
         stagePositionMs.longValue = initial
         if (!positionActive) {

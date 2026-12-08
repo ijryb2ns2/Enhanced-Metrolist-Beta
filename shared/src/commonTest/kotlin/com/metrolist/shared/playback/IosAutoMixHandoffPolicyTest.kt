@@ -1,6 +1,10 @@
 package com.metrolist.shared.playback
 
+import com.metrolist.shared.model.LyricsProvider
 import com.metrolist.shared.model.SongItem
+import com.metrolist.shared.repository.AUTO_LYPRIO_PROVIDER_TIMEOUT_MS
+import com.metrolist.shared.repository.AUTO_LYRICS_PROVIDER_TIMEOUT_MS
+import com.metrolist.shared.repository.lyricsAutoFetchTimeoutMs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -296,5 +300,90 @@ class IosAutoMixHandoffPolicyTest {
         assertFalse(zeroRate.isRealAudioDecoded)
         val hugeRate = analyzePcmForAutoMix("bad_sr_max", FloatArray(1024), sampleRate = Int.MAX_VALUE, durationMs = 10_000L)
         assertFalse(hugeRate.isRealAudioDecoded)
+    }
+
+    @Test
+    fun skipSilenceAndSponsorBlockYieldToAutoMixWindowsAndPreview() {
+        // Mid-song silence well before AutoMix window still skips normally.
+        assertFalse(
+            shouldSuppressSilenceSkipForAutoMix(
+                silenceStartMs = 40_000L,
+                silenceEndMs = 43_000L,
+                autoMixWindowStartMs = 160_000L,
+                isCrossfadeOrPreviewActive = false,
+            ),
+        )
+        // Silence reaching into the AutoMix guard window or during live transition/preview is suppressed.
+        assertTrue(
+            shouldSuppressSilenceSkipForAutoMix(
+                silenceStartMs = 155_000L,
+                silenceEndMs = 162_000L,
+                autoMixWindowStartMs = 160_000L,
+                isCrossfadeOrPreviewActive = false,
+            ),
+        )
+        assertTrue(
+            shouldSuppressSilenceSkipForAutoMix(
+                silenceStartMs = 20_000L,
+                silenceEndMs = 22_000L,
+                autoMixWindowStartMs = null,
+                isCrossfadeOrPreviewActive = true,
+            ),
+        )
+
+        // SponsorBlock runs mid-song but backs off during preview, loading, transitioning, or near mix window.
+        assertFalse(
+            shouldBlockSponsorBlockForAutoMix(
+                isCrossfadeReportingActive = false,
+                isAutoMixTransitioning = false,
+                isAutoMixPreviewActive = false,
+                isAutoMixPreviewLoading = false,
+                autoMixEnabled = true,
+                positionMs = 60_000L,
+                autoMixWindowStartMs = 160_000L,
+            ),
+        )
+        assertTrue(
+            shouldBlockSponsorBlockForAutoMix(
+                isCrossfadeReportingActive = false,
+                isAutoMixTransitioning = true,
+                isAutoMixPreviewActive = false,
+                isAutoMixPreviewLoading = false,
+                autoMixEnabled = true,
+                positionMs = 60_000L,
+                autoMixWindowStartMs = 160_000L,
+            ),
+        )
+        assertTrue(
+            shouldBlockSponsorBlockForAutoMix(
+                isCrossfadeReportingActive = false,
+                isAutoMixTransitioning = false,
+                isAutoMixPreviewActive = true,
+                isAutoMixPreviewLoading = false,
+                autoMixEnabled = false,
+                positionMs = 30_000L,
+                autoMixWindowStartMs = null,
+            ),
+        )
+        assertTrue(
+            shouldBlockSponsorBlockForAutoMix(
+                isCrossfadeReportingActive = false,
+                isAutoMixTransitioning = false,
+                isAutoMixPreviewActive = false,
+                isAutoMixPreviewLoading = false,
+                autoMixEnabled = true,
+                positionMs = 159_000L,
+                autoMixWindowStartMs = 160_000L,
+            ),
+        )
+    }
+
+    @Test
+    fun lyricsAutoFetchTimeoutsStayBoundedPerProvider() {
+        assertEquals(AUTO_LYPRIO_PROVIDER_TIMEOUT_MS, lyricsAutoFetchTimeoutMs(LyricsProvider.LYPRIO))
+        assertEquals(AUTO_LYRICS_PROVIDER_TIMEOUT_MS, lyricsAutoFetchTimeoutMs(LyricsProvider.LRCLIB))
+        assertEquals(AUTO_LYRICS_PROVIDER_TIMEOUT_MS, lyricsAutoFetchTimeoutMs(LyricsProvider.BETTERLYRICS))
+        assertTrue(AUTO_LYPRIO_PROVIDER_TIMEOUT_MS < 50_000L)
+        assertTrue(AUTO_LYRICS_PROVIDER_TIMEOUT_MS <= 7_000L)
     }
 }

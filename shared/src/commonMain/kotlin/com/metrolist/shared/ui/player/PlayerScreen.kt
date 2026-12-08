@@ -866,15 +866,23 @@ fun PlayerScreen(
     val trackPresentation = rememberPlayerTrackPresentation(currentSongs, artworkRequestSize, artworkPrefetchUrls, isScreenVisible)
     val platform = LocalPlayerPlatform.current
     val playbackCurrentSong = trackPresentation.song
+    val playerConnection = LocalPlayerSession.current
+    val autoMixPreviewActiveFlow =
+        remember(playerConnection) {
+            playerConnection?.autoMixPreviewProgress?.map { it != null }?.distinctUntilChanged()
+        }
+    val isAutoMixPreviewing by
+        autoMixPreviewActiveFlow?.collectAsState(initial = playerConnection?.autoMixPreviewProgress?.value != null)
+            ?: remember { mutableStateOf(false) }
     val playerArtworkCrossfade =
-        if (playerContentState.isActive) {
+        if (playerContentState.isActive && !isAutoMixPreviewing) {
             platform.artworkCrossfade(playbackCurrentSong?.id)
         } else {
             PlayerArtworkCrossfade()
         }
     val incomingTransitionSong =
         playerArtworkCrossfade.transitionSong.takeIf {
-            it != null && playerArtworkCrossfade.progress > 0f && !uiState.isLyricsVisible
+            !isAutoMixPreviewing && it != null && playerArtworkCrossfade.progress > 0f && !uiState.isLyricsVisible
         }
     val incomingQueueItem = uiState.queueItems.firstOrNull { it.id == incomingTransitionSong?.id }
     val incomingCanvas = incomingTransitionSong?.let { uiState.preloadedCanvases[it.id] }
@@ -915,7 +923,6 @@ fun PlayerScreen(
     }
     SideEffect { onLyricsVisibleChange(uiState.isLyricsVisible) }
 
-    val playerConnection = LocalPlayerSession.current
     val isReconnecting by playerConnection?.isReconnecting?.collectWhilePlayerActive(isPlayerContentVisible && isScreenVisible)
         ?: remember { mutableStateOf(false) }
     val isPlaybackLoading by playerConnection?.isPlaybackLoading?.collectWhilePlayerActive(isPlayerContentVisible && isScreenVisible)
@@ -1130,8 +1137,13 @@ fun PlayerScreen(
             Settings.shared.animatedCoverResolution,
             prefersTallCover,
         ) { if (artworkAllowedOnNetwork) canvasLayers.select(currentSong, platform, preferTall = prefersTallCover) else null }
+    // Unexpanded player mode uses the warm album-adaptive backdrop instead of Spotify Canvas or
+    // Apple Music animated motion behind the controls.
     val canRenderCanvasThumbnail =
-        Settings.shared.isCanvasEnabled && currentCanvasLayer != null && currentCanvasLayer.source != CanvasContentSource.APPLE_MUSIC
+        shouldAllowUnexpandedCanvasBackdrop() &&
+            Settings.shared.isCanvasEnabled &&
+            currentCanvasLayer != null &&
+            currentCanvasLayer.source != CanvasContentSource.APPLE_MUSIC
     val isArtworkCover = currentCanvasLayer?.source == CanvasContentSource.APPLE_MUSIC
     val renderAnimatedCover = artworkAllowedOnNetwork && canvasLayers.shouldRender(currentCanvasLayer, playerContentState)
     val artworkOverlayContent by rememberUpdatedState<@Composable (Modifier) -> Unit> { artworkModifier ->
@@ -1289,16 +1301,24 @@ fun PlayerScreen(
     val shouldLoadLyrics = shouldFetchLyrics || (playerContentState.isActive && (Settings.shared.showLyricsOnPlayer || canvasMinimalUi))
 
     val authoritativeSong = uiState.currentSong ?: currentSong
+    val shouldPrewarmCurrentLyrics = playerContentState.isActive && !isInPipMode
     LaunchedEffect(
         authoritativeSong?.id,
         shouldLoadLyrics,
         shouldFetchLyrics,
+        shouldPrewarmCurrentLyrics,
         Settings.shared.lyricsProviderOrder,
         Settings.shared.lyricsEnabledProviders,
         Settings.shared.lyricsYoutubeCaptionsEnabled,
         Settings.shared.preferWordSyncedLyrics,
     ) {
-        if (shouldLoadLyrics && authoritativeSong != null) {
+        if (authoritativeSong == null) return@LaunchedEffect
+        if (shouldLoadLyrics) {
+            viewModel.loadLyrics(authoritativeSong)
+        } else if (shouldPrewarmCurrentLyrics) {
+            // Brief debounce avoids flooding lyrics providers when skipping rapidly through tracks,
+            // while ensuring lyrics are already loaded by the time the user expands the lyrics view.
+            delay(250L)
             viewModel.loadLyrics(authoritativeSong)
         }
     }
@@ -1660,7 +1680,12 @@ fun PlayerScreen(
             val crossfadeNextArtworkUrl = artworkCrossfade.nextArtworkUrl
             val artworkCrossfadeProgress = artworkCrossfade.progressProvider
 
-            val canvasVisible = artworkAllowedOnNetwork && contentActive && !showVideoSurface && !uiState.isLyricsVisible
+            val canvasVisible =
+                artworkAllowedOnNetwork && contentActive && !showVideoSurface &&
+                    (
+                        (showLyricsStage && Settings.shared.lyricsStageMotionBackground) ||
+                            (!uiState.isLyricsVisible && isArtworkCover && renderAnimatedCover)
+                    )
             DisposableEffect(viewModel, canvasVisible) {
                 viewModel.setCanvasVisible(canvasVisible)
                 onDispose { viewModel.setCanvasVisible(false) }
@@ -1759,7 +1784,17 @@ fun PlayerScreen(
 
                     if (isPlayerContentVisible && !isInPipMode && !isFullscreen) {
                         Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (queueCoversPlayer) 0f else 1f }) {
-                            if (playerBackground == PlayerBackgroundStyle.BLURRED_ARTWORK && currentSong?.displayThumbnail != null) {
+                            if (!uiState.isLyricsVisible && useWarmAlbumBackdrop && currentSong?.displayThumbnail != null) {
+                                WarmAlbumPlayerBackdrop(
+                                    thumbnailUrl = currentSong.displayThumbnail!!,
+                                    washColors = gradientColors,
+                                    artworkLuminance = stageArtworkLuminance,
+                                    artworkCrossfade = artworkCrossfade,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            } else if (playerBackground == PlayerBackgroundStyle.BLURRED_ARTWORK &&
+                                currentSong?.displayThumbnail != null
+                            ) {
                                 PlayerBackgroundArtwork(currentSong.displayThumbnail!!, artworkCrossfade) { backgroundUrl ->
                                     PlayerBlurredArtworkBackground(
                                         thumbnailUrl = backgroundUrl,
@@ -1783,14 +1818,6 @@ fun PlayerScreen(
                                     gradientColorStops = gradientColorStops,
                                     alpha = 1f,
                                     artworkCrossfade = artworkCrossfade,
-                                )
-                            } else if (useWarmAlbumBackdrop && currentSong?.displayThumbnail != null) {
-                                WarmAlbumPlayerBackdrop(
-                                    thumbnailUrl = currentSong.displayThumbnail!!,
-                                    washColors = gradientColors,
-                                    artworkLuminance = stageArtworkLuminance,
-                                    artworkCrossfade = artworkCrossfade,
-                                    modifier = Modifier.fillMaxSize(),
                                 )
                             }
                             if (playerBackground != PlayerBackgroundStyle.SOLID) {
@@ -1830,32 +1857,21 @@ fun PlayerScreen(
                                             transitionBounds = transitionBounds,
                                             isLandscape = useLandscapeLayout,
                                             controlsBesideArtwork = controlsBesideArtwork,
-                                            canvasReady = animatedCoverReady && isArtworkCover,
-                                            canvasKey = currentCanvasLayer?.key,
-                                            canvasTall = currentCanvasLayer?.tall == true,
+                                            canvasReady = false,
+                                            canvasKey = null,
+                                            canvasTall = false,
                                             artworkCrossfade = artworkCrossfade,
                                             textBounds = fullscreenTextBounds,
                                             favoriteBounds = fullscreenFavoriteBounds.takeIf { playerType == PlayerType.CLASSIC },
                                             onContrastChanged = { url, contrast ->
                                                 if (url == currentSong?.displayThumbnail) fullscreenContrast = contrast?.let { url to it }
                                             },
-                                            canvasContent =
-                                                if (renderAnimatedCover && !uiState.isLyricsVisible && isArtworkCover) {
-                                                    { modifier, onFrame ->
-                                                        canvasLayers.Render(
-                                                            current = currentCanvasLayer,
-                                                            playing = true,
-                                                            onError = { layer -> viewModel.retryMusicVideoCanvas(layer.songId, layer.url) },
-                                                            modifier = modifier,
-                                                            onFrame = onFrame,
-                                                        )
-                                                    }
-                                                } else {
-                                                    null
-                                                },
+                                            // Keep the unexpanded player background free of Apple Music animated motion.
+                                            canvasContent = null,
                                         )
                                     }
                                 } else if (
+                                    !useWarmAlbumBackdrop &&
                                     playerBackground != PlayerBackgroundStyle.BLURRED_ARTWORK &&
                                     usesFullscreenThumbnail && showVideoSurface && currentSong?.displayThumbnail != null
                                 ) {
@@ -1876,6 +1892,7 @@ fun PlayerScreen(
                                 }
 
                                 if (
+                                    !useWarmAlbumBackdrop &&
                                     !showFullscreenThumbnailBackground &&
                                     gradientColorStops.isNotEmpty() &&
                                     (
@@ -3229,9 +3246,10 @@ fun PlayerScreen(
                                 ) {
                                     if (applePortraitNowPlaying) {
                                         val livePortraitPosition by viewModel.currentPosition.collectWhilePlayerActive()
-                                        val portraitIsAutoMixing by
+                                        val rawPortraitAutoMixing by
                                             playerConnection?.isAutoMixTransitioning?.collectWhilePlayerActive()
                                                 ?: remember { mutableStateOf(false) }
+                                        val portraitIsAutoMixing = !isAutoMixPreviewing && rawPortraitAutoMixing
                                         Column {
                                             Spacer(modifier = Modifier.height(if (isCompactApplePortrait) 10.dp else 14.dp))
                                             AppleMusicProgressDock(
@@ -3440,9 +3458,10 @@ fun PlayerScreen(
                                             val portraitVolume by
                                                 playerConnection?.volume?.collectWhilePlayerActive()
                                                     ?: remember { mutableFloatStateOf(1f) }
-                                            val portraitIsAutoMixing by
+                                            val rawPortraitBottomAutoMixing by
                                                 playerConnection?.isAutoMixTransitioning?.collectWhilePlayerActive()
                                                     ?: remember { mutableStateOf(false) }
+                                            val portraitIsAutoMixing = !isAutoMixPreviewing && rawPortraitBottomAutoMixing
                                             Spacer(modifier = Modifier.height(if (isCompactApplePortrait) 10.dp else 14.dp))
                                             AppleMusicVolumeRow(
                                                 volume = portraitVolume,
@@ -3945,22 +3964,28 @@ private fun SongItem.toTransitionSongUiModel(
     )
 
 /**
+ * Unexpanded player mode renders the warm blurred album backdrop matching the expanded lyrics stage
+ * instead of playing Spotify Canvas or Apple Music animated motion behind the controls.
+ */
+internal fun shouldAllowUnexpandedCanvasBackdrop(): Boolean = false
+
+/**
  * Returns true when the unexpanded player should render the same gentle, warm album-adaptive room
- * as the expanded lyrics stage instead of a flat dark slab. Honors OLED Pure Black and explicit
- * alternative background styles (Blurred Artwork, Gradient, Liquid).
+ * as the expanded lyrics stage instead of a flat slab or animated Canvas/Apple Music backdrop.
+ * Honors OLED Pure Black and falls back gracefully when artwork is missing.
  */
 internal fun shouldUseWarmAlbumPlayerBackdrop(
     playerBackground: PlayerBackgroundStyle,
     isPureBlackTheme: Boolean,
     hasThumbnail: Boolean,
-): Boolean = playerBackground == PlayerBackgroundStyle.SOLID && !isPureBlackTheme && hasThumbnail
+): Boolean = !isPureBlackTheme && hasThumbnail
 
 @Composable
-private fun WarmAlbumPlayerBackdrop(
+internal fun WarmAlbumPlayerBackdrop(
     thumbnailUrl: String,
     washColors: List<Color>,
     artworkLuminance: Float,
-    artworkCrossfade: PlayerArtworkCrossfade,
+    artworkCrossfade: PlayerArtworkCrossfade = PlayerArtworkCrossfade(),
     modifier: Modifier = Modifier,
 ) {
     val targetPalette =

@@ -83,6 +83,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -134,7 +135,6 @@ import com.metrolist.shared.ui.LocalIsTv
 import com.metrolist.shared.ui.components.ARTWORK_HEAD_CONFIDENCE_THRESHOLD
 import com.metrolist.shared.ui.components.ArtworkSmartAlignment
 import com.metrolist.shared.ui.components.AutoMixNextArtworkOverlay
-import com.metrolist.shared.ui.components.BlurredArtworkBackground
 import com.metrolist.shared.ui.components.FloatingVocalControlPill
 import com.metrolist.shared.ui.components.PlayerConnectedButtonGroup
 import com.metrolist.shared.ui.components.PlayerLikeShareButtons
@@ -162,7 +162,9 @@ import com.metrolist.shared.utils.formatDuration
 import com.metrolist.shared.viewmodels.PlayerViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
@@ -223,26 +225,39 @@ fun FullscreenPlayerContent(
             } else {
                 fallbackWash ?: uiState.gradientColors
             }
-        // User preference: the blurred original artwork reads richer than the clean gradient wash,
-        // so the wash now only backs the player while artwork is unavailable.
         val backdropUrl = currentSong?.displayThumbnail
+        val fullscreenArtworkLuminance =
+            remember(washColors) {
+                washColors
+                    .takeIf { it.isNotEmpty() }
+                    ?.map { it.luminance() }
+                    ?.average()
+                    ?.toFloat() ?: 0.08f
+            }
         if (backdropUrl.isNullOrBlank()) {
-            AlbumColorWashBackground(colors = emptyList(), modifier = Modifier.fillMaxSize())
+            AlbumColorWashBackground(colors = washColors, modifier = Modifier.fillMaxSize())
+        } else if (Settings.shared.isPureBlackTheme()) {
+            Box(modifier = Modifier.fillMaxSize().background(Color.Black))
         } else {
-            BlurredArtworkBackground(
-                url = backdropUrl,
+            WarmAlbumPlayerBackdrop(
+                thumbnailUrl = backdropUrl,
+                washColors = washColors,
+                artworkLuminance = fullscreenArtworkLuminance,
                 modifier = Modifier.fillMaxSize(),
-                blurRadiusPx = with(LocalDensity.current) { 64.dp.toPx() },
-                scrimAlpha = 0.32f,
-                verticalBias = -0.12f,
-                crossfade = true,
             )
         }
         val playerSession = LocalPlayerSession.current
         val sessionVolume = playerSession?.volume?.collectAsState()
         val sessionVolumeValue = sessionVolume?.value
+        val previewActiveFlow =
+            remember(playerSession) {
+                playerSession?.autoMixPreviewProgress?.map { it != null }?.distinctUntilChanged()
+            }
+        val isAutoMixPreviewing by
+            previewActiveFlow?.collectAsState(initial = playerSession?.autoMixPreviewProgress?.value != null)
+                ?: remember { mutableStateOf(false) }
         val autoMixingState = playerSession?.isAutoMixTransitioning?.collectAsState()
-        val isAutoMixing = autoMixingState?.value == true
+        val isAutoMixing = !isAutoMixPreviewing && autoMixingState?.value == true
         Row(
             modifier = Modifier.fillMaxSize(),
             verticalAlignment = Alignment.CenterVertically,

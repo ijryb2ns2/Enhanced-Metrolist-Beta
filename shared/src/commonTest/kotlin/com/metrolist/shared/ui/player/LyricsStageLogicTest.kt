@@ -436,11 +436,12 @@ class LyricsStageLogicTest {
 
     @Test
     fun warmAlbumPlayerBackdropAndRimEdgeGlowLift() {
+        assertFalse(shouldAllowUnexpandedCanvasBackdrop())
         assertTrue(shouldUseWarmAlbumPlayerBackdrop(PlayerBackgroundStyle.SOLID, isPureBlackTheme = false, hasThumbnail = true))
+        assertTrue(shouldUseWarmAlbumPlayerBackdrop(PlayerBackgroundStyle.LIQUID, isPureBlackTheme = false, hasThumbnail = true))
+        assertTrue(shouldUseWarmAlbumPlayerBackdrop(PlayerBackgroundStyle.BLURRED_ARTWORK, isPureBlackTheme = false, hasThumbnail = true))
         assertFalse(shouldUseWarmAlbumPlayerBackdrop(PlayerBackgroundStyle.SOLID, isPureBlackTheme = true, hasThumbnail = true))
         assertFalse(shouldUseWarmAlbumPlayerBackdrop(PlayerBackgroundStyle.SOLID, isPureBlackTheme = false, hasThumbnail = false))
-        assertFalse(shouldUseWarmAlbumPlayerBackdrop(PlayerBackgroundStyle.LIQUID, isPureBlackTheme = false, hasThumbnail = true))
-        assertFalse(shouldUseWarmAlbumPlayerBackdrop(PlayerBackgroundStyle.BLURRED_ARTWORK, isPureBlackTheme = false, hasThumbnail = true))
 
         val dark = Color(0xFF10180C)
         val lifted = ambientRimEdgeColor(dark)

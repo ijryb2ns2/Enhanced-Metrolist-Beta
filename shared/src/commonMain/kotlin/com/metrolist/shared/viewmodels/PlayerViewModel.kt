@@ -1581,8 +1581,9 @@ class PlayerViewModel(
             )
         lyricsFetchJob =
             viewModelScope.launch {
-                previousFetchJob?.join()
-                previousRetimeJob?.join()
+                // previousFetchJob/previousRetimeJob are already cancelled above and every state
+                // write is gated by requestId, so start fetching immediately instead of stalling
+                // behind slow HTTP cancellation unwind on the outgoing track.
                 if (!isCurrentLyricsRequest(songId, requestId)) return@launch
                 _uiState.value = _uiState.value.copy(isLyricsLoading = skipCache || _uiState.value.lyrics.isEmpty())
                 var loaded = false

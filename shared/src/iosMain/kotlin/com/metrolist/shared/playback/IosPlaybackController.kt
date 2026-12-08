@@ -1418,6 +1418,26 @@ internal class IosPlaybackController(
             }
         }
         scope.launch {
+            player.preparedPlaybackFailures.collect { failedSongId ->
+                val currentKey = preResolveKey ?: return@collect
+                if (!currentKey.endsWith(":$failedSongId")) return@collect
+                val attempt =
+                    if (preResolveFailureKey == currentKey) {
+                        preResolveFailureCount + 1
+                    } else {
+                        preResolveFailureKey = currentKey
+                        1
+                    }
+                preResolveFailureCount = attempt
+                val retryDelayMs = preResolveRetryDelayMs(attempt) ?: return@collect
+                delay(retryDelayMs)
+                if (preResolveKey == currentKey) {
+                    preResolveKey = null
+                    triggerPreResolveRefresh()
+                }
+            }
+        }
+        scope.launch {
             var preResolveInstance: Long? = null
             val playbackSignals =
                 combine(
@@ -1833,9 +1853,15 @@ internal class IosPlaybackController(
                 canSeek = {
                     (Settings.shared.sponsorBlockEnabled || Settings.shared.sponsorBlockMusicOfftopicEnabled) &&
                         pendingPlayback.value == null &&
-                        !player.isCrossfadeReportingActive.value &&
-                        player.autoMixPreviewProgress.value == null &&
-                        !_autoMixPreviewLoading.value &&
+                        !shouldBlockSponsorBlockForAutoMix(
+                            isCrossfadeReportingActive = player.isCrossfadeReportingActive.value,
+                            isAutoMixTransitioning = player.autoMixTransitioning.value,
+                            isAutoMixPreviewActive = player.autoMixPreviewProgress.value != null,
+                            isAutoMixPreviewLoading = _autoMixPreviewLoading.value,
+                            autoMixEnabled = Settings.shared.autoMixEnabled,
+                            positionMs = player.currentPositionMs(),
+                            autoMixWindowStartMs = player.autoMixWindow.value?.startMs,
+                        ) &&
                         !guestLocked &&
                         deviceConnectRemote?.isFollowing != true &&
                         externalControllerPlayback.value == null

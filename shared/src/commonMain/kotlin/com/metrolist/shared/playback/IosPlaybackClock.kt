@@ -171,6 +171,9 @@ internal fun shouldAbortStalledCrossfade(
 
 internal const val AUTOMIX_RATE_CHANGE_THRESHOLD = 0.015f
 internal const val AUTOMIX_RATE_UPDATE_INTERVAL_MS = 120L
+internal const val AUTOMIX_TAP_READY_TIMEOUT_MS = 6_000L
+internal const val AUTOMIX_SPONSORBLOCK_GUARD_LEAD_MS = 1_500L
+internal const val AUTOMIX_SILENCE_GUARD_LEAD_MS = 1_000L
 
 /**
  * Only exposes AutoMix transition hand-off UI (artwork glide, title/lyrics crossfade, slider badge)
@@ -180,6 +183,45 @@ internal fun shouldExposeAutoMixTransitioning(
     hasActivePlan: Boolean,
     isPreviewActive: Boolean,
 ): Boolean = hasActivePlan && !isPreviewActive
+
+/**
+ * Suppresses trailing/overlapping silence skips whenever they would jump across or interrupt an
+ * active AutoMix transition or preview audition.
+ */
+internal fun shouldSuppressSilenceSkipForAutoMix(
+    silenceStartMs: Long,
+    silenceEndMs: Long,
+    autoMixWindowStartMs: Long?,
+    isCrossfadeOrPreviewActive: Boolean,
+    guardLeadMs: Long = AUTOMIX_SILENCE_GUARD_LEAD_MS,
+): Boolean {
+    if (isCrossfadeOrPreviewActive) return true
+    val windowStart = autoMixWindowStartMs?.takeIf { it > 0L } ?: return false
+    val protectedStart = (windowStart - guardLeadMs.coerceAtLeast(0L)).coerceAtLeast(0L)
+    return silenceEndMs >= protectedStart || silenceStartMs >= protectedStart
+}
+
+/**
+ * Prevents SponsorBlock outro/non-music skips from interrupting a live AutoMix transition,
+ * an interactive AutoMix preview audition, or a track about to enter its AutoMix window.
+ */
+internal fun shouldBlockSponsorBlockForAutoMix(
+    isCrossfadeReportingActive: Boolean,
+    isAutoMixTransitioning: Boolean,
+    isAutoMixPreviewActive: Boolean,
+    isAutoMixPreviewLoading: Boolean,
+    autoMixEnabled: Boolean,
+    positionMs: Long,
+    autoMixWindowStartMs: Long?,
+    guardLeadMs: Long = AUTOMIX_SPONSORBLOCK_GUARD_LEAD_MS,
+): Boolean {
+    if (isCrossfadeReportingActive || isAutoMixTransitioning || isAutoMixPreviewActive || isAutoMixPreviewLoading) {
+        return true
+    }
+    if (!autoMixEnabled) return false
+    val windowStart = autoMixWindowStartMs?.takeIf { it > 0L } ?: return false
+    return positionMs >= (windowStart - guardLeadMs.coerceAtLeast(0L)).coerceAtLeast(0L)
+}
 
 /**
  * Throttles live `AVPlayer.rate` writes so iOS CoreAudio's time-pitch unit isn't re-scheduled on

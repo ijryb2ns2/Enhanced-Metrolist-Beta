@@ -41,8 +41,12 @@ import io.ktor.http.Url
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
@@ -68,6 +72,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeSource
 import com.metrolist.shared.model.LyricsWithProvider as LyricsWithProviderModel
 
 internal const val LYRICS_PREVIEW_VIDEO_ID = "dQw4w9WgXcQ"
@@ -456,12 +461,128 @@ class LyricsRepository(
         // Offline, provider requests only time out; keep what is saved and cache no miss.
         if (!isOnline()) return finalResult
 
-        for ((index, provider) in providers.withIndex()) {
-            currentCoroutineContext().ensureActive()
-            if (bestTimingKind >= preferredTiming && index >= bestProviderIndex) continue
-            val fetch = fetchProviderLyrics(lookupVideoId, title, artist, duration, album, provider, isVideoContext = isVideoContext)
-            acceptFetch(fetch, index)
-            if (bestTimingKind >= preferredTiming && index >= bestProviderIndex) break
+        val candidateIndices =
+            providers.indices.filter { index ->
+                !(bestTimingKind >= preferredTiming && index >= bestProviderIndex)
+            }
+        if (candidateIndices.isNotEmpty()) {
+            coroutineScope {
+                val resultsChannel = Channel<Pair<Int, ProviderLyricsFetch>>(capacity = candidateIndices.size)
+                val semaphore = Semaphore(AUTO_FETCH_CONCURRENCY)
+                val completed = BooleanArray(providers.size)
+                // Any skipped indices are already strictly worse than the cached hit.
+                for (i in providers.indices) {
+                    if (i !in candidateIndices) completed[i] = true
+                }
+                val primaryCount = minOf(AUTO_FETCH_PRIMARY_PARALLEL, candidateIndices.size)
+                // Single structured parent Job cancels every primary & staggered fallback worker cleanly
+                // without sharing a mutable job collection across Dispatchers.Default threads.
+                val fetchWorkersJob =
+                    launch {
+                        fun launchProvider(index: Int) {
+                            val provider = providers[index]
+                            launch {
+                                val fetch =
+                                    semaphore.withPermit {
+                                        fetchProviderLyrics(
+                                            videoId = lookupVideoId,
+                                            title = title,
+                                            artist = artist,
+                                            duration = duration,
+                                            album = album,
+                                            provider = provider,
+                                            isVideoContext = isVideoContext,
+                                            timeoutMs = lyricsAutoFetchTimeoutMs(provider),
+                                        )
+                                    }
+                                resultsChannel.trySend(index to fetch)
+                            }
+                        }
+
+                        // Race top-priority providers immediately in parallel so fast providers (LrcLib,
+                        // lrc.red, BetterLyrics) appear within ~200ms instead of blocking up to 50s behind
+                        // a slow or stalled Lyprio request.
+                        for (k in 0 until primaryCount) {
+                            launchProvider(candidateIndices[k])
+                        }
+                        if (primaryCount < candidateIndices.size) {
+                            delay(AUTO_FETCH_FALLBACK_STAGGER_MS)
+                            for (k in primaryCount until candidateIndices.size) {
+                                launchProvider(candidateIndices[k])
+                            }
+                        }
+                    }
+
+                fun allHigherPriorityCompleted(): Boolean {
+                    val limit = bestProviderIndex.coerceAtMost(providers.size)
+                    for (i in 0 until limit) {
+                        if (!completed[i]) return false
+                    }
+                    return true
+                }
+
+                fun canStopEarly(): Boolean =
+                    bestTimingKind >= preferredTiming &&
+                        bestProviderIndex < providers.size &&
+                        allHigherPriorityCompleted()
+
+                var received = 0
+                var firstUsableMark: TimeSource.Monotonic.ValueTimeMark? =
+                    if (finalResult != null) TimeSource.Monotonic.markNow() else null
+                var firstSyncedMark: TimeSource.Monotonic.ValueTimeMark? =
+                    if (finalResult != null && bestTimingKind != LyricsTimingKind.UNSYNCED) {
+                        TimeSource.Monotonic.markNow()
+                    } else {
+                        null
+                    }
+                try {
+                    while (received < candidateIndices.size && !canStopEarly()) {
+                        currentCoroutineContext().ensureActive()
+                        val remainingGraceMs: Long? =
+                            when {
+                                firstSyncedMark != null -> {
+                                    val budget =
+                                        if (bestTimingKind >= preferredTiming) {
+                                            AUTO_FETCH_SYNCED_UPGRADE_GRACE_MS
+                                        } else {
+                                            AUTO_FETCH_WORD_UPGRADE_GRACE_MS
+                                        }
+                                    (budget - firstSyncedMark.elapsedNow().inWholeMilliseconds).coerceAtLeast(0L)
+                                }
+
+                                firstUsableMark != null -> {
+                                    (AUTO_FETCH_UNSYNCED_UPGRADE_GRACE_MS - firstUsableMark.elapsedNow().inWholeMilliseconds)
+                                        .coerceAtLeast(0L)
+                                }
+
+                                else -> null
+                            }
+                        val nextPair =
+                            if (remainingGraceMs == null) {
+                                resultsChannel.receive()
+                            } else if (remainingGraceMs == 0L) {
+                                break
+                            } else {
+                                withTimeoutOrNull(remainingGraceMs) { resultsChannel.receive() } ?: break
+                            }
+                        val (idx, fetch) = nextPair
+                        completed[idx] = true
+                        received += 1
+                        val hadResult = finalResult != null
+                        val hadSynced = hadResult && bestTimingKind != LyricsTimingKind.UNSYNCED
+                        acceptFetch(fetch, idx)
+                        if (!hadResult && finalResult != null) {
+                            firstUsableMark = TimeSource.Monotonic.markNow()
+                        }
+                        if (!hadSynced && finalResult != null && bestTimingKind != LyricsTimingKind.UNSYNCED) {
+                            firstSyncedMark = TimeSource.Monotonic.markNow()
+                        }
+                    }
+                } finally {
+                    fetchWorkersJob.cancel()
+                    resultsChannel.close()
+                }
+            }
         }
 
         val selectedResult = finalResult
@@ -583,12 +704,11 @@ class LyricsRepository(
         provider: LyricsProvider,
         allSources: Boolean = false,
         isVideoContext: Boolean = false,
+        timeoutMs: Long = if (provider == LyricsProvider.LYPRIO) LyprioLyricsProvider.SEARCH_TIMEOUT_MS else PROVIDER_TIMEOUT_MS,
     ): ProviderLyricsFetch {
         val normalizedVideoId = videoId?.takeIf { it.isNotBlank() }
         return try {
-            withTimeoutOrNull(
-                (if (provider == LyricsProvider.LYPRIO) LyprioLyricsProvider.SEARCH_TIMEOUT_MS else PROVIDER_TIMEOUT_MS).milliseconds,
-            ) {
+            withTimeoutOrNull(timeoutMs.milliseconds) {
                 ProviderLyricsFetch(
                     lyrics =
                         if (allSources) {
@@ -778,23 +898,57 @@ class LyricsRepository(
                 !skipCache && (isRetiredLyricsProvider(it.provider) || providerPriority(it.provider, providers) != Int.MAX_VALUE)
             }
         bestResult?.let { onLyricsAvailable(it) }
-        for ((index, provider) in providers.withIndex()) {
-            currentCoroutineContext().ensureActive()
-            val results = fetchProviderLyrics(videoId, title, artist, duration, album, provider, isVideoContext = true)
-            for (result in results.lyrics) {
-                if (!usableProviderLyrics(LyricsUtils.parseLyrics(result.lyrics))) continue
-                val current = bestResult
-                if (current == null || prefersLyrics(result, current, providers, Settings.shared.preferWordSyncedLyrics)) {
-                    bestResult = result
-                    currentCoroutineContext().ensureActive()
-                    onLyricsAvailable(result)
+        if (providers.isNotEmpty() && isOnline()) {
+            coroutineScope {
+                val resultsChannel = Channel<Pair<Int, ProviderLyricsFetch>>(capacity = providers.size)
+                val completed = BooleanArray(providers.size)
+                val jobs =
+                    providers.mapIndexed { index, provider ->
+                        launch {
+                            val fetch =
+                                fetchProviderLyrics(
+                                    videoId = videoId,
+                                    title = title,
+                                    artist = artist,
+                                    duration = duration,
+                                    album = album,
+                                    provider = provider,
+                                    isVideoContext = true,
+                                    timeoutMs = lyricsAutoFetchTimeoutMs(provider),
+                                )
+                            resultsChannel.trySend(index to fetch)
+                        }
+                    }
+                try {
+                    var received = 0
+                    while (received < providers.size) {
+                        currentCoroutineContext().ensureActive()
+                        val (idx, results) = resultsChannel.receive()
+                        completed[idx] = true
+                        received += 1
+                        for (result in results.lyrics) {
+                            if (!usableProviderLyrics(LyricsUtils.parseLyrics(result.lyrics))) continue
+                            val current = bestResult
+                            if (current == null || prefersLyrics(result, current, providers, Settings.shared.preferWordSyncedLyrics)) {
+                                bestResult = result
+                                currentCoroutineContext().ensureActive()
+                                onLyricsAvailable(result)
+                            }
+                        }
+                        val best = bestResult
+                        val bestIdx = best?.let { providerPriority(it.provider, providers) } ?: Int.MAX_VALUE
+                        if (best != null &&
+                            LyricsUtils.hasPlaybackTiming(LyricsUtils.parseLyrics(best.lyrics)) &&
+                            bestIdx < providers.size &&
+                            (0 until bestIdx).all { completed[it] }
+                        ) {
+                            break
+                        }
+                    }
+                } finally {
+                    jobs.forEach(Job::cancel)
+                    resultsChannel.close()
                 }
-            }
-            val best = bestResult
-            if (best != null && LyricsUtils.hasPlaybackTiming(LyricsUtils.parseLyrics(best.lyrics)) &&
-                providerPriority(best.provider, providers) <= index
-            ) {
-                break
             }
         }
         return bestResult
@@ -1627,10 +1781,22 @@ class LyricsRepository(
         val LEGACY_AI_TRANSLATION_CACHE_VERSIONS = listOf("v2", "v3", "v4", "v5")
         const val SYNCED_TRANSLATION_PREFIX = "METROLIST_TRANSLATION_V2:"
         const val PROVIDER_TIMEOUT_MS = 10_000L
+        const val AUTO_FETCH_CONCURRENCY = 4
+        const val AUTO_FETCH_PRIMARY_PARALLEL = 4
+        const val AUTO_FETCH_FALLBACK_STAGGER_MS = 850L
+        const val AUTO_FETCH_SYNCED_UPGRADE_GRACE_MS = 1_800L
+        const val AUTO_FETCH_WORD_UPGRADE_GRACE_MS = 2_800L
+        const val AUTO_FETCH_UNSYNCED_UPGRADE_GRACE_MS = 4_000L
         const val PROVIDER_RESULTS_CONCURRENCY = 12
         const val NEGATIVE_CACHE_TTL_MS = 7 * 24 * 60 * 60_000L
     }
 }
+
+internal const val AUTO_LYRICS_PROVIDER_TIMEOUT_MS = 7_000L
+internal const val AUTO_LYPRIO_PROVIDER_TIMEOUT_MS = 12_000L
+
+internal fun lyricsAutoFetchTimeoutMs(provider: LyricsProvider): Long =
+    if (provider == LyricsProvider.LYPRIO) AUTO_LYPRIO_PROVIDER_TIMEOUT_MS else AUTO_LYRICS_PROVIDER_TIMEOUT_MS
 
 internal data class CachedLyricsTranslation(
     val result: LyricsAiResult?,

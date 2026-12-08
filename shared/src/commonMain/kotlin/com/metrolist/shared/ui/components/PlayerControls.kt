@@ -255,6 +255,7 @@ fun PlayerPrimaryControls(
                 Icon(
                     imageVector = MetrolistIcons.Outlined.FastForward,
                     contentDescription = previousText,
+                    tint = LocalContentColor.current,
                     modifier =
                         Modifier
                             .size(sideGlyph)
@@ -289,6 +290,7 @@ fun PlayerPrimaryControls(
                     Icon(
                         if (isPlaying) MetrolistIcons.Filled.Pause else MetrolistIcons.Filled.PlayArrow,
                         if (isPlaying) pauseText else playText,
+                        tint = LocalContentColor.current,
                         modifier = Modifier.size(playGlyph),
                     )
                 }
@@ -303,6 +305,7 @@ fun PlayerPrimaryControls(
                 Icon(
                     imageVector = MetrolistIcons.Outlined.FastForward,
                     contentDescription = nextText,
+                    tint = LocalContentColor.current,
                     modifier = Modifier.size(sideGlyph),
                 )
             }
