@@ -194,6 +194,10 @@ private const val AUTOMIX_MIN_OUTGOING_MS = 20_000L
 private const val AUTOMIX_PREVIEW_ZONE_RIGHT = 0.86f
 private const val AUTOMIX_INCOMING_BUFFER_DURATION_SEC = 12.0
 private const val AUTOMIX_CUE_TOLERANCE_MS = 120L
+private const val AUTOMIX_PREVIEW_TICK_MS = 33L
+private const val AUTOMIX_PREVIEW_SEEK_TIMEOUT_MS = 4_000L
+private const val AUTOMIX_PREVIEW_BUFFER_WAIT_MS = 1_200L
+private const val AUTOMIX_PREVIEW_MIN_BUFFER_AHEAD_MS = 1_500L
 
 @OptIn(ExperimentalForeignApi::class)
 class MusicPlayer internal constructor(
@@ -308,7 +312,15 @@ class MusicPlayer internal constructor(
         sampleChanges.trySend(Unit)
     }
 
-    internal fun currentPositionMs(): Long = nativePositionMs().coerceAtMost(_duration.value.takeIf { it > 0L } ?: Long.MAX_VALUE)
+    internal fun currentPositionMs(): Long {
+        val raw =
+            if (isAutoMixPreviewActive) {
+                previewReturnPositionMs ?: _currentPosition.value
+            } else {
+                nativePositionMs()
+            }
+        return raw.coerceAtMost(_duration.value.takeIf { it > 0L } ?: Long.MAX_VALUE)
+    }
 
     private fun nativePositionMs(): Long {
         expireStalePendingSeeks()
@@ -374,8 +386,11 @@ class MusicPlayer internal constructor(
     private var activeAutoMixPlan: AutoMixPlan? = null
         set(value) {
             field = value
-            _autoMixTransitioning.value = value != null
+            _autoMixTransitioning.value =
+                shouldExposeAutoMixTransitioning(hasActivePlan = value != null, isPreviewActive = isAutoMixPreviewActive)
         }
+    private var lastOutgoingRateUpdateMark: TimeSource.Monotonic.ValueTimeMark? = null
+    private var lastIncomingRateUpdateMark: TimeSource.Monotonic.ValueTimeMark? = null
     private var cachedAutoMixPlanKey: String? = null
     private var cachedAutoMixPlan: AutoMixPlan? = null
     private var previewAutoMixConfig: AutoMixTransitionConfig? = null
@@ -388,6 +403,8 @@ class MusicPlayer internal constructor(
     private var previewWasPlaying = false
     private var previewTickerJob: Job? = null
     private var previewFinishJob: Job? = null
+    private var previewSeekTimeoutJob: Job? = null
+    private var previewBufferWaitJob: Job? = null
     private val _autoMixPreviewProgress = MutableStateFlow<Float?>(null)
     internal val autoMixPreviewProgress: StateFlow<Float?> = _autoMixPreviewProgress.asStateFlow()
     private val activePitchAvailability = MutableStateFlow(MutableStateFlow(false))
@@ -933,6 +950,7 @@ class MusicPlayer internal constructor(
             }
 
         if (!preservePlaybackInstance) {
+            clearAutoMixPreviewState()
             silenceAnalysisJob?.cancel()
             silenceAnalysisJob = null
             silenceMapSongId = null
@@ -1340,19 +1358,7 @@ class MusicPlayer internal constructor(
         pauseOnMute.cancelResume()
         wasPlayingBeforeInterruption = false
         pendingInterruptionRecovery = false
-        previewTickerJob?.cancel()
-        previewTickerJob = null
-        previewFinishJob?.cancel()
-        previewFinishJob = null
-        isAutoMixPreviewActive = false
-        previewAutoMixConfig = null
-        previewPlan = null
-        previewLeadInMs = 0L
-        previewLeadOutStartIncomingMs = null
-        previewIncomingCued = false
-        previewReturnPositionMs = null
-        previewWasPlaying = false
-        _autoMixPreviewProgress.value = null
+        clearAutoMixPreviewState()
         cancelActiveCrossfade()
         player.pause()
         wantsPlayback = false
@@ -1466,6 +1472,7 @@ class MusicPlayer internal constructor(
     fun seekTo(position: Long) {
         playbackCommandEvents.update { it + 1 }
         _currentPosition.value = currentPositionMs()
+        clearAutoMixPreviewState()
         sampleChanges.trySend(Unit)
         cancelActiveCrossfade()
         lastSilenceSkipEndMs = 0L
@@ -1534,15 +1541,17 @@ class MusicPlayer internal constructor(
             playbackNormalizationGain(nextResource?.loudnessDb, normalizationEnabled, level, nextResource?.perceptualLoudnessDb)
         audioTapGain.value = currentNormalizationGain.coerceAtLeast(1f)
         preparedPlayback?.audioTapGain?.value = nextNormalizationGain.coerceAtLeast(1f)
+        val startMark = crossfadeStartMs
+        val endMark = crossfadeEndMs
         val progress =
-            if (crossfadeStartMs != null && crossfadeEndMs != null) {
-                playbackCrossfadeProgress(crossfadeStartMs!!, crossfadeEndMs!!, positionMs)
+            if (startMark != null && endMark != null) {
+                playbackCrossfadeProgress(startMark, endMark, positionMs)
             } else {
                 0f
             }
         val activePlan =
             activeAutoMixPlan?.takeIf {
-                crossfadeStartMs != null && (Settings.shared.autoMixEnabled || isAutoMixPreviewActive)
+                startMark != null && (Settings.shared.autoMixEnabled || isAutoMixPreviewActive)
             }
         val (outgoingGain, incomingGain) =
             if (activePlan != null) {
@@ -1553,16 +1562,26 @@ class MusicPlayer internal constructor(
                     val baseSpeed = _playbackSpeed.value
                     val targetOutRate = baseSpeed * frame.outgoingRateMultiplier
                     if (player.timeControlStatus == AVPlayerTimeControlStatusPlaying &&
-                        abs(player.rate - targetOutRate) > 0.005f
+                        shouldUpdateAutoMixPlayerRate(
+                            currentRate = player.rate,
+                            targetRate = targetOutRate,
+                            elapsedSinceLastUpdateMs = lastOutgoingRateUpdateMark?.elapsedNow()?.inWholeMilliseconds,
+                        )
                     ) {
                         player.rate = targetOutRate
+                        lastOutgoingRateUpdateMark = TimeSource.Monotonic.markNow()
                     }
                     val targetInRate = baseSpeed * frame.incomingRateMultiplier
                     preparedPlayback?.player?.let { nextPlayer ->
                         if (nextPlayer.timeControlStatus == AVPlayerTimeControlStatusPlaying &&
-                            abs(nextPlayer.rate - targetInRate) > 0.005f
+                            shouldUpdateAutoMixPlayerRate(
+                                currentRate = nextPlayer.rate,
+                                targetRate = targetInRate,
+                                elapsedSinceLastUpdateMs = lastIncomingRateUpdateMark?.elapsedNow()?.inWholeMilliseconds,
+                            )
                         ) {
                             nextPlayer.rate = targetInRate
+                            lastIncomingRateUpdateMark = TimeSource.Monotonic.markNow()
                         }
                     }
                 }
@@ -1570,6 +1589,8 @@ class MusicPlayer internal constructor(
             } else {
                 audioTapAutoMixDsp.value = AutoMixDeckDspState.BYPASS
                 preparedPlayback?.audioTapAutoMixDsp?.value = AutoMixDeckDspState.BYPASS
+                lastOutgoingRateUpdateMark = null
+                lastIncomingRateUpdateMark = null
                 playbackCrossfadeGains(progress)
             }
         player.volume =
@@ -1767,8 +1788,16 @@ class MusicPlayer internal constructor(
         prepared.preCuedStartMs = null
         prepared.preCueInFlightMs = null
         activeAutoMixPlan = null
+        lastOutgoingRateUpdateMark = null
+        lastIncomingRateUpdateMark = null
         audioTapAutoMixDsp.value = AutoMixDeckDspState.BYPASS
         prepared.audioTapAutoMixDsp.value = AutoMixDeckDspState.BYPASS
+        // Restore outgoing deck speed in case a QUICK_CUT vinyl slowdown was interrupted mid-fade.
+        if (wantsPlayback && player.timeControlStatus == AVPlayerTimeControlStatusPlaying &&
+            abs(player.rate - _playbackSpeed.value) > 0.005f
+        ) {
+            player.rate = _playbackSpeed.value
+        }
         applyPlaybackVolume()
         sampleChanges.trySend(Unit)
     }
@@ -1916,6 +1945,35 @@ class MusicPlayer internal constructor(
             prepared.item.status == AVPlayerItemStatusReadyToPlay
     }
 
+    private fun clearAutoMixPreviewState() {
+        val wasPreviewing = isAutoMixPreviewActive || previewAutoMixConfig != null
+        previewTickerJob?.cancel()
+        previewTickerJob = null
+        previewFinishJob?.cancel()
+        previewFinishJob = null
+        previewSeekTimeoutJob?.cancel()
+        previewSeekTimeoutJob = null
+        previewBufferWaitJob?.cancel()
+        previewBufferWaitJob = null
+        isAutoMixPreviewActive = false
+        previewAutoMixConfig = null
+        previewPlan = null
+        previewLeadInMs = 0L
+        previewLeadOutStartIncomingMs = null
+        previewIncomingCued = false
+        previewReturnPositionMs = null
+        previewWasPlaying = false
+        lastOutgoingRateUpdateMark = null
+        lastIncomingRateUpdateMark = null
+        _autoMixPreviewProgress.value = null
+        if (wasPreviewing) {
+            activeAutoMixPlan = null
+        } else {
+            _autoMixTransitioning.value =
+                shouldExposeAutoMixTransitioning(hasActivePlan = activeAutoMixPlan != null, isPreviewActive = false)
+        }
+    }
+
     internal fun startAutoMixPreview(config: AutoMixTransitionConfig): Boolean {
         val prepared = preparedPlayback ?: return false
         val endMs = playbackEndMs()
@@ -1925,6 +1983,10 @@ class MusicPlayer internal constructor(
         previewTickerJob = null
         previewFinishJob?.cancel()
         previewFinishJob = null
+        previewSeekTimeoutJob?.cancel()
+        previewSeekTimeoutJob = null
+        previewBufferWaitJob?.cancel()
+        previewBufferWaitJob = null
         if (!isAutoMixPreviewActive) {
             previewReturnPositionMs = nativePositionMs()
             previewWasPlaying = wantsPlayback
@@ -1932,8 +1994,11 @@ class MusicPlayer internal constructor(
         cancelActiveCrossfade()
         previewAutoMixConfig = config
         isAutoMixPreviewActive = true
+        _autoMixTransitioning.value = false
         previewLeadOutStartIncomingMs = null
         previewIncomingCued = false
+        lastOutgoingRateUpdateMark = null
+        lastIncomingRateUpdateMark = null
         _autoMixPreviewProgress.value = 0f
 
         val plan = preparedAutoMixPlan(prepared, endMs)
@@ -1963,20 +2028,26 @@ class MusicPlayer internal constructor(
 
         var deckAReady = false
         var deckBReady = false
+        var launched = false
 
-        fun launchIfBothCued() {
-            if (!deckAReady || !deckBReady) return
+        fun startPreviewPlayback() {
             if (seekGeneration != resourceReloadGeneration || seekPlaybackInstanceId != playbackInstanceId) return
+            previewSeekTimeoutJob?.cancel()
+            previewSeekTimeoutJob = null
             clearPositionSeek()
             if (isAutoMixPreviewActive && preparedPlayback === prepared) {
                 previewIncomingCued = true
                 _autoMixPreviewProgress.value = 0f
+                _autoMixTransitioning.value = false
                 player.volume = _volume.value
                 player.play()
-                if (_playbackSpeed.value != 1f) player.rate = _playbackSpeed.value
+                if (abs(player.rate - _playbackSpeed.value) > 0.005f) {
+                    player.rate = _playbackSpeed.value
+                }
                 updatePlaybackObservation()
                 sampleChanges.trySend(Unit)
-                // Dedicated 60Hz clock reading real AVPlayer CMTime so the waveform playhead & DSP stay sample-accurate.
+                // Single 30Hz clock reading real AVPlayer CMTime (fadeIntervalMs is disabled during
+                // preview so two timers never double-tick DSP or AVPlayer.rate on Main).
                 previewTickerJob?.cancel()
                 previewTickerJob =
                     scope.launch(Dispatchers.Main.immediate) {
@@ -1984,11 +2055,55 @@ class MusicPlayer internal constructor(
                             if (!isPositionSeekPending && !isResourceReloadSeekPending) {
                                 updatePreparedPlayback(nativePositionMs(), playbackEndMs())
                             }
-                            delay(16L)
+                            delay(AUTOMIX_PREVIEW_TICK_MS)
                         }
                     }
             }
         }
+
+        fun launchIfBothCued() {
+            if (launched || !deckAReady || !deckBReady) return
+            if (seekGeneration != resourceReloadGeneration || seekPlaybackInstanceId != playbackInstanceId) return
+            launched = true
+            if (isLocalPreparedPlayback(prepared)) {
+                startPreviewPlayback()
+                return
+            }
+            // Give remote Deck B a brief non-blocking buffer head-start at incomingStartMs before
+            // Deck A starts its 1.5s lead-in so the incoming track doesn't starve right at the mix.
+            previewBufferWaitJob?.cancel()
+            previewBufferWaitJob =
+                scope.launch(Dispatchers.Main.immediate) {
+                    val waitMark = TimeSource.Monotonic.markNow()
+                    while (isAutoMixPreviewActive &&
+                        preparedPlayback === prepared &&
+                        seekGeneration == resourceReloadGeneration &&
+                        seekPlaybackInstanceId == playbackInstanceId
+                    ) {
+                        val ahead = incomingBufferedAheadMs(plan.incomingStartMs, itemLoadedRangesMs(prepared.item))
+                        if (ahead >= AUTOMIX_PREVIEW_MIN_BUFFER_AHEAD_MS ||
+                            waitMark.elapsedNow().inWholeMilliseconds >= AUTOMIX_PREVIEW_BUFFER_WAIT_MS
+                        ) {
+                            break
+                        }
+                        delay(60L)
+                    }
+                    startPreviewPlayback()
+                }
+        }
+
+        // Guard against stalled or dropped AVPlayer seek callbacks on flaky remote streams.
+        previewSeekTimeoutJob =
+            scope.launch(Dispatchers.Main.immediate) {
+                delay(AUTOMIX_PREVIEW_SEEK_TIMEOUT_MS)
+                if (!launched &&
+                    isAutoMixPreviewActive &&
+                    seekGeneration == resourceReloadGeneration &&
+                    seekPlaybackInstanceId == playbackInstanceId
+                ) {
+                    stopAutoMixPreview()
+                }
+            }
 
         // Pre-cue Deck B to its exact incoming beat BEFORE Deck A starts so the mix enters on the exact millisecond.
         val incomingCueTime = CMTimeMakeWithSeconds(plan.incomingStartMs.coerceAtLeast(0L).toDouble() / 1000.0, 600)
@@ -2020,50 +2135,70 @@ class MusicPlayer internal constructor(
     }
 
     internal fun stopAutoMixPreview() {
-        previewTickerJob?.cancel()
-        previewTickerJob = null
-        previewFinishJob?.cancel()
-        previewFinishJob = null
-        if (!isAutoMixPreviewActive && previewAutoMixConfig == null) return
+        if (!isAutoMixPreviewActive && previewAutoMixConfig == null) {
+            previewTickerJob?.cancel()
+            previewTickerJob = null
+            previewFinishJob?.cancel()
+            previewFinishJob = null
+            previewSeekTimeoutJob?.cancel()
+            previewSeekTimeoutJob = null
+            previewBufferWaitJob?.cancel()
+            previewBufferWaitJob = null
+            return
+        }
         val returnPos = previewReturnPositionMs
         val shouldResume = previewWasPlaying
-        isAutoMixPreviewActive = false
-        previewAutoMixConfig = null
-        previewPlan = null
-        previewLeadInMs = 0L
-        previewLeadOutStartIncomingMs = null
-        previewIncomingCued = false
-        previewReturnPositionMs = null
-        previewWasPlaying = false
-        _autoMixPreviewProgress.value = null
+        // Pause Deck A & arm a pending seek BEFORE clearing isAutoMixPreviewActive so no periodic
+        // observer tick sees Deck A still sitting at the outro and accidentally starts a real skip.
+        player.pause()
+        val seekGeneration = ++resourceReloadGeneration
+        val seekPlaybackInstanceId = playbackInstanceId
+        if (returnPos != null) {
+            beginPositionSeek()
+            _currentPosition.value = returnPos
+        } else {
+            clearPositionSeek()
+        }
+        clearAutoMixPreviewState()
         cancelActiveCrossfade()
         audioTapAutoMixDsp.value = AutoMixDeckDspState.BYPASS
         preparedPlayback?.audioTapAutoMixDsp?.value = AutoMixDeckDspState.BYPASS
+        _autoMixTransitioning.value = false
         if (returnPos != null) {
             val targetTime = CMTimeMakeWithSeconds(returnPos.toDouble() / 1000.0, 600)
             val zeroCMTime = CMTimeMakeWithSeconds(0.0, 600)
             player.seekToTime(targetTime, toleranceBefore = zeroCMTime, toleranceAfter = zeroCMTime) { _ ->
                 scope.launch(Dispatchers.Main.immediate) {
+                    if (seekGeneration != resourceReloadGeneration || seekPlaybackInstanceId != playbackInstanceId) {
+                        return@launch
+                    }
+                    clearPositionSeek()
+                    _currentPosition.value = returnPos
                     if (shouldResume) {
                         configureAudioSession()
                         wantsPlayback = true
                         _isPlaying.value = true
                         player.play()
-                        if (_playbackSpeed.value != 1f) player.rate = _playbackSpeed.value
+                        if (abs(player.rate - _playbackSpeed.value) > 0.005f) {
+                            player.rate = _playbackSpeed.value
+                        }
                     } else {
                         player.pause()
                         wantsPlayback = false
                         _isPlaying.value = false
                     }
-                    applyPlaybackVolume()
+                    applyPlaybackVolume(returnPos)
                     updatePlaybackObservation()
+                    updateNowPlayingInfo()
                     sampleChanges.trySend(Unit)
                 }
             }
-            _currentPosition.value = returnPos
+            updatePlaybackObservation()
+            sampleChanges.trySend(Unit)
         } else {
             applyPlaybackVolume()
             updatePlaybackObservation()
+            updateNowPlayingInfo()
             sampleChanges.trySend(Unit)
         }
     }
@@ -2119,16 +2254,18 @@ class MusicPlayer internal constructor(
             autoMixPlan?.let { (endMs - it.outgoingStartMs).coerceAtLeast(it.fadeDurationMs) }
                 ?: prepared?.let { preparedFadeDurationMs(it, endMs) }
                 ?: 0L
-        _autoMixWindow.value =
-            if (Settings.shared.autoMixEnabled || isAutoMixPreviewActive) {
-                displayAutoMixPlan
-                    ?.takeIf { endMs > 0L }
-                    ?.let {
-                        AutoMixWindow(it.outgoingStartMs, (it.outgoingStartMs + it.fadeDurationMs).coerceAtMost(endMs))
-                    }
-            } else {
-                null
-            }
+        if (!isAutoMixPreviewActive) {
+            _autoMixWindow.value =
+                if (Settings.shared.autoMixEnabled) {
+                    displayAutoMixPlan
+                        ?.takeIf { endMs > 0L }
+                        ?.let {
+                            AutoMixWindow(it.outgoingStartMs, (it.outgoingStartMs + it.fadeDurationMs).coerceAtMost(endMs))
+                        }
+                } else {
+                    null
+                }
+        }
         val boundary =
             if (wantsPlayback && !isPositionSeekPending && !isResourceReloadSeekPending) {
                 nextIosPlaybackBoundaryMs(
@@ -2150,7 +2287,9 @@ class MusicPlayer internal constructor(
             fadeIntervalMs =
                 when {
                     !wantsPlayback || isPositionSeekPending || isResourceReloadSeekPending -> null
-                    crossfadeStartMs != null || crossfadeAwaitingIncoming || isAutoMixPreviewActive -> 20L
+                    // previewTickerJob drives preview at a single 30Hz clock; skip the duplicate 50Hz timer.
+                    isAutoMixPreviewActive -> null
+                    crossfadeStartMs != null || crossfadeAwaitingIncoming -> 25L
                     sleepFadeStart != null && positionMs >= sleepFadeStart -> 100L
                     else -> null
                 },
@@ -2186,7 +2325,9 @@ class MusicPlayer internal constructor(
                 ?.id != prepared.song.id ||
             !isNextQueueIndex(prepared.queueIndex)
         ) {
+            val wasPreviewing = isAutoMixPreviewActive
             cancelPreparedPlayback()
+            if (wasPreviewing) stopAutoMixPreview()
             return
         }
         if (!wantsPlayback || durationMs <= 0L) return
@@ -2375,9 +2516,12 @@ class MusicPlayer internal constructor(
         previewTickerJob?.cancel()
         previewTickerJob = null
         player.volume = 0f
+        player.pause()
         prepared.player.volume = _volume.value
         prepared.audioTapAutoMixDsp.value = AutoMixDeckDspState.BYPASS
         audioTapAutoMixDsp.value = AutoMixDeckDspState.BYPASS
+        lastOutgoingRateUpdateMark = null
+        lastIncomingRateUpdateMark = null
         if (prepared.player.timeControlStatus != AVPlayerTimeControlStatusPlaying) {
             prepared.player.play()
         }
@@ -2415,7 +2559,7 @@ class MusicPlayer internal constructor(
                     ) {
                         break
                     }
-                    delay(16L)
+                    delay(AUTOMIX_PREVIEW_TICK_MS)
                 }
                 stopAutoMixPreview()
             }
@@ -2483,6 +2627,8 @@ class MusicPlayer internal constructor(
         audioTapAutoMixDsp = prepared.audioTapAutoMixDsp
         audioTapAutoMixDsp.value = AutoMixDeckDspState.BYPASS
         activeAutoMixPlan = null
+        lastOutgoingRateUpdateMark = null
+        lastIncomingRateUpdateMark = null
         if (wantsPlayback && player.timeControlStatus == AVPlayerTimeControlStatusPlaying &&
             abs(player.rate - _playbackSpeed.value) > 0.005f
         ) {

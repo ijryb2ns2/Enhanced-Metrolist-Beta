@@ -2,6 +2,8 @@ package com.metrolist.shared.playback
 
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.settings.Settings
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlin.math.abs
@@ -240,6 +242,7 @@ private data class AutoMixOverrideEntry(
 )
 
 object AutoMixTransitionStore {
+    private val lock = SynchronizedObject()
     private val json =
         Json {
             ignoreUnknownKeys = true
@@ -273,20 +276,21 @@ object AutoMixTransitionStore {
         s.autoMixEffect = config.effect.name
     }
 
-    private fun loadOverrides(): Map<String, AutoMixTransitionConfig> {
-        val raw = Settings.shared.autoMixOverridesJson
-        if (raw == cachedOverridesRaw) return cachedOverridesMap
-        cachedOverridesRaw = raw
-        cachedOverridesMap =
-            if (raw.isBlank()) {
-                emptyMap()
-            } else {
-                runCatching {
-                    json.decodeFromString<List<AutoMixOverrideEntry>>(raw).associate { it.pairKey to it.config }
-                }.getOrDefault(emptyMap())
-            }
-        return cachedOverridesMap
-    }
+    private fun loadOverrides(): Map<String, AutoMixTransitionConfig> =
+        synchronized(lock) {
+            val raw = Settings.shared.autoMixOverridesJson
+            if (raw == cachedOverridesRaw) return@synchronized cachedOverridesMap
+            cachedOverridesRaw = raw
+            cachedOverridesMap =
+                if (raw.isBlank()) {
+                    emptyMap()
+                } else {
+                    runCatching {
+                        json.decodeFromString<List<AutoMixOverrideEntry>>(raw).associate { it.pairKey to it.config }
+                    }.getOrDefault(emptyMap())
+                }
+            cachedOverridesMap
+        }
 
     fun getOverride(outgoingId: String, incomingId: String): AutoMixTransitionConfig? =
         loadOverrides()[pairKey(outgoingId, incomingId)]
@@ -296,36 +300,47 @@ object AutoMixTransitionStore {
         incomingId: String,
         config: AutoMixTransitionConfig,
     ) {
-        val map = loadOverrides().toMutableMap()
-        val key = pairKey(outgoingId, incomingId)
-        map.remove(key)
-        map[key] = config.copy(isCustomized = true)
-        while (map.size > 128) {
-            val oldest = map.keys.firstOrNull() ?: break
-            map.remove(oldest)
-        }
-        val encoded = json.encodeToString(map.entries.map { AutoMixOverrideEntry(it.key, it.value) })
-        cachedOverridesRaw = encoded
-        cachedOverridesMap = map
+        val encoded =
+            synchronized(lock) {
+                val map = loadOverrides().toMutableMap()
+                val key = pairKey(outgoingId, incomingId)
+                map.remove(key)
+                map[key] = config.copy(isCustomized = true)
+                while (map.size > 128) {
+                    val oldest = map.keys.firstOrNull() ?: break
+                    map.remove(oldest)
+                }
+                val jsonOut = json.encodeToString(map.entries.map { AutoMixOverrideEntry(it.key, it.value) })
+                cachedOverridesRaw = jsonOut
+                cachedOverridesMap = map
+                jsonOut
+            }
         Settings.shared.autoMixOverridesJson = encoded
     }
 
     fun clearOverride(outgoingId: String, incomingId: String) {
-        val map = loadOverrides().toMutableMap()
-        if (map.remove(pairKey(outgoingId, incomingId)) != null) {
-            val encoded = json.encodeToString(map.entries.map { AutoMixOverrideEntry(it.key, it.value) })
-            cachedOverridesRaw = encoded
-            cachedOverridesMap = map
+        val encoded =
+            synchronized(lock) {
+                val map = loadOverrides().toMutableMap()
+                if (map.remove(pairKey(outgoingId, incomingId)) == null) return@synchronized null
+                val jsonOut = json.encodeToString(map.entries.map { AutoMixOverrideEntry(it.key, it.value) })
+                cachedOverridesRaw = jsonOut
+                cachedOverridesMap = map
+                jsonOut
+            }
+        if (encoded != null) {
             Settings.shared.autoMixOverridesJson = encoded
         }
     }
 
     fun cacheAnalysis(analysis: AutoMixTrackAnalysis) {
-        if (analysisCache.size > 256) {
-            val oldest = analysisCache.keys.firstOrNull()
-            if (oldest != null) analysisCache.remove(oldest)
+        synchronized(lock) {
+            if (analysisCache.size > 256) {
+                val oldest = analysisCache.keys.firstOrNull()
+                if (oldest != null) analysisCache.remove(oldest)
+            }
+            analysisCache[analysis.songId] = analysis
         }
-        analysisCache[analysis.songId] = analysis
     }
 
     fun getOrEstimateAnalysis(
@@ -333,11 +348,23 @@ object AutoMixTransitionStore {
         durationMs: Long = (song.duration ?: 180L) * 1_000L,
     ): AutoMixTrackAnalysis {
         val safeDuration = durationMs.coerceAtLeast(15_000L)
-        val cached = analysisCache[song.id]
-        if (cached != null && (cached.isRealAudioDecoded || abs(cached.durationMs - safeDuration) < 2_000L)) {
-            return cached
+        synchronized(lock) {
+            val cached = analysisCache[song.id]
+            if (cached != null && (cached.isRealAudioDecoded || abs(cached.durationMs - safeDuration) < 2_000L)) {
+                return cached
+            }
         }
-        return estimateAutoMixTrackAnalysis(song, safeDuration).also { analysisCache[song.id] = it }
+        val estimated = estimateAutoMixTrackAnalysis(song, safeDuration)
+        synchronized(lock) {
+            val existing = analysisCache[song.id]
+            if (existing != null && existing.isRealAudioDecoded) return existing
+            if (analysisCache.size > 256) {
+                val oldest = analysisCache.keys.firstOrNull()
+                if (oldest != null) analysisCache.remove(oldest)
+            }
+            analysisCache[song.id] = estimated
+            return estimated
+        }
     }
 
     fun resolveConfig(outgoing: SongItem, incoming: SongItem): AutoMixTransitionConfig =
@@ -429,10 +456,10 @@ object AutoMixTransitionStore {
                 baseConfig
             }
 
-        val beatMs = outAnalysis.beatMs
-        val barMs = outAnalysis.barMs
+        val safeBarMs = outAnalysis.barMs.takeIf { it.isFinite() && it > 200.0 } ?: 2_000.0
+        val safeInBarMs = inAnalysis.barMs.takeIf { it.isFinite() && it > 200.0 } ?: 2_000.0
         val maxFadeMs = min((outDur * 0.45).roundToLong(), (inDur * 0.45).roundToLong()).coerceAtLeast(1_500L)
-        val rawFadeMs = (resolvedConfig.bars * barMs).roundToLong()
+        val rawFadeMs = (resolvedConfig.bars.coerceIn(1, 32) * safeBarMs).roundToLong()
         val fadeMs = rawFadeMs.coerceIn(1_500L, min(30_000L, maxFadeMs))
 
         val endA = if (outAnalysis.outroMs > 0L) min(outAnalysis.outroMs, outDur) else outDur
@@ -446,16 +473,16 @@ object AutoMixTransitionStore {
         if (canBeatMatch) {
             // Snap outgoing mix start to last bar line at or before (endA - fadeMs)
             val target = (endA - fadeMs).toDouble()
-            var k = floor((target - outAnalysis.firstDownbeatMs) / barMs).toLong()
-            var start = outAnalysis.firstDownbeatMs + k * barMs
+            var k = floor((target - outAnalysis.firstDownbeatMs) / safeBarMs).toLong()
+            var start = outAnalysis.firstDownbeatMs + k * safeBarMs
             while (start + fadeMs > outDur - 250L && k > 0L) {
                 k--
-                start = outAnalysis.firstDownbeatMs + k * barMs
+                start = outAnalysis.firstDownbeatMs + k * safeBarMs
             }
             // Snap to 4-bar phrase boundary when it costs at most 2 bars of A's tail
             val over = ((k % 4L) + 4L) % 4L
             if (k >= 4L && over <= 2L) {
-                val cand = outAnalysis.firstDownbeatMs + (k - over) * barMs
+                val cand = outAnalysis.firstDownbeatMs + (k - over) * safeBarMs
                 if (cand >= outDur * 0.35) {
                     start = cand
                     phraseAligned = true
@@ -464,8 +491,8 @@ object AutoMixTransitionStore {
             if (start >= outDur * 0.35) {
                 mixStartMs = start.roundToLong()
                 // Snap incoming start to first bar line at or after audible intro
-                val j = ceil((skipB - inAnalysis.firstDownbeatMs) / inAnalysis.barMs).toLong().coerceAtLeast(0L)
-                incomingCueMs = (inAnalysis.firstDownbeatMs + j * inAnalysis.barMs).roundToLong()
+                val j = ceil((skipB - inAnalysis.firstDownbeatMs) / safeInBarMs).toLong().coerceAtLeast(0L)
+                incomingCueMs = (inAnalysis.firstDownbeatMs + j * safeInBarMs).roundToLong()
                 beatMatched = true
             } else {
                 mixStartMs = (endA - fadeMs).coerceAtLeast(0L)
@@ -476,13 +503,12 @@ object AutoMixTransitionStore {
             incomingCueMs = skipB
         }
 
-        // Apply any user-dragged waveform mix-zone cue offsets
-        mixStartMs =
-            (mixStartMs + resolvedConfig.outgoingCueOffsetMs)
-                .coerceIn((outDur * 0.35).roundToLong(), (outDur - fadeMs).coerceAtLeast(0L))
-        incomingCueMs =
-            (incomingCueMs + resolvedConfig.incomingCueOffsetMs)
-                .coerceIn(0L, (inDur - fadeMs - 500L).coerceAtLeast(0L))
+        // Apply any user-dragged waveform mix-zone cue offsets (guarding against empty coerceIn ranges).
+        val maxMixStartMs = (outDur - fadeMs).coerceAtLeast(0L)
+        val minMixStartMs = min((outDur * 0.35).roundToLong(), maxMixStartMs)
+        mixStartMs = (mixStartMs + resolvedConfig.outgoingCueOffsetMs).coerceIn(minMixStartMs, maxMixStartMs)
+        val maxIncomingCueMs = (inDur - fadeMs - 500L).coerceAtLeast(0L)
+        incomingCueMs = (incomingCueMs + resolvedConfig.incomingCueOffsetMs).coerceIn(0L, maxIncomingCueMs)
 
         return AutoMixPlan(
             outgoingAnalysis = outAnalysis,

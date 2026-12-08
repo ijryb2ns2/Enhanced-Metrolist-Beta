@@ -12,6 +12,8 @@ import androidx.compose.runtime.setValue
 import com.metrolist.shared.playback.LocalPlayerSession
 import com.metrolist.shared.ui.components.autoMixNextMetadata
 import com.metrolist.shared.viewmodels.PlayerViewModel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 // AutoMix metadata hand-off. The artwork overlay already glides the next cover in over the current
 // one; the title/artist pair cross-fades on the same 1.6s curve so both leave together. The
@@ -32,7 +34,13 @@ internal class AutoMixMetadataHandoff(
 @Composable
 internal fun rememberAutoMixMetadataHandoff(uiState: PlayerViewModel.PlayerUiState): AutoMixMetadataHandoff {
     val session = LocalPlayerSession.current
-    val transitioning = session?.isAutoMixTransitioning?.collectAsState()?.value == true
+    val previewActiveFlow =
+        remember(session) {
+            session?.autoMixPreviewProgress?.map { it != null }?.distinctUntilChanged()
+        }
+    val isPreviewing by previewActiveFlow?.collectAsState(initial = session?.autoMixPreviewProgress?.value != null)
+        ?: remember { mutableStateOf(false) }
+    val transitioning = !isPreviewing && session?.isAutoMixTransitioning?.collectAsState()?.value == true
     val next = uiState.autoMixNextMetadata()
     var target by remember { mutableStateOf<PlayerViewModel.QueueItemUiModel?>(null) }
     var shown by remember { mutableStateOf<PlayerViewModel.QueueItemUiModel?>(null) }

@@ -286,7 +286,7 @@ fun analyzePcmForAutoMix(
     durationMs: Long,
 ): AutoMixTrackAnalysis {
     val safeDuration = durationMs.coerceAtLeast(15_000L)
-    if (monoSamples.size < sampleRate * 20 || sampleRate <= 0) {
+    if (sampleRate <= 0 || monoSamples.size <= FFT_WIN || monoSamples.size.toLong() < sampleRate.toLong() * 20L) {
         return AutoMixTrackAnalysis(
             songId = songId,
             bpm = 120f,
@@ -309,7 +309,7 @@ fun analyzePcmForAutoMix(
     val hann = DoubleArray(FFT_WIN) { i -> 0.5 - 0.5 * cos(2.0 * PI * i / (FFT_WIN - 1)) }
     val re = DoubleArray(FFT_WIN)
     val im = DoubleArray(FFT_WIN)
-    val maxBin = min(FFT_WIN / 2 - 1, floor(4_000.0 / (sampleRate.toDouble() / FFT_WIN)).toInt())
+    val maxBin = min(FFT_WIN / 2 - 1, floor(4_000.0 / (sampleRate.toDouble() / FFT_WIN)).toInt()).coerceAtLeast(1)
     val prev = DoubleArray(maxBin + 1)
     val onset = DoubleArray(frames)
     val rms = DoubleArray(frames)
@@ -734,63 +734,111 @@ class AutoMixDeckFilter(
 
     fun configure(state: AutoMixDeckDspState) {
         if (state == lastState) return
-        lastState = state
-        if (!state.active) {
+        if (!sampleRate.isFinite() || sampleRate <= 0.0) {
+            lastState = state
             lsEnabled = false
             hpEnabled = false
             lpEnabled = false
             return
         }
+        val wasActive = lastState.active
+        if (!state.active) {
+            lastState = state
+            lsEnabled = false
+            hpEnabled = false
+            lpEnabled = false
+            return
+        }
+        if (wasActive &&
+            abs(state.bassGainDb - lastState.bassGainDb) < 0.05f &&
+            abs(state.highPassCutoffHz - lastState.highPassCutoffHz) < 1f &&
+            abs(state.lowPassCutoffHz - lastState.lowPassCutoffHz) < 5f
+        ) {
+            return
+        }
+        lastState = state
 
         // 1. 180 Hz Low-Shelf
-        if (abs(state.bassGainDb) > 0.15f) {
-            val a = 10.0.pow(state.bassGainDb / 40.0)
-            val w0 = 2.0 * PI * 180.0 / sampleRate
+        val bassDb = state.bassGainDb
+        val wasLs = lsEnabled
+        if (bassDb.isFinite() && abs(bassDb) > 0.15f) {
+            val a = 10.0.pow(bassDb.coerceIn(-24f, 12f) / 40.0)
+            val w0 = 2.0 * PI * 180.0.coerceAtMost(sampleRate * 0.42) / sampleRate
             val cosW0 = cos(w0)
             val sinW0 = sin(w0)
             val alpha = sinW0 / 2.0 * sqrt(2.0)
             val sqrtA2Alpha = 2.0 * sqrt(a) * alpha
             val a0 = (a + 1.0) + (a - 1.0) * cosW0 + sqrtA2Alpha
-            lsB0 = (a * ((a + 1.0) - (a - 1.0) * cosW0 + sqrtA2Alpha)) / a0
-            lsB1 = (2.0 * a * ((a - 1.0) - (a + 1.0) * cosW0)) / a0
-            lsB2 = (a * ((a + 1.0) - (a - 1.0) * cosW0 - sqrtA2Alpha)) / a0
-            lsA1 = (-2.0 * ((a - 1.0) + (a + 1.0) * cosW0)) / a0
-            lsA2 = ((a + 1.0) + (a - 1.0) * cosW0 - sqrtA2Alpha) / a0
-            lsEnabled = true
+            if (a0.isFinite() && abs(a0) > 1e-12) {
+                lsB0 = (a * ((a + 1.0) - (a - 1.0) * cosW0 + sqrtA2Alpha)) / a0
+                lsB1 = (2.0 * a * ((a - 1.0) - (a + 1.0) * cosW0)) / a0
+                lsB2 = (a * ((a + 1.0) - (a - 1.0) * cosW0 - sqrtA2Alpha)) / a0
+                lsA1 = (-2.0 * ((a - 1.0) + (a + 1.0) * cosW0)) / a0
+                lsA2 = ((a + 1.0) + (a - 1.0) * cosW0 - sqrtA2Alpha) / a0
+                lsEnabled = true
+                if (!wasLs) {
+                    lsZ1.fill(0.0)
+                    lsZ2.fill(0.0)
+                }
+            } else {
+                lsEnabled = false
+            }
         } else {
             lsEnabled = false
         }
 
         // 2. High-Pass (active when cutoff > 30 Hz)
-        if (state.highPassCutoffHz > 30f) {
-            val cutoff = state.highPassCutoffHz.toDouble().coerceIn(30.0, sampleRate * 0.42)
+        val hpHz = state.highPassCutoffHz
+        val wasHp = hpEnabled
+        val maxCutoff = (sampleRate * 0.42).coerceAtLeast(30.0)
+        if (hpHz.isFinite() && hpHz > 30f && sampleRate > 80.0) {
+            val cutoff = hpHz.toDouble().coerceIn(30.0, maxCutoff)
             val w0 = 2.0 * PI * cutoff / sampleRate
             val cosW0 = cos(w0)
             val alpha = sin(w0) / (2.0 * 0.7071)
             val a0 = 1.0 + alpha
-            hpB0 = ((1.0 + cosW0) / 2.0) / a0
-            hpB1 = (-(1.0 + cosW0)) / a0
-            hpB2 = ((1.0 + cosW0) / 2.0) / a0
-            hpA1 = (-2.0 * cosW0) / a0
-            hpA2 = (1.0 - alpha) / a0
-            hpEnabled = true
+            if (a0.isFinite() && abs(a0) > 1e-12) {
+                hpB0 = ((1.0 + cosW0) / 2.0) / a0
+                hpB1 = (-(1.0 + cosW0)) / a0
+                hpB2 = ((1.0 + cosW0) / 2.0) / a0
+                hpA1 = (-2.0 * cosW0) / a0
+                hpA2 = (1.0 - alpha) / a0
+                hpEnabled = true
+                if (!wasHp) {
+                    hpZ1.fill(0.0)
+                    hpZ2.fill(0.0)
+                }
+            } else {
+                hpEnabled = false
+            }
         } else {
             hpEnabled = false
         }
 
         // 3. Low-Pass (active when cutoff < 17,500 Hz)
-        if (state.lowPassCutoffHz < 17_500f) {
-            val cutoff = state.lowPassCutoffHz.toDouble().coerceIn(250.0, sampleRate * 0.42)
+        val lpHz = state.lowPassCutoffHz
+        val wasLp = lpEnabled
+        val maxLpCutoff = (sampleRate * 0.42).coerceAtLeast(250.0)
+        if (lpHz.isFinite() && lpHz < 17_500f && sampleRate > 600.0) {
+            val cutoff = lpHz.toDouble().coerceIn(250.0, maxLpCutoff)
             val w0 = 2.0 * PI * cutoff / sampleRate
             val cosW0 = cos(w0)
             val alpha = sin(w0) / (2.0 * 0.7071)
             val a0 = 1.0 + alpha
-            lpB0 = ((1.0 - cosW0) / 2.0) / a0
-            lpB1 = (1.0 - cosW0) / a0
-            lpB2 = ((1.0 - cosW0) / 2.0) / a0
-            lpA1 = (-2.0 * cosW0) / a0
-            lpA2 = (1.0 - alpha) / a0
-            lpEnabled = true
+            if (a0.isFinite() && abs(a0) > 1e-12) {
+                lpB0 = ((1.0 - cosW0) / 2.0) / a0
+                lpB1 = (1.0 - cosW0) / a0
+                lpB2 = ((1.0 - cosW0) / 2.0) / a0
+                lpA1 = (-2.0 * cosW0) / a0
+                lpA2 = (1.0 - alpha) / a0
+                lpEnabled = true
+                if (!wasLp) {
+                    lpZ1.fill(0.0)
+                    lpZ2.fill(0.0)
+                }
+            } else {
+                lpEnabled = false
+            }
         } else {
             lpEnabled = false
         }
@@ -814,26 +862,40 @@ class AutoMixDeckFilter(
     }
 
     fun processSample(channel: Int, input: Double): Double {
-        if (!lsEnabled && !hpEnabled && !lpEnabled) return input
+        if (!lsEnabled && !hpEnabled && !lpEnabled) return if (input.isFinite()) input else 0.0
+        if (!input.isFinite()) {
+            reset()
+            return 0.0
+        }
         val ch = channel.coerceIn(0, lsZ1.lastIndex)
         var x = input
         if (lsEnabled) {
             val y = lsB0 * x + lsZ1[ch]
-            lsZ1[ch] = lsB1 * x - lsA1 * y + lsZ2[ch]
-            lsZ2[ch] = lsB2 * x - lsA2 * y
+            val z1 = lsB1 * x - lsA1 * y + lsZ2[ch]
+            val z2 = lsB2 * x - lsA2 * y
+            lsZ1[ch] = if (abs(z1) < 1e-20) 0.0 else z1
+            lsZ2[ch] = if (abs(z2) < 1e-20) 0.0 else z2
             x = y
         }
         if (hpEnabled) {
             val y = hpB0 * x + hpZ1[ch]
-            hpZ1[ch] = hpB1 * x - hpA1 * y + hpZ2[ch]
-            hpZ2[ch] = hpB2 * x - hpA2 * y
+            val z1 = hpB1 * x - hpA1 * y + hpZ2[ch]
+            val z2 = hpB2 * x - hpA2 * y
+            hpZ1[ch] = if (abs(z1) < 1e-20) 0.0 else z1
+            hpZ2[ch] = if (abs(z2) < 1e-20) 0.0 else z2
             x = y
         }
         if (lpEnabled) {
             val y = lpB0 * x + lpZ1[ch]
-            lpZ1[ch] = lpB1 * x - lpA1 * y + lpZ2[ch]
-            lpZ2[ch] = lpB2 * x - lpA2 * y
+            val z1 = lpB1 * x - lpA1 * y + lpZ2[ch]
+            val z2 = lpB2 * x - lpA2 * y
+            lpZ1[ch] = if (abs(z1) < 1e-20) 0.0 else z1
+            lpZ2[ch] = if (abs(z2) < 1e-20) 0.0 else z2
             x = y
+        }
+        if (!x.isFinite()) {
+            reset()
+            return input.coerceIn(-1.0, 1.0)
         }
         return x
     }

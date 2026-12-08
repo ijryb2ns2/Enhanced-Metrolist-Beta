@@ -25,6 +25,8 @@ import com.metrolist.shared.playback.LocalPlayerSession
 import com.metrolist.shared.ui.components.images.AsyncImage
 import com.metrolist.shared.viewmodels.PlayerViewModel.PlayerUiState
 import com.metrolist.shared.viewmodels.PlayerViewModel.QueueItemUiModel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 internal val LocalPlayerArtworkPrefetchUrls = compositionLocalOf { emptyList<String>() }
@@ -65,7 +67,13 @@ internal fun AutoMixNextArtworkOverlay(
     modifier: Modifier = Modifier,
 ) {
     val session = LocalPlayerSession.current
-    val transitioning = session?.isAutoMixTransitioning?.collectAsState()?.value == true
+    val previewActiveFlow =
+        remember(session) {
+            session?.autoMixPreviewProgress?.map { it != null }?.distinctUntilChanged()
+        }
+    val isPreviewing by previewActiveFlow?.collectAsState(initial = session?.autoMixPreviewProgress?.value != null)
+        ?: remember { mutableStateOf(false) }
+    val transitioning = !isPreviewing && session?.isAutoMixTransitioning?.collectAsState()?.value == true
     val nextUrl = uiState.nextArtworkUrl()
     var target by remember { mutableStateOf<String?>(null) }
     var painted by remember { mutableStateOf<String?>(null) }

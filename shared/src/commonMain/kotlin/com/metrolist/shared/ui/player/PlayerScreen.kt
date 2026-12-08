@@ -3858,13 +3858,12 @@ fun PlayerScreen(
                     // while the feature is off so no waveform UI can surface.
                     PopupVisibility(visible = showAutoMixEditor && currentSong != null && Settings.shared.autoMixEnabled) {
                         currentSong?.let { outgoing ->
-                            val previewProgress = playerConnection?.autoMixPreviewProgress?.collectAsState()?.value
                             val previewLoading = playerConnection?.autoMixPreviewLoading?.collectAsState()?.value ?: false
                             AutoMixTransitionSheet(
                                 outgoingSong = outgoing.toSongItem(),
                                 incomingSong = nextSong?.toSongItem(),
                                 onDismiss = { showAutoMixEditor = false },
-                                livePreviewProgress = previewProgress,
+                                livePreviewProgressFlow = playerConnection?.autoMixPreviewProgress,
                                 isPreviewLoading = previewLoading,
                                 onStartAudioPreview =
                                     playerConnection?.let { session ->

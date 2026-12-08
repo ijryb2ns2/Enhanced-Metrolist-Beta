@@ -168,3 +168,31 @@ internal fun shouldAbortStalledCrossfade(
     maxStallGraceMs: Long = AUTOMIX_DEFAULT_STALL_GRACE_MS,
     minRemainingToAbortMs: Long = AUTOMIX_DEFAULT_FORCED_START_REMAINING_MS,
 ): Boolean = stallElapsedMs >= maxStallGraceMs && remainingOutgoingMs > minRemainingToAbortMs
+
+internal const val AUTOMIX_RATE_CHANGE_THRESHOLD = 0.015f
+internal const val AUTOMIX_RATE_UPDATE_INTERVAL_MS = 120L
+
+/**
+ * Only exposes AutoMix transition hand-off UI (artwork glide, title/lyrics crossfade, slider badge)
+ * during genuine queue transitions — never during interactive AutoMix sheet preview auditions.
+ */
+internal fun shouldExposeAutoMixTransitioning(
+    hasActivePlan: Boolean,
+    isPreviewActive: Boolean,
+): Boolean = hasActivePlan && !isPreviewActive
+
+/**
+ * Throttles live `AVPlayer.rate` writes so iOS CoreAudio's time-pitch unit isn't re-scheduled on
+ * every fade tick, eliminating audible micro-stutters during tempo sync & quick-cut ramps.
+ */
+internal fun shouldUpdateAutoMixPlayerRate(
+    currentRate: Float,
+    targetRate: Float,
+    elapsedSinceLastUpdateMs: Long?,
+    threshold: Float = AUTOMIX_RATE_CHANGE_THRESHOLD,
+    minIntervalMs: Long = AUTOMIX_RATE_UPDATE_INTERVAL_MS,
+): Boolean {
+    if (!currentRate.isFinite() || !targetRate.isFinite() || targetRate <= 0f) return false
+    if (kotlin.math.abs(currentRate - targetRate) <= threshold) return false
+    return elapsedSinceLastUpdateMs == null || elapsedSinceLastUpdateMs >= minIntervalMs
+}

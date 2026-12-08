@@ -61,6 +61,7 @@ actual suspend fun analyzeLocalAudioForAutoMix(
                 .toInt()
                 .coerceAtMost(AUTOMIX_MAX_SAMPLES)
         var buffer = FloatArray(estimatedSamples.coerceAtLeast(AUTOMIX_ANALYSIS_SAMPLE_RATE * 15))
+        var scratchBytes = ByteArray(0)
         var sampleCount = 0
 
         try {
@@ -71,9 +72,11 @@ actual suspend fun analyzeLocalAudioForAutoMix(
                     val blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) ?: continue
                     val dataLength = CMBlockBufferGetDataLength(blockBuffer).toInt()
                     if (dataLength <= 0) continue
-                    val bytes = ByteArray(dataLength)
+                    if (dataLength > scratchBytes.size) {
+                        scratchBytes = ByteArray(dataLength)
+                    }
                     val copyStatus =
-                        bytes.usePinned { pinned ->
+                        scratchBytes.usePinned { pinned ->
                             CMBlockBufferCopyDataBytes(blockBuffer, 0uL, dataLength.toULong(), pinned.addressOf(0))
                         }
                     if (copyStatus != 0) continue
@@ -86,8 +89,8 @@ actual suspend fun analyzeLocalAudioForAutoMix(
                     }
                     var idx = 0
                     while (idx < frameCount && sampleCount < AUTOMIX_MAX_SAMPLES) {
-                        val low = bytes[idx * 2].toUByte().toInt()
-                        val high = bytes[idx * 2 + 1].toUByte().toInt()
+                        val low = scratchBytes[idx * 2].toUByte().toInt()
+                        val high = scratchBytes[idx * 2 + 1].toUByte().toInt()
                         buffer[sampleCount++] = ((low + high * 256).toShort().toInt() / 32768f)
                         idx++
                     }

@@ -175,6 +175,7 @@ internal class IosPlaybackController(
     private val _videoModeError = MutableStateFlow<String?>(null)
     override val videoModeError: StateFlow<String?> get() = _videoModeError
     private var autoMixPreviewJob: Job? = null
+    private var autoMixPreviewGeneration = 0L
 
     private fun transitionLeadMs(): Long {
         val crossfadeMs = if (Settings.shared.crossfadeEnabled) (Settings.shared.crossfadeDuration * 1000f).toLong() else 0L
@@ -184,6 +185,7 @@ internal class IosPlaybackController(
 
     override fun previewAutoMixTransition(config: AutoMixTransitionConfig) {
         autoMixPreviewJob?.cancel()
+        val previewGen = ++autoMixPreviewGeneration
         autoMixPreviewJob =
             scope.launch {
                 val outgoingSong = player.currentSong.value ?: return@launch
@@ -218,7 +220,9 @@ internal class IosPlaybackController(
                     if (!player.isPreparedPlaybackReady(nextSong.id)) {
                         val resource = resolveAudioResource(nextSong)
                         currentCoroutineContext().ensureActive()
-                        if (player.currentSong.value?.id != outgoingSong.id) return@launch
+                        if (previewGen != autoMixPreviewGeneration || player.currentSong.value?.id != outgoingSong.id) {
+                            return@launch
+                        }
                         player.prepareNext(nextSong, resource, targetQueueIndex)
                         var waitedMs = 0L
                         while (!player.isPreparedPlaybackReady(nextSong.id) && waitedMs < 6_000L) {
@@ -227,19 +231,25 @@ internal class IosPlaybackController(
                         }
                     }
                     currentCoroutineContext().ensureActive()
-                    if (player.isPreparedPlaybackReady(nextSong.id)) {
+                    if (previewGen == autoMixPreviewGeneration &&
+                        player.currentSong.value?.id == outgoingSong.id &&
+                        player.isPreparedPlaybackReady(nextSong.id)
+                    ) {
                         player.startAutoMixPreview(config)
                     }
                 } catch (error: CancellationException) {
                     throw error
                 } catch (_: Exception) {
                 } finally {
-                    _autoMixPreviewLoading.value = false
+                    if (previewGen == autoMixPreviewGeneration) {
+                        _autoMixPreviewLoading.value = false
+                    }
                 }
             }
     }
 
     override fun stopAutoMixPreview() {
+        autoMixPreviewGeneration++
         autoMixPreviewJob?.cancel()
         autoMixPreviewJob = null
         _autoMixPreviewLoading.value = false
@@ -1824,6 +1834,8 @@ internal class IosPlaybackController(
                     (Settings.shared.sponsorBlockEnabled || Settings.shared.sponsorBlockMusicOfftopicEnabled) &&
                         pendingPlayback.value == null &&
                         !player.isCrossfadeReportingActive.value &&
+                        player.autoMixPreviewProgress.value == null &&
+                        !_autoMixPreviewLoading.value &&
                         !guestLocked &&
                         deviceConnectRemote?.isFollowing != true &&
                         externalControllerPlayback.value == null

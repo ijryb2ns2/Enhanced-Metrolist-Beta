@@ -317,6 +317,7 @@ private fun processIosAudioTap(
     val sourceFlags = flagsOut ?: return
     val state = audioTapState(tap) ?: return
     if (processingFlags and kMTAudioProcessingTapFlag_StartOfStream != 0u) {
+        state.autoMixFilter?.reset()
         state.vocalIsolationUnit?.reset()
         state.vocalRemovalDsp?.reset()
     }

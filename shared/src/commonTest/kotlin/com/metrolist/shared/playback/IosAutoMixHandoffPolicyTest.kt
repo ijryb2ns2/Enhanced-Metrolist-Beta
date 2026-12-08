@@ -1,5 +1,6 @@
 package com.metrolist.shared.playback
 
+import com.metrolist.shared.model.SongItem
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -231,5 +232,69 @@ class IosAutoMixHandoffPolicyTest {
         assertEquals(8_000L, preResolveRetryDelayMs(3))
         assertEquals(null, preResolveRetryDelayMs(4))
         assertEquals(null, preResolveRetryDelayMs(0))
+    }
+
+    @Test
+    fun shouldExposeAutoMixTransitioningSuppressesPreviewAuditions() {
+        assertFalse(shouldExposeAutoMixTransitioning(hasActivePlan = false, isPreviewActive = false))
+        assertFalse(shouldExposeAutoMixTransitioning(hasActivePlan = false, isPreviewActive = true))
+        // Preview audition must NEVER trigger next-song UI, lyrics, or progress handoff.
+        assertFalse(shouldExposeAutoMixTransitioning(hasActivePlan = true, isPreviewActive = true))
+        // Genuine end-of-track AutoMix transition exposes handoff normally.
+        assertTrue(shouldExposeAutoMixTransitioning(hasActivePlan = true, isPreviewActive = false))
+    }
+
+    @Test
+    fun shouldUpdateAutoMixPlayerRateRespectsDeadbandAndCooldown() {
+        assertFalse(shouldUpdateAutoMixPlayerRate(1.0f, 1.008f, elapsedSinceLastUpdateMs = 500L))
+        assertFalse(shouldUpdateAutoMixPlayerRate(1.0f, 1.05f, elapsedSinceLastUpdateMs = 40L))
+        assertTrue(shouldUpdateAutoMixPlayerRate(1.0f, 1.05f, elapsedSinceLastUpdateMs = null))
+        assertTrue(shouldUpdateAutoMixPlayerRate(1.0f, 1.05f, elapsedSinceLastUpdateMs = 120L))
+        assertFalse(shouldUpdateAutoMixPlayerRate(1.0f, Float.NaN, elapsedSinceLastUpdateMs = 500L))
+        assertFalse(shouldUpdateAutoMixPlayerRate(1.0f, 0f, elapsedSinceLastUpdateMs = 500L))
+    }
+
+    @Test
+    fun autoMixDeckFilterHandlesInvalidSampleRateAndRecoversFromNaN() {
+        val badRate = AutoMixDeckFilter(sampleRate = 0.0, channelCount = 2)
+        badRate.configure(AutoMixDeckDspState(active = true, bassGainDb = -12f, highPassCutoffHz = 500f, lowPassCutoffHz = 2_000f))
+        assertEquals(0.25, badRate.processSample(0, 0.25))
+
+        val filter = AutoMixDeckFilter(sampleRate = 48_000.0, channelCount = 2)
+        filter.configure(AutoMixDeckDspState(active = true, bassGainDb = -10f, highPassCutoffHz = 300f, lowPassCutoffHz = 4_000f))
+        assertEquals(0.0, filter.processSample(0, Double.NaN))
+        val recovered = filter.processSample(0, 0.5)
+        assertTrue(recovered.isFinite())
+    }
+
+    @Test
+    fun autoMixPlannerAndAnalyzerHandleExtremeInputsWithoutCrashing() {
+        val outSong = SongItem("am_out", "Out", null, emptyList(), null, duration = 12L)
+        val inSong = SongItem("am_in", "In", null, emptyList(), null, duration = 12L)
+        val extremeConfig =
+            AutoMixTransitionConfig(
+                preset = AutoMixPreset.BLEND,
+                bars = 16,
+                outgoingCueOffsetMs = -99_000L,
+                incomingCueOffsetMs = 99_000L,
+                isCustomized = true,
+            )
+        val plan =
+            AutoMixTransitionStore.planTransition(
+                outgoing = outSong,
+                incoming = inSong,
+                outgoingDurationMs = 5_000L,
+                incomingDurationMs = 5_000L,
+                overrideConfig = extremeConfig,
+            )
+        assertTrue(plan.outgoingStartMs >= 0L)
+        assertTrue(plan.incomingStartMs >= 0L)
+        assertTrue(plan.fadeDurationMs >= 1_500L)
+
+        // Zero or huge sample rates must not overflow Int multiplication or throw.
+        val zeroRate = analyzePcmForAutoMix("bad_sr_0", FloatArray(1024), sampleRate = 0, durationMs = 10_000L)
+        assertFalse(zeroRate.isRealAudioDecoded)
+        val hugeRate = analyzePcmForAutoMix("bad_sr_max", FloatArray(1024), sampleRate = Int.MAX_VALUE, durationMs = 10_000L)
+        assertFalse(hugeRate.isRealAudioDecoded)
     }
 }

@@ -61,6 +61,8 @@ import com.metrolist.shared.ui.utils.isAppleMobile
 import com.metrolist.shared.utils.Logger
 import com.metrolist.shared.utils.formatDuration
 import com.metrolist.shared.viewmodels.PlayerViewModel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
@@ -90,10 +92,17 @@ internal fun PlayerProgressSlider(
     val playbackSpeed by viewModel.playbackSpeed.collectWhilePlayerActive(positionActive)
     val interpolationSpeed = if (isCasting) 1f else playbackSpeed
     val isPlaybackLoading by viewModel.isPlaybackLoading.collectWhilePlayerActive(positionActive)
+    val playerSession = LocalPlayerSession.current
+    val previewActiveFlow =
+        remember(playerSession) {
+            playerSession?.autoMixPreviewProgress?.map { it != null }?.distinctUntilChanged()
+        }
+    val isAutoMixPreviewing by previewActiveFlow?.collectAsState(initial = playerSession?.autoMixPreviewProgress?.value != null)
+        ?: remember { mutableStateOf(false) }
     val isAutoMixTransitioning by
-        LocalPlayerSession.current?.isAutoMixTransitioning?.collectAsState()
+        playerSession?.isAutoMixTransitioning?.collectAsState()
             ?: remember { mutableStateOf(false) }
-    val isProgressAnimating = active && isPlaying && !isPlaybackLoading && !isLive
+    val isProgressAnimating = active && isPlaying && !isPlaybackLoading && !isLive && !isAutoMixPreviewing
     val latestPosition by rememberUpdatedState(currentPosition)
     val latestSpeed by rememberUpdatedState(interpolationSpeed)
     val latestDuration by rememberUpdatedState(duration)

@@ -8,6 +8,7 @@ package com.metrolist.shared.ui.components.lyrics
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -15,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import com.metrolist.shared.api.lyrics.LyricsUtils
 import com.metrolist.shared.model.LyricsEntry
+import com.metrolist.shared.playback.LocalPlayerSession
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.components.LocalVisualWorkActive
 import com.metrolist.shared.ui.components.lyrics.words.LyricsAnimationStyle
@@ -24,6 +26,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.time.TimeSource
@@ -165,6 +169,15 @@ internal fun rememberDeadlineLyricsPositionState(
     positionReader: (() -> Long)? = null,
 ): State<LyricsDeadlinePosition> {
     val visibility = LocalVisualWorkActive.current
+    val playerSession = LocalPlayerSession.current
+    val previewActiveFlow =
+        remember(playerSession) {
+            playerSession?.autoMixPreviewProgress?.map { it != null }?.distinctUntilChanged()
+        }
+    val isAutoMixPreviewing by
+        previewActiveFlow?.collectAsState(initial = playerSession?.autoMixPreviewProgress?.value != null)
+            ?: remember { mutableStateOf(false) }
+    val effectivePlaying = isPlaying && !isAutoMixPreviewing
     val position =
         remember(songId, positionFlow, enabled) {
             val initial =
@@ -181,7 +194,7 @@ internal fun rememberDeadlineLyricsPositionState(
         remember(songId) {
             LyricsPlaybackAnchor(
                 positionFlow.value.coerceAtLeast(0L),
-                isPlaying && !isBuffering,
+                effectivePlaying && !isBuffering,
                 if (isCasting) 1f else playbackSpeed,
                 TimeSource.Monotonic,
             )
@@ -192,7 +205,7 @@ internal fun rememberDeadlineLyricsPositionState(
         positionFlow,
         deadlines,
         enabled,
-        isPlaying,
+        effectivePlaying,
         isBuffering,
         songId,
         timingOffsetMs,
@@ -214,7 +227,7 @@ internal fun rememberDeadlineLyricsPositionState(
             positionFlow,
             deadlines,
             position.value,
-            isPlaying,
+            effectivePlaying,
             isCasting,
             playbackSpeed,
             timingOffsetMs,
@@ -226,8 +239,8 @@ internal fun rememberDeadlineLyricsPositionState(
     }
     // Watchdog: if the clock coroutine ever strands (stale playing state after a pause/resume
     // race), resync from the live reader so the lyrics can never freeze mid-song.
-    LaunchedEffect(enabled, isPlaying, isBuffering, songId, hasLiveReader) {
-        if (!enabled || !isPlaying || isBuffering || !hasLiveReader) return@LaunchedEffect
+    LaunchedEffect(enabled, effectivePlaying, isBuffering, songId, hasLiveReader) {
+        if (!enabled || !effectivePlaying || isBuffering || !hasLiveReader) return@LaunchedEffect
         while (true) {
             delay(LYRICS_POSITION_WATCHDOG_INTERVAL_MS)
             val live = readPosition?.invoke()?.coerceAtLeast(0L) ?: continue

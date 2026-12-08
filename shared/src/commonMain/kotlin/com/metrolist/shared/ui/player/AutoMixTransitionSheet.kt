@@ -37,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -111,6 +112,9 @@ import com.metrolist.shared.ui.components.ModalBottomSheet
 import com.metrolist.shared.ui.components.images.AsyncImage
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -140,6 +144,7 @@ fun AutoMixTransitionSheet(
     onDismiss: () -> Unit,
     onSaved: () -> Unit = {},
     livePreviewProgress: Float? = null,
+    livePreviewProgressFlow: StateFlow<Float?>? = null,
     isPreviewLoading: Boolean = false,
     onStartAudioPreview: ((AutoMixTransitionConfig) -> Unit)? = null,
     onStopAudioPreview: (() -> Unit)? = null,
@@ -172,8 +177,20 @@ fun AutoMixTransitionSheet(
     var showNoNextTrackHint by remember { mutableStateOf(false) }
 
     val hasAudioPreview = onStartAudioPreview != null && incomingSong != null
-    val isPreviewing = if (hasAudioPreview) livePreviewProgress != null else isSimulatedPreviewing
-    val previewProgress = if (hasAudioPreview) (livePreviewProgress ?: 0.50f) else simulatedPreviewProgress
+    val livePreviewActiveFlow =
+        remember(livePreviewProgressFlow) {
+            livePreviewProgressFlow?.map { it != null }?.distinctUntilChanged()
+        }
+    val liveFlowActive by
+        livePreviewActiveFlow?.collectAsState(initial = livePreviewProgressFlow?.value != null)
+            ?: remember { mutableStateOf(false) }
+    val isPreviewing =
+        if (hasAudioPreview) {
+            if (livePreviewProgressFlow != null) liveFlowActive else livePreviewProgress != null
+        } else {
+            isSimulatedPreviewing
+        }
+    val fallbackPreviewProgress = if (hasAudioPreview) (livePreviewProgress ?: 0.50f) else simulatedPreviewProgress
 
     DisposableEffect(Unit) {
         onDispose {
@@ -246,8 +263,10 @@ fun AutoMixTransitionSheet(
                     modifier =
                         Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .clickable(onClick = onDismiss)
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                            .clickable {
+                                onStopAudioPreview?.invoke()
+                                onDismiss()
+                            }.padding(horizontal = 8.dp, vertical = 6.dp),
                 )
 
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -289,6 +308,7 @@ fun AutoMixTransitionSheet(
                                     }
                                 }
                                 AutoMixTransitionStore.saveDefaultConfig(config)
+                                onStopAudioPreview?.invoke()
                                 onSaved()
                                 onDismiss()
                             }.padding(horizontal = 14.dp, vertical = 7.dp),
@@ -315,7 +335,8 @@ fun AutoMixTransitionSheet(
             // Dual-track Spotify-style multi-band waveform & interactive mix zone
             AutoMixWaveformDeck(
                 plan = plan,
-                previewProgress = previewProgress,
+                previewProgress = fallbackPreviewProgress,
+                livePreviewProgressFlow = livePreviewProgressFlow.takeIf { hasAudioPreview },
                 isPreviewing = isPreviewing,
                 isPreviewLoading = isPreviewLoading,
                 onTogglePreview = {
@@ -631,9 +652,41 @@ private fun AutoMixTrackRow(
 }
 
 @Composable
+private fun AutoMixPlayheadOverlay(
+    livePreviewProgressFlow: StateFlow<Float?>?,
+    fallbackProgress: Float,
+    isPreviewing: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val liveValueState = livePreviewProgressFlow?.collectAsState()
+    val rawProgress = (liveValueState?.value ?: fallbackProgress).coerceIn(0f, 1f)
+    val restingPlayhead by animateFloatAsState(
+        targetValue = if (isPreviewing) rawProgress else 0.50f,
+        animationSpec = tween(durationMillis = 160, easing = LinearEasing),
+        label = "autoMixPlayhead",
+    )
+    // During live audio preview, drive the green playhead directly from the real audio clock (zero tween lag).
+    val activePlayhead = if (isPreviewing) rawProgress else restingPlayhead
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val edge = 2.dp.toPx()
+        val playheadX = (w * activePlayhead).coerceIn(edge, (w - edge).coerceAtLeast(edge))
+        drawLine(
+            color = MixAccentGreen,
+            start = Offset(playheadX, 4.dp.toPx()),
+            end = Offset(playheadX, h - 4.dp.toPx()),
+            strokeWidth = 2.dp.toPx(),
+            cap = StrokeCap.Round,
+        )
+    }
+}
+
+@Composable
 private fun AutoMixWaveformDeck(
     plan: AutoMixPlan,
     previewProgress: Float,
+    livePreviewProgressFlow: StateFlow<Float?>?,
     isPreviewing: Boolean,
     isPreviewLoading: Boolean,
     onTogglePreview: () -> Unit,
@@ -641,20 +694,14 @@ private fun AutoMixWaveformDeck(
     onShiftIncomingMs: (Long) -> Unit,
     onOpenBarsPicker: () -> Unit,
 ) {
-    val restingPlayhead by animateFloatAsState(
-        targetValue = previewProgress.coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = 160, easing = LinearEasing),
-        label = "autoMixPlayhead",
-    )
-    // During live audio preview, drive the green playhead directly from the real audio clock (zero tween lag).
-    val activePlayhead = if (isPreviewing) previewProgress.coerceIn(0f, 1f) else restingPlayhead
-
     Box(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .height(250.dp),
     ) {
+        // Static multi-band waveforms & automation curves: only redraw when the mix plan changes,
+        // never on live preview playhead ticks.
         Canvas(
             modifier =
                 Modifier
@@ -721,17 +768,15 @@ private fun AutoMixWaveformDeck(
                 bottomLaneTop = bottomCenterY - laneHalfHeight,
                 bottomLaneBottom = bottomCenterY + laneHalfHeight,
             )
-
-            // Green vertical playhead line synced 1:1 across lead-in (0..14%), mix zone (14%..86%), and lead-out (86%..100%)
-            val playheadX = (w * activePlayhead).coerceIn(2.dp.toPx(), w - 2.dp.toPx())
-            drawLine(
-                color = MixAccentGreen,
-                start = Offset(playheadX, 4.dp.toPx()),
-                end = Offset(playheadX, h - 4.dp.toPx()),
-                strokeWidth = 2.dp.toPx(),
-                cap = StrokeCap.Round,
-            )
         }
+
+        // Isolated playhead overlay: redraws only the single green vertical line during audio preview.
+        AutoMixPlayheadOverlay(
+            livePreviewProgressFlow = livePreviewProgressFlow,
+            fallbackProgress = previewProgress,
+            isPreviewing = isPreviewing,
+            modifier = Modifier.fillMaxSize().padding(bottom = 16.dp),
+        )
 
         // Center preview play/pause pill (matching Spotify's floating black pill between waveforms)
         Surface(
