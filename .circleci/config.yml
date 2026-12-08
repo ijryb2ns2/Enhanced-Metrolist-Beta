@@ -220,6 +220,19 @@ jobs:
             - ~/.gradle/caches
             - ~/.gradle/wrapper
 
+      - run:
+          name: Register .ipa MIME type so browsers keep the .ipa extension
+          command: |
+            # Prevent CircleCI build-agent (Go mime.TypeByExtension + sniff) from tagging .ipa as application/zip.
+            for mime_file in /etc/mime.types /etc/apache2/mime.types; do
+              if [ -f "$mime_file" ]; then
+                grep -qE '^[^#]*[[:space:]]ipa([[:space:]]|$)' "$mime_file" || \
+                  printf '\napplication/octet-stream\tipa\n' | sudo tee -a "$mime_file" >/dev/null || true
+              elif [ "$mime_file" = "/etc/mime.types" ]; then
+                printf 'application/octet-stream\tipa\n' | sudo tee "$mime_file" >/dev/null || true
+              fi
+            done
+
       - store_artifacts:
           path: dist/Metrolist.ipa
           destination: Metrolist.ipa
