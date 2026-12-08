@@ -8,8 +8,11 @@ package com.metrolist.shared.ui.player
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
+import com.metrolist.shared.model.ArtistTiny
 import com.metrolist.shared.model.LyricsEntry
+import com.metrolist.shared.model.MUSIC_VIDEO_TYPE_LIVE
 import com.metrolist.shared.model.MUSIC_VIDEO_TYPE_OMV
+import com.metrolist.shared.model.MUSIC_VIDEO_TYPE_VIDEO
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.settings.HeroPick
 import com.metrolist.shared.settings.HeroPickKind
@@ -21,6 +24,9 @@ import com.metrolist.shared.ui.mobile.MobileDetailPageCache
 import com.metrolist.shared.ui.mobile.clampHeroPreviewSeekMs
 import com.metrolist.shared.ui.mobile.heroCanvasFrameWidth
 import com.metrolist.shared.ui.mobile.heroPreviewCanvasProbeSongs
+import com.metrolist.shared.ui.settings.isFeaturedCollabHeroMv
+import com.metrolist.shared.ui.settings.mergeArtistHeroMvCandidates
+import com.metrolist.shared.ui.settings.songMatchesArtistForHeroMv
 import com.metrolist.shared.viewmodels.shouldPrefetchNextTrackLyrics
 import com.metrolist.shared.youtube.playback.PlaybackResource
 import kotlin.test.Test
@@ -190,14 +196,13 @@ class LyricsStageLogicTest {
     }
 
     @Test
-    fun heroCanvasFrameWidthCapsVerticalCanvasOnLandscapeViewportsOnly() {
-        // Portrait phone stays edge-to-edge even for vertical Spotify Canvas.
+    fun heroCanvasFrameWidthAlwaysFillsViewportIncludingLandscapeIpad() {
+        // Portrait phone stays edge-to-edge for vertical Spotify Canvas.
         assertEquals(390.dp, heroCanvasFrameWidth(390.dp, 844.dp, isVerticalCanvas = true))
         // Non-vertical covers stay edge-to-edge on landscape iPad.
         assertEquals(1194.dp, heroCanvasFrameWidth(1194.dp, 834.dp, isVerticalCanvas = false))
-        // Vertical 9:16 Spotify Canvas on landscape iPad is framed to avoid 5-6x over-zoom.
-        val tabletWidth = heroCanvasFrameWidth(1194.dp, 834.dp, isVerticalCanvas = true)
-        assertTrue(tabletWidth < 700.dp && tabletWidth > 500.dp)
+        // Vertical 9:16 Spotify Canvas on landscape iPad also fills the full viewport edge-to-edge.
+        assertEquals(1194.dp, heroCanvasFrameWidth(1194.dp, 834.dp, isVerticalCanvas = true))
     }
 
     @Test
@@ -467,5 +472,131 @@ class LyricsStageLogicTest {
         assertEquals(sections, MobileDetailPageCache.playlist("PLabc"))
         MobileDetailPageCache.invalidatePlaylist("PLabc")
         assertNull(MobileDetailPageCache.playlist("VLPLabc"))
+    }
+
+    @Test
+    fun artistHeroMvPickerKeepsAllSongVersionsAndFeaturedCollabs() {
+        val artistId = "UC_IU_ID"
+        val artistName = "IU"
+        val ownOriginal =
+            SongItem(
+                id = "v_orig",
+                title = "Blueming",
+                thumbnail = null,
+                artists = listOf(ArtistTiny(artistId, "IU")),
+                album = null,
+                musicVideoType = MUSIC_VIDEO_TYPE_OMV,
+            )
+        val ownSameTitleAltVersion =
+            SongItem(
+                id = "v_alt",
+                title = "Blueming",
+                thumbnail = null,
+                artists = listOf(ArtistTiny(artistId, "IU")),
+                album = null,
+                musicVideoType = MUSIC_VIDEO_TYPE_OMV,
+            )
+        val ownLiveVersion =
+            SongItem(
+                id = "v_live",
+                title = "Blueming (Live Clip)",
+                thumbnail = null,
+                artists = listOf(ArtistTiny(artistId, "IU")),
+                album = null,
+                musicVideoType = MUSIC_VIDEO_TYPE_LIVE,
+            )
+        val featByChannelId =
+            SongItem(
+                id = "v_feat_id",
+                title = "People Pt.2",
+                thumbnail = null,
+                artists = listOf(ArtistTiny("UC_OTHER", "Agust D"), ArtistTiny(artistId, "아이유")),
+                album = null,
+                musicVideoType = MUSIC_VIDEO_TYPE_OMV,
+            )
+        val featByTitle =
+            SongItem(
+                id = "v_feat_title",
+                title = "SoulMate (feat. IU)",
+                thumbnail = null,
+                artists = listOf(ArtistTiny("UC_ZICO", "ZICO")),
+                album = null,
+                musicVideoType = MUSIC_VIDEO_TYPE_OMV,
+            )
+        val unrelatedSubstring =
+            SongItem(
+                id = "v_unrelated",
+                title = "Stadium Anthem",
+                thumbnail = null,
+                artists = listOf(ArtistTiny("UC_NOPE", "Medium Band")),
+                album = null,
+                musicVideoType = MUSIC_VIDEO_TYPE_OMV,
+            )
+        val bulkOwn =
+            (1..25).map { idx ->
+                SongItem(
+                    id = "v_bulk_$idx",
+                    title = "Track $idx",
+                    thumbnail = null,
+                    artists = listOf(ArtistTiny(artistId, "IU")),
+                    album = null,
+                    musicVideoType = MUSIC_VIDEO_TYPE_VIDEO,
+                )
+            }
+
+        assertTrue(songMatchesArtistForHeroMv(featByChannelId, artistId, artistName))
+        assertTrue(songMatchesArtistForHeroMv(featByTitle, artistId, artistName))
+        assertFalse(songMatchesArtistForHeroMv(unrelatedSubstring, artistId, artistName))
+        assertTrue(isFeaturedCollabHeroMv(featByChannelId, artistId, artistName))
+        assertTrue(isFeaturedCollabHeroMv(featByTitle, artistId, artistName))
+        assertFalse(isFeaturedCollabHeroMv(ownOriginal, artistId, artistName))
+
+        val merged =
+            mergeArtistHeroMvCandidates(
+                ownShelfSongs = listOf(ownOriginal, ownLiveVersion) + bulkOwn,
+                searchedSongs = listOf(ownSameTitleAltVersion, featByChannelId, featByTitle, unrelatedSubstring),
+                artistId = artistId,
+                artistName = artistName,
+                savedMvSongId = "v_feat_title",
+            )
+        val ids = merged.map { it.id }
+        // Saved pick ranks first, then own official MV, alt official version, then featured official MV.
+        assertEquals("v_feat_title", ids.first())
+        assertTrue("v_orig" in ids)
+        assertTrue("v_alt" in ids)
+        assertTrue("v_live" in ids)
+        assertTrue("v_feat_id" in ids)
+        assertFalse("v_unrelated" in ids)
+        // Retains more than the old 20-row limit.
+        assertEquals(30, merged.size)
+        // Official MVs come before live/non-OMV versions.
+        assertTrue(ids.indexOf("v_feat_id") < ids.indexOf("v_live"))
+    }
+
+    @Test
+    fun songMatchesArtistForHeroMvHandlesCjkAndPunctuatedNames() {
+        val cjkFeat =
+            SongItem(
+                id = "cjk1",
+                title = "屋頂 (feat. 周杰倫)",
+                thumbnail = null,
+                artists = listOf(ArtistTiny("UC_LANDY", "溫嵐")),
+                album = null,
+                musicVideoType = MUSIC_VIDEO_TYPE_OMV,
+            )
+        assertTrue(songMatchesArtistForHeroMv(cjkFeat, "UC_JAY", "周杰倫"))
+        assertTrue(isFeaturedCollabHeroMv(cjkFeat, "UC_JAY", "周杰倫"))
+
+        val hyphenFeat =
+            SongItem(
+                id = "gd1",
+                title = "Palette (feat. G-DRAGON)",
+                thumbnail = null,
+                artists = listOf(ArtistTiny("UC_IU", "IU")),
+                album = null,
+                musicVideoType = MUSIC_VIDEO_TYPE_OMV,
+            )
+        assertTrue(songMatchesArtistForHeroMv(hyphenFeat, "UC_GD", "G-Dragon"))
+        assertTrue(isFeaturedCollabHeroMv(hyphenFeat, "UC_GD", "G-Dragon"))
     }
 }

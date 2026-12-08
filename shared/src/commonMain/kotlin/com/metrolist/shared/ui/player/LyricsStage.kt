@@ -627,45 +627,51 @@ internal fun LyricsStageScreen(
                 )
             }
             if (motionBackground != null) {
-                val driftXPx = with(density) { 10.dp.toPx() }
-                val driftYPx = with(density) { 6.dp.toPx() }
-                // Poster-fit: a centred, mildly over-scanned square of the artwork instead of an
-                // aspect-fill close-up that zooms a square cover several times on wide screens.
-                // The edges feather into the stage backdrop so the cover reads as a whole.
-                val posterSide = minOf(maxWidth, maxHeight) * 1.18f
-                Box(
-                    modifier =
-                        Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                translationX = drift * driftXPx
-                                translationY = -drift * driftYPx
-                            },
-                    contentAlignment = Alignment.Center,
-                ) {
+                if (appDeviceType == com.metrolist.shared.ui.utils.AppDeviceType.IPAD) {
+                    // iPad fills the whole stage edge-to-edge without cropping Canvas into a square
+                    // or wrapping a native iOS UIKitView inside an offscreen radial mask.
+                    motionBackground(Modifier.fillMaxSize())
+                } else {
+                    val driftXPx = with(density) { 10.dp.toPx() }
+                    val driftYPx = with(density) { 6.dp.toPx() }
+                    // Poster-fit: a centred, mildly over-scanned square of the artwork instead of an
+                    // aspect-fill close-up that zooms a square cover several times on wide screens.
+                    // The edges feather into the stage backdrop so the cover reads as a whole.
+                    val posterSide = minOf(maxWidth, maxHeight) * 1.18f
                     Box(
                         modifier =
                             Modifier
-                                .size(posterSide)
-                                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                                .drawWithContent {
-                                    drawContent()
-                                    drawRect(
-                                        brush =
-                                            Brush.radialGradient(
-                                                colorStops =
-                                                    arrayOf(
-                                                        0.7f to Color.Black,
-                                                        1f to Color.Transparent,
-                                                    ),
-                                                center = Offset(size.width / 2f, size.height / 2f),
-                                                radius = min(size.width, size.height) / 2f,
-                                            ),
-                                        blendMode = BlendMode.DstIn,
-                                    )
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    translationX = drift * driftXPx
+                                    translationY = -drift * driftYPx
                                 },
+                        contentAlignment = Alignment.Center,
                     ) {
-                        motionBackground(Modifier.fillMaxSize())
+                        Box(
+                            modifier =
+                                Modifier
+                                    .size(posterSide)
+                                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                                    .drawWithContent {
+                                        drawContent()
+                                        drawRect(
+                                            brush =
+                                                Brush.radialGradient(
+                                                    colorStops =
+                                                        arrayOf(
+                                                            0.7f to Color.Black,
+                                                            1f to Color.Transparent,
+                                                        ),
+                                                    center = Offset(size.width / 2f, size.height / 2f),
+                                                    radius = min(size.width, size.height) / 2f,
+                                                ),
+                                            blendMode = BlendMode.DstIn,
+                                        )
+                                    },
+                        ) {
+                            motionBackground(Modifier.fillMaxSize())
+                        }
                     }
                 }
             }

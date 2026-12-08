@@ -872,7 +872,7 @@ fun MobileApp(
                 onSelect = ::selectTab,
                 navigationVisible = showNavigation,
                 topPillForceVisible = inSearchInput,
-                topPillForceHidden = inSearchResults,
+                topPillForceHidden = inSearchResults || currentRoute is MobileRoute.Artist,
                 floatingNavigation = useFloatingNavBar,
                 floatingSeparateKey = MobileRoute.Search.takeIf { it in visibleTabRoutes },
                 onFloatingNavigationHeightChanged = { floatingNavBarHeight = it },

@@ -3171,6 +3171,7 @@
     <string name="artist_hero_mv_official">Official music video</string>
     <string name="artist_hero_mv_live">Live version</string>
     <string name="artist_hero_mv_video">Video</string>
+    <string name="artist_hero_mv_feat">feat.</string>
     <string name="artist_hero_trim_action">Trim clip</string>
     <string name="artist_hero_trim_title">Trim playback range</string>
     <string name="artist_hero_trim_chorus">Default chorus</string>
@@ -3185,6 +3186,9 @@
     <string name="artist_hero_trim_fill_frame">Fill screen</string>
     <string name="artist_hero_pick_section_mv">Music videos</string>
     <string name="artist_hero_pick_checking_canvas">Checking for Canvas…</string>
+    <string name="artist_hero_pick_loading_more_mvs">Loading all official &amp; featured MVs…</string>
+    <string name="artist_hero_pick_filter_hint">Filter or search MV, feat., version</string>
+    <string name="artist_hero_pick_searching_mvs">Searching YouTube videos…</string>
     <!-- Translators: Supporting text beneath the AutoMix switch in Playback > Sound settings. -->
     <string name="automix_desc">Beat-aware DJ transitions with automatic mix zone detection, volume curves, bass swap EQ, and filter effects</string>
     <!-- Translators: Label for the default AutoMix preset style option. -->

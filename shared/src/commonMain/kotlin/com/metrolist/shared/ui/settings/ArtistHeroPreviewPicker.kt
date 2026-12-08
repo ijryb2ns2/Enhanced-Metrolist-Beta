@@ -90,6 +90,8 @@ import com.metrolist.shared.api.artwork.SpotifyCanvasResolver
 import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.generated.resources.*
 import com.metrolist.shared.model.ArtistItem
+import com.metrolist.shared.model.ArtistPageResult
+import com.metrolist.shared.model.SearchFilter
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.artworkExplicitness
 import com.metrolist.shared.model.isLive
@@ -125,6 +127,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.stringResource
@@ -136,7 +139,11 @@ private const val HERO_PICK_SEARCH_RESULTS = 12
 private const val HERO_PICK_CANVAS_PROBES = 10
 private const val HERO_PICK_CANVAS_BATCH_SIZE = 4
 private const val HERO_CANVAS_PROBE_TIMEOUT_MS = 12_000L
-private const val HERO_PICK_MV_ROWS = 20
+private const val HERO_PICK_MV_ROWS = 200
+private const val HERO_PICK_MV_SHELF_TIMEOUT_MS = 10_000L
+private const val HERO_PICK_MV_SEARCH_TIMEOUT_MS = 8_000L
+private const val HERO_PICK_MV_SEARCH_PAGES = 3
+private const val HERO_PICK_MV_COLLAB_PAGES = 2
 private const val HERO_TRIM_FALLBACK_DURATION_MS = 180_000L
 private const val HERO_TRIM_MIN_SPAN_MS = 2_000L
 private const val HERO_TRIM_STEP_MS = 250L
@@ -164,6 +171,7 @@ private class HeroPreviewArtist(
 private class CachedArtistClips(
     val mvClips: List<SongItem>,
     val canvasClips: List<SongItem>,
+    val mvExpandComplete: Boolean,
     val canvasProbeComplete: Boolean,
 )
 
@@ -265,13 +273,18 @@ private fun HeroPreviewPickerDialog(
     var searching by remember { mutableStateOf(false) }
     var searchResults by remember { mutableStateOf<List<HeroPreviewArtist>>(emptyList()) }
     var pageLoading by remember { mutableStateOf(false) }
+    var mvExpanding by remember { mutableStateOf(false) }
     var canvasProbing by remember { mutableStateOf(false) }
+    var resolvedArtistName by remember(chosen?.id) { mutableStateOf(chosen?.name.orEmpty()) }
     var canvasClips by remember(chosen?.id) {
         mutableStateOf(chosen?.id?.let { clipsCache[it]?.canvasClips }.orEmpty())
     }
     var mvClips by remember(chosen?.id) {
         mutableStateOf(chosen?.id?.let { clipsCache[it]?.mvClips }.orEmpty())
     }
+    val clipFilterState = remember(chosen?.id) { TextFieldState() }
+    var remoteFilterSearching by remember(chosen?.id) { mutableStateOf(false) }
+    var remoteFilterMvs by remember(chosen?.id) { mutableStateOf<List<SongItem>>(emptyList()) }
     val bookmarked by database.dao().artistsBookmarkedByCreateDateAsc().collectAsState(initial = emptyList())
     val events by database.dao().events().collectAsState(initial = emptyList())
     val savedArtists =
@@ -324,20 +337,27 @@ private fun HeroPreviewPickerDialog(
     LaunchedEffect(chosen?.id) {
         val target = chosen ?: return@LaunchedEffect
         val cached = clipsCache[target.id]
-        if (cached != null && cached.canvasProbeComplete) {
+        if (cached != null && cached.mvExpandComplete && cached.canvasProbeComplete) {
             mvClips = cached.mvClips
             canvasClips = cached.canvasClips
             pageLoading = false
+            mvExpanding = false
             canvasProbing = false
             return@LaunchedEffect
         }
-        canvasClips = cached?.canvasClips.orEmpty()
-        mvClips = cached?.mvClips.orEmpty()
+        var latestMvs = cached?.mvClips.orEmpty()
+        var latestCanvases = cached?.canvasClips.orEmpty()
+        var mvComplete = cached?.mvExpandComplete == true
+        var canvasComplete = cached?.canvasProbeComplete == true
+        canvasClips = latestCanvases
+        mvClips = latestMvs
         pageLoading = cached == null
+        mvExpanding = false
         canvasProbing = false
+        val repo = GlobalYouTubeRepository.instance
         val page =
             try {
-                withContext(Dispatchers.IO) { GlobalYouTubeRepository.instance.getArtist(target.id) }
+                withContext(Dispatchers.IO) { repo.getArtist(target.id) }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -352,6 +372,7 @@ private fun HeroPreviewPickerDialog(
                 ?.title
                 ?.takeIf(String::isNotBlank)
                 ?: target.name
+        resolvedArtistName = artistName
         val songs =
             page
                 ?.sections
@@ -360,64 +381,151 @@ private fun HeroPreviewPickerDialog(
                 ?.filterIsInstance<SongItem>()
                 ?.distinctBy { it.id }
                 .orEmpty()
-        // Populate MV rows immediately so Canvas probing latency or failures never affect MV choices.
-        val resolvedMvs =
-            songs
-                .filter { it.isVideoSong }
-                .sortedByDescending { it.isOfficialMusicVideo }
-                .take(HERO_PICK_MV_ROWS)
-        mvClips = resolvedMvs
-        clipsCache[target.id] = CachedArtistClips(resolvedMvs, canvasClips, canvasProbeComplete = false)
-        pageLoading = false
-        val savedCanvasSongId =
-            heroPickFor(Settings.shared.artistHeroPicks, target.id)
-                ?.takeIf { it.kind == HeroPickKind.CANVAS }
-                ?.songId
-        val candidates = buildCanvasProbeCandidates(songs, savedCanvasSongId)
-        if (candidates.isEmpty()) {
-            clipsCache[target.id] = CachedArtistClips(resolvedMvs, emptyList(), canvasProbeComplete = true)
-            return@LaunchedEffect
+        val savedPick = heroPickFor(Settings.shared.artistHeroPicks, target.id)
+        val savedMvSongId = savedPick?.takeIf { it.kind == HeroPickKind.MV }?.songId
+        val savedCanvasSongId = savedPick?.takeIf { it.kind == HeroPickKind.CANVAS }?.songId
+        val initialShelfVideos = extractInitialArtistVideos(page, songs)
+        if (!mvComplete) {
+            latestMvs =
+                mergeArtistHeroMvCandidates(
+                    ownShelfSongs = initialShelfVideos,
+                    searchedSongs = latestMvs,
+                    artistId = target.id,
+                    artistName = artistName,
+                    savedMvSongId = savedMvSongId,
+                )
+            mvClips = latestMvs
+            clipsCache[target.id] = CachedArtistClips(latestMvs, latestCanvases, mvComplete, canvasComplete)
         }
+        pageLoading = false
 
-        // Probe Canvas independently on picker open (bypassing artist-page probe memory,
-        // enableAnimatedCovers, and mobile-data gates); any failure hides only Canvas rows.
-        canvasProbing = true
-        val sharedService = KoinPlatform.getKoinOrNull()?.getOrNull<AnimatedArtworkService>()
-        val canvasService = sharedService ?: AnimatedArtworkService(GlobalYouTube.client)
-        val ownsCanvasService = sharedService == null
-        var probeCompleted = false
-        val found = mutableListOf<SongItem>()
-        try {
-            for (batch in candidates.chunked(HERO_PICK_CANVAS_BATCH_SIZE)) {
-                val hits =
-                    coroutineScope {
-                        batch
-                            .map { song ->
-                                async(Dispatchers.IO) {
-                                    val url = probeCanvasUrl(song, artistName, canvasService)
-                                    if (!url.isNullOrBlank()) song else null
-                                }
-                            }.awaitAll()
-                    }.filterNotNull()
-                if (hits.isNotEmpty()) {
-                    found += hits
-                    val snapshot = found.toList()
-                    canvasClips = snapshot
-                    clipsCache[target.id] = CachedArtistClips(resolvedMvs, snapshot, canvasProbeComplete = false)
+        coroutineScope {
+            if (!mvComplete) {
+                launch {
+                    mvExpanding = true
+                    try {
+                        val expandedOwn =
+                            fetchFullArtistVideoShelves(page, initialShelfVideos)
+                        val searched =
+                            fetchArtistHeroMvSearchResults(artistName)
+                        val savedFallback =
+                            if (savedMvSongId != null &&
+                                expandedOwn.none { it.id == savedMvSongId } &&
+                                searched.none { it.id == savedMvSongId }
+                            ) {
+                                runCatching {
+                                    withTimeoutOrNull(HERO_PICK_MV_SEARCH_TIMEOUT_MS) {
+                                        withContext(Dispatchers.IO) { repo.getSongMetadata(savedMvSongId) }
+                                    }
+                                }.getOrNull()
+                            } else {
+                                null
+                            }
+                        val allOwn = if (savedFallback != null) listOf(savedFallback) + expandedOwn else expandedOwn
+                        latestMvs =
+                            mergeArtistHeroMvCandidates(
+                                ownShelfSongs = allOwn,
+                                searchedSongs = searched,
+                                artistId = target.id,
+                                artistName = artistName,
+                                savedMvSongId = savedMvSongId,
+                            )
+                        mvClips = latestMvs
+                        mvComplete = true
+                        clipsCache[target.id] = CachedArtistClips(latestMvs, latestCanvases, mvComplete, canvasComplete)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Keep initial MV rows intact when expansion fails.
+                    } finally {
+                        mvExpanding = false
+                    }
                 }
             }
-            probeCompleted = true
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            // Leave mvClips untouched; any already-discovered Canvas hits stay or section stays hidden.
-        } finally {
-            canvasProbing = false
-            if (probeCompleted) {
-                clipsCache[target.id] = CachedArtistClips(resolvedMvs, found.toList(), canvasProbeComplete = true)
+            if (!canvasComplete) {
+                launch {
+                    val candidates = buildCanvasProbeCandidates(songs, savedCanvasSongId)
+                    if (candidates.isEmpty()) {
+                        canvasComplete = true
+                        clipsCache[target.id] = CachedArtistClips(latestMvs, latestCanvases, mvComplete, canvasComplete)
+                        return@launch
+                    }
+                    // Probe Canvas independently on picker open (bypassing artist-page probe memory,
+                    // enableAnimatedCovers, and mobile-data gates); any failure hides only Canvas rows.
+                    canvasProbing = true
+                    val sharedService = KoinPlatform.getKoinOrNull()?.getOrNull<AnimatedArtworkService>()
+                    val canvasService = sharedService ?: AnimatedArtworkService(GlobalYouTube.client)
+                    val ownsCanvasService = sharedService == null
+                    val found = latestCanvases.toMutableList()
+                    val foundIds = found.mapTo(mutableSetOf()) { it.id }
+                    try {
+                        for (batch in candidates.chunked(HERO_PICK_CANVAS_BATCH_SIZE)) {
+                            val hits =
+                                coroutineScope {
+                                    batch
+                                        .map { song ->
+                                            async(Dispatchers.IO) {
+                                                if (song.id in foundIds) return@async null
+                                                val url = probeCanvasUrl(song, artistName, canvasService)
+                                                if (!url.isNullOrBlank()) song else null
+                                            }
+                                        }.awaitAll()
+                                }.filterNotNull()
+                            if (hits.isNotEmpty()) {
+                                hits.forEach { if (foundIds.add(it.id)) found += it }
+                                latestCanvases = found.toList()
+                                canvasClips = latestCanvases
+                                clipsCache[target.id] =
+                                    CachedArtistClips(latestMvs, latestCanvases, mvComplete, canvasComplete)
+                            }
+                        }
+                        canvasComplete = true
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Leave mvClips untouched; any already-discovered Canvas hits stay or section stays hidden.
+                    } finally {
+                        canvasProbing = false
+                        if (canvasComplete) {
+                            latestCanvases = found.toList()
+                            clipsCache[target.id] =
+                                CachedArtistClips(latestMvs, latestCanvases, mvComplete, canvasComplete)
+                        }
+                        if (ownsCanvasService) canvasService.dispose()
+                    }
+                }
             }
-            if (ownsCanvasService) canvasService.dispose()
         }
+    }
+    LaunchedEffect(chosen?.id, resolvedArtistName) {
+        val target = chosen ?: return@LaunchedEffect
+        val artistName = resolvedArtistName.ifBlank { target.name }
+        snapshotFlow { clipFilterState.text.toString() }
+            .collect { raw ->
+                val filter = raw.trim()
+                if (filter.length < 2) {
+                    remoteFilterMvs = emptyList()
+                    remoteFilterSearching = false
+                    return@collect
+                }
+                remoteFilterSearching = true
+                delay(350)
+                if (clipFilterState.text.toString().trim() != filter) return@collect
+                val searchQuery =
+                    if (artistName.isNotBlank() && !filter.contains(artistName, ignoreCase = true)) {
+                        "$artistName $filter"
+                    } else {
+                        filter
+                    }
+                val hits = fetchVideoSearchPages(searchQuery, maxPages = 1)
+                val matched = hits.filter { songMatchesArtistForHeroMv(it, target.id, artistName) }
+                val unmatched = hits.filterNot { songMatchesArtistForHeroMv(it, target.id, artistName) }
+                remoteFilterMvs =
+                    (matched + unmatched)
+                        .filter { it.id.isNotBlank() && !it.isPodcast && !it.isUploaded }
+                        .distinctBy { it.id }
+                remoteFilterSearching = false
+            }
     }
 
     BasicAlertDialog(onDismissRequest = onDismiss) {
@@ -511,33 +619,61 @@ private fun HeroPreviewPickerDialog(
                         style = MaterialTheme.typography.headlineSmall,
                         modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
                     )
+                    OutlinedTextField(
+                        state = clipFilterState,
+                        lineLimits = TextFieldLineLimits.SingleLine,
+                        label = { Text(stringResource(Res.string.artist_hero_pick_filter_hint)) },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp),
+                    )
+                    val filterQuery = clipFilterState.text.toString().trim()
+                    val filteredCanvases =
+                        remember(canvasClips, filterQuery) {
+                            if (filterQuery.isBlank()) {
+                                canvasClips
+                            } else {
+                                canvasClips.filter { songMatchesClipFilter(it, filterQuery) }
+                            }
+                        }
+                    val displayedMvs =
+                        remember(mvClips, remoteFilterMvs, filterQuery) {
+                            if (filterQuery.isBlank()) {
+                                mvClips
+                            } else {
+                                val localHits = mvClips.filter { songMatchesClipFilter(it, filterQuery) }
+                                val seen = localHits.mapTo(mutableSetOf()) { it.id }
+                                localHits + remoteFilterMvs.filter { seen.add(it.id) }
+                            }
+                        }
+                    val artistDisplayName = resolvedArtistName.ifBlank { target.name }
                     DragScrollableColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
-                        item(key = "auto") {
-                            HeroPickerChoiceRow(
-                                selected = current == null,
-                                onClick = { savePick(null, HeroPickKind.ANY, null, null, true) },
-                            ) {
-                                Column {
-                                    Text(
-                                        text = stringResource(Res.string.artist_hero_pick_auto),
-                                        style = MaterialTheme.typography.bodyLarge,
-                                    )
-                                    Text(
-                                        text = stringResource(Res.string.artist_hero_pick_auto_desc),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                        if (filterQuery.isBlank()) {
+                            item(key = "auto") {
+                                HeroPickerChoiceRow(
+                                    selected = current == null,
+                                    onClick = { savePick(null, HeroPickKind.ANY, null, null, true) },
+                                ) {
+                                    Column {
+                                        Text(
+                                            text = stringResource(Res.string.artist_hero_pick_auto),
+                                            style = MaterialTheme.typography.bodyLarge,
+                                        )
+                                        Text(
+                                            text = stringResource(Res.string.artist_hero_pick_auto_desc),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                 }
                             }
                         }
                         if (pageLoading) {
                             item(key = "loading") { HeroPickerLoadingRow() }
                         }
-                        if (canvasClips.isNotEmpty()) {
+                        if (filteredCanvases.isNotEmpty()) {
                             item(key = "label-canvas") {
                                 HeroPickerSectionLabel(stringResource(Res.string.canvas))
                             }
-                            canvasClips.forEach { song ->
+                            filteredCanvases.forEach { song ->
                                 item(key = "canvas-${song.id}") {
                                     HeroPickerChoiceRow(
                                         selected = current?.songId == song.id && current.kind != HeroPickKind.MV,
@@ -562,17 +698,19 @@ private fun HeroPreviewPickerDialog(
                                 }
                             }
                         }
-                        if (canvasProbing) {
+                        if (canvasProbing && filterQuery.isBlank()) {
                             item(key = "canvas-probing") {
                                 HeroPickerLoadingRow(stringResource(Res.string.artist_hero_pick_checking_canvas))
                             }
                         }
-                        if (mvClips.isNotEmpty()) {
+                        if (displayedMvs.isNotEmpty()) {
                             item(key = "label-mv") {
-                                HeroPickerSectionLabel(stringResource(Res.string.artist_hero_pick_section_mv))
+                                HeroPickerSectionLabel(
+                                    "${stringResource(Res.string.artist_hero_pick_section_mv)} (${displayedMvs.size})",
+                                )
                             }
                         }
-                        mvClips.forEach { song ->
+                        displayedMvs.forEach { song ->
                             item(key = "mv-${song.id}") {
                                 val typeLabel =
                                     when {
@@ -580,7 +718,22 @@ private fun HeroPreviewPickerDialog(
                                         song.isLive -> stringResource(Res.string.artist_hero_mv_live)
                                         else -> stringResource(Res.string.artist_hero_mv_video)
                                     }
+                                val featLabel =
+                                    if (isFeaturedCollabHeroMv(song, target.id, artistDisplayName)) {
+                                        stringResource(Res.string.artist_hero_mv_feat)
+                                    } else {
+                                        null
+                                    }
                                 val artists = song.artists.joinToString(", ") { it.name }
+                                val durationLabel =
+                                    song.duration?.takeIf { it > 0L }?.let { formatDuration(it * 1000L) }
+                                val subtitle =
+                                    listOfNotNull(
+                                        typeLabel,
+                                        featLabel,
+                                        artists.takeIf(String::isNotBlank),
+                                        durationLabel,
+                                    ).joinToString(" · ")
                                 val isSelected = current?.songId == song.id && current.kind == HeroPickKind.MV
                                 val savedStart = current?.takeIf { isSelected && it.hasTrimRange }?.startMs
                                 val savedEnd = current?.takeIf { isSelected && it.hasTrimRange }?.endMs
@@ -627,7 +780,7 @@ private fun HeroPreviewPickerDialog(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         Text(
-                                            text = if (artists.isBlank()) typeLabel else "$typeLabel · $artists",
+                                            text = subtitle,
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
@@ -645,7 +798,23 @@ private fun HeroPreviewPickerDialog(
                                 }
                             }
                         }
-                        if (!pageLoading && !canvasProbing && canvasClips.isEmpty() && mvClips.isEmpty()) {
+                        if (remoteFilterSearching && filterQuery.length >= 2) {
+                            item(key = "mv-searching") {
+                                HeroPickerLoadingRow(stringResource(Res.string.artist_hero_pick_searching_mvs))
+                            }
+                        } else if (mvExpanding) {
+                            item(key = "mv-expanding") {
+                                HeroPickerLoadingRow(stringResource(Res.string.artist_hero_pick_loading_more_mvs))
+                            }
+                        }
+                        val nothingFound =
+                            !pageLoading &&
+                                !canvasProbing &&
+                                !mvExpanding &&
+                                !remoteFilterSearching &&
+                                filteredCanvases.isEmpty() &&
+                                displayedMvs.isEmpty()
+                        if (nothingFound) {
                             item(key = "empty") {
                                 Text(
                                     text = stringResource(Res.string.artist_hero_pick_none),
@@ -1808,6 +1977,270 @@ private fun HeroPickerSectionLabel(text: String) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
     )
+}
+
+private fun extractInitialArtistVideos(
+    page: ArtistPageResult?,
+    allSongs: List<SongItem>,
+): List<SongItem> {
+    val fromVideoShelves =
+        page
+            ?.videoSections
+            ?.values
+            ?.flatten()
+            ?.filterIsInstance<SongItem>()
+            ?.filter { it.id.isNotBlank() && !it.isPodcast && !it.isUploaded }
+            .orEmpty()
+    val fromOtherSections = allSongs.filter { it.isVideoSong && !it.isPodcast }
+    return (fromVideoShelves + fromOtherSections).distinctBy { it.id }
+}
+
+private suspend fun fetchFullArtistVideoShelves(
+    page: ArtistPageResult?,
+    initialVideos: List<SongItem>,
+): List<SongItem> {
+    if (page == null) return initialVideos
+    val repo = GlobalYouTubeRepository.instance
+    val targets =
+        page.videoSections.keys
+            .mapNotNull { title -> page.sectionBrowseIds[title] }
+            .filter { (browseId, _) -> browseId.isNotBlank() }
+            .distinct()
+    if (targets.isEmpty()) return initialVideos
+    val expanded =
+        coroutineScope {
+            targets
+                .map { (browseId, params) ->
+                    async(Dispatchers.IO) {
+                        withTimeoutOrNull(HERO_PICK_MV_SHELF_TIMEOUT_MS) {
+                            try {
+                                val full = repo.getBrowseItems(browseId, params)
+                                val raw =
+                                    if (full.isNotEmpty()) {
+                                        full
+                                    } else {
+                                        repo
+                                            .getBrowsePageData(browseId, params, loadAllPages = true)
+                                            .sections
+                                            .flatMap { it.items }
+                                    }
+                                raw.filterIsInstance<SongItem>().filter { !it.isPodcast && !it.isUploaded }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                emptyList()
+                            }
+                        }.orEmpty()
+                    }
+                }.awaitAll()
+                .flatten()
+        }
+    return (expanded + initialVideos).distinctBy { it.id }
+}
+
+private suspend fun fetchArtistHeroMvSearchResults(artistName: String): List<SongItem> {
+    val trimmed = artistName.trim()
+    if (trimmed.isEmpty()) return emptyList()
+    val queries =
+        listOf(
+            trimmed to HERO_PICK_MV_SEARCH_PAGES,
+            "$trimmed feat" to HERO_PICK_MV_COLLAB_PAGES,
+            "$trimmed official music video" to HERO_PICK_MV_COLLAB_PAGES,
+        )
+    return coroutineScope {
+        queries
+            .map { (query, pages) ->
+                async(Dispatchers.IO) { fetchVideoSearchPages(query, pages) }
+            }.awaitAll()
+            .flatten()
+            .distinctBy { it.id }
+    }
+}
+
+private suspend fun fetchVideoSearchPages(
+    query: String,
+    maxPages: Int,
+): List<SongItem> {
+    val repo = GlobalYouTubeRepository.instance
+    val collected = mutableListOf<SongItem>()
+    val seenIds = mutableSetOf<String>()
+    var continuation: String? = null
+    var loadedPages = 0
+    while (loadedPages < maxPages) {
+        loadedPages++
+        val page =
+            withTimeoutOrNull(HERO_PICK_MV_SEARCH_TIMEOUT_MS) {
+                try {
+                    withContext(Dispatchers.IO) {
+                        repo.searchFiltered(
+                            query = query,
+                            filter = SearchFilter.VIDEO,
+                            continuation = continuation,
+                            recordSearchHistory = false,
+                        )
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+            } ?: break
+        page.items
+            .filterIsInstance<SongItem>()
+            .forEach { song ->
+                if (song.id.isNotBlank() && !song.isPodcast && !song.isUploaded && seenIds.add(song.id)) {
+                    collected += song
+                }
+            }
+        val next = page.continuation?.takeIf(String::isNotBlank) ?: break
+        if (next == continuation) break
+        continuation = next
+    }
+    return collected
+}
+
+private fun songMatchesClipFilter(
+    song: SongItem,
+    query: String,
+): Boolean {
+    if (song.title.contains(query, ignoreCase = true)) return true
+    return song.artists.any { it.name.contains(query, ignoreCase = true) }
+}
+
+private fun normalizeHeroMvText(raw: String): String {
+    val out = StringBuilder(raw.length)
+    var lastWasSpace = true
+    for (ch in raw.lowercase()) {
+        if (ch.isLetterOrDigit()) {
+            out.append(ch)
+            lastWasSpace = false
+        } else if (!lastWasSpace) {
+            out.append(' ')
+            lastWasSpace = true
+        }
+    }
+    return out.toString().trim()
+}
+
+private fun containsHeroMvArtistTerm(
+    haystackRaw: String,
+    needleRaw: String,
+): Boolean {
+    val needle = normalizeHeroMvText(needleRaw)
+    if (needle.isEmpty()) return false
+    val haystack = normalizeHeroMvText(haystackRaw)
+    if (haystack.isEmpty()) return false
+    if (haystack == needle) return true
+    val hasCjk = needle.any { it.code >= 0x2E80 }
+    if (hasCjk) {
+        return needle.length >= 2 && haystack.contains(needle)
+    }
+    var startIndex = haystack.indexOf(needle)
+    while (startIndex >= 0) {
+        val endIndex = startIndex + needle.length
+        val leftOk = startIndex == 0 || !haystack[startIndex - 1].isLetterOrDigit()
+        val rightOk = endIndex == haystack.length || !haystack[endIndex].isLetterOrDigit()
+        if (leftOk && rightOk) return true
+        startIndex = haystack.indexOf(needle, startIndex + 1)
+    }
+    return false
+}
+
+private val HERO_MV_FEAT_MARKERS = listOf("feat", "ft", "featuring")
+
+/**
+ * Matches videos belonging to [artistId] / [artistName], including collaborations where the artist
+ * appears as a secondary/featured credit or in the video title (`feat.`, `ft.`, `with`).
+ */
+internal fun songMatchesArtistForHeroMv(
+    song: SongItem,
+    artistId: String,
+    artistName: String,
+): Boolean {
+    if (artistId.isNotBlank() && song.artists.any { it.id == artistId }) return true
+    if (artistName.isBlank()) return false
+    if (song.artists.any { containsHeroMvArtistTerm(it.name, artistName) }) return true
+    return containsHeroMvArtistTerm(song.title, artistName)
+}
+
+/**
+ * Identifies videos where the target artist is featured (`feat.` / guest artist) on another
+ * artist's release rather than the primary credited artist.
+ */
+internal fun isFeaturedCollabHeroMv(
+    song: SongItem,
+    artistId: String,
+    artistName: String,
+): Boolean {
+    val first = song.artists.firstOrNull()
+    val firstMatches =
+        first != null &&
+            (
+                (artistId.isNotBlank() && first.id == artistId) ||
+                    (artistName.isNotBlank() && containsHeroMvArtistTerm(first.name, artistName))
+            )
+    if (first != null && !firstMatches) {
+        return songMatchesArtistForHeroMv(song, artistId, artistName)
+    }
+    val normTitle = normalizeHeroMvText(song.title)
+    val normArtist = normalizeHeroMvText(artistName)
+    if (normArtist.isEmpty()) return false
+    for (marker in HERO_MV_FEAT_MARKERS) {
+        val idx = normTitle.indexOf(" $marker ")
+        if (idx >= 0) {
+            val afterFeat = normTitle.substring(idx + marker.length + 2)
+            if (containsHeroMvArtistTerm(afterFeat, artistName)) return true
+        }
+    }
+    return false
+}
+
+/**
+ * Merges the artist's own YouTube video shelves with video search results (for `feat.` collabs and
+ * alternate versions). Deduplicates strictly by `videoId` ([SongItem.id]) — never by song title —
+ * so every distinct version of a song stays selectable.
+ */
+internal fun mergeArtistHeroMvCandidates(
+    ownShelfSongs: List<SongItem>,
+    searchedSongs: List<SongItem>,
+    artistId: String,
+    artistName: String,
+    savedMvSongId: String?,
+    maxRows: Int = HERO_PICK_MV_ROWS,
+): List<SongItem> {
+    val ownIds = mutableSetOf<String>()
+    val byId = linkedMapOf<String, SongItem>()
+    for (song in ownShelfSongs) {
+        if (song.id.isBlank() || song.isPodcast || song.isUploaded) continue
+        ownIds += song.id
+        if (song.id !in byId) byId[song.id] = song
+    }
+    for (song in searchedSongs) {
+        if (song.id.isBlank() || song.isPodcast || song.isUploaded) continue
+        if (!songMatchesArtistForHeroMv(song, artistId, artistName)) continue
+        val existing = byId[song.id]
+        if (existing == null) {
+            byId[song.id] = song
+        } else if (!existing.isOfficialMusicVideo && song.isOfficialMusicVideo) {
+            byId[song.id] = song
+        }
+    }
+    return byId.values
+        .sortedWith(
+            compareBy<SongItem>(
+                { if (savedMvSongId != null && it.id == savedMvSongId) 0 else 1 },
+                { if (it.isOfficialMusicVideo) 0 else 1 },
+                {
+                    val isOwn = it.id in ownIds && !isFeaturedCollabHeroMv(it, artistId, artistName)
+                    val isPrimary = !isFeaturedCollabHeroMv(it, artistId, artistName)
+                    when {
+                        isOwn -> 0
+                        isPrimary -> 1
+                        else -> 2
+                    }
+                },
+            ),
+        ).take(maxRows)
 }
 
 private fun buildCanvasProbeCandidates(

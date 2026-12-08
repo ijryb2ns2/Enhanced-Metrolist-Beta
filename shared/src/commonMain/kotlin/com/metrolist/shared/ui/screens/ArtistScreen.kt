@@ -488,7 +488,8 @@ private fun ArtistScreenContent(
         val headerImageHeight =
             when {
                 squareHeader -> minOf(maxWidth, maxHeight * 0.6f)
-                isIpad || isWide -> minOf(maxHeight * 0.62f, 560.dp).coerceAtLeast(340.dp)
+                isIpad -> minOf(maxHeight * 0.68f, 640.dp).coerceAtLeast(360.dp)
+                isWide -> minOf(maxHeight * 0.62f, 560.dp).coerceAtLeast(340.dp)
                 else -> minOf(maxHeight * 0.55f, 420.dp)
             }
         val actionSize =
@@ -526,6 +527,7 @@ private fun ArtistScreenContent(
         ArtistHeaderImage(
             imageUrl = if (squareHeader) artist.thumbnail ?: artist.banner else artist.banner ?: artist.thumbnail,
             square = squareHeader,
+            fullBleed = isIpad,
             imageHeight = heroImageHeight,
             headerVideoLayer = headerVideoLayer,
             wordmark = if (heroActionsActive) artist.displayTitle else null,
@@ -808,8 +810,9 @@ private fun ArtistLoadingSections(
     val isSpacious = isWide || isMedium
     val horizontalPadding = if (isWide) 24.dp else 16.dp
     val imageSize = if (isSpacious) 180.dp else 135.dp
+    val maxSectionWidth = artistSectionMaxWidth()
     Box(Modifier.fillMaxWidth().clearAndSetSemantics {}, contentAlignment = Alignment.TopCenter) {
-        Column(Modifier.widthIn(max = ContentMaxWidth).fillMaxWidth().loadingShimmer()) {
+        Column(Modifier.widthIn(max = maxSectionWidth).fillMaxWidth().loadingShimmer()) {
             Column(Modifier.padding(top = 15.dp)) {
                 SectionTitle(
                     title = stringResource(Res.string.artist_latest_release),
@@ -903,7 +906,7 @@ private fun LazyListScope.renderArtistSections(
             val onBrowse = if (items.isVideoShelf(allowUntypedSongs = title in videoSections)) onVideoSectionClick else onSectionClick
             item(key = "section_$title", contentType = "section") {
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Column(modifier = Modifier.widthIn(max = ContentMaxWidth).fillMaxWidth().padding(top = 15.dp)) {
+                    Column(modifier = Modifier.widthIn(max = artistSectionMaxWidth()).fillMaxWidth().padding(top = 15.dp)) {
                         val sectionTitle =
                             when {
                                 title == "latest_release" -> stringResource(Res.string.artist_latest_release)
@@ -988,7 +991,7 @@ private fun ArtistHeader(
     ) {
         // Leaves the pinned picture behind the list visible until the content scrolls over it.
         Spacer(Modifier.fillMaxWidth().height(imageHeight))
-        Column(Modifier.widthIn(max = ContentMaxWidth).fillMaxWidth()) {
+        Column(Modifier.widthIn(max = artistSectionMaxWidth()).fillMaxWidth()) {
             ArtistHeaderDetails(
                 artist = artist,
                 isPlaceholder = isPlaceholder,
@@ -1014,7 +1017,7 @@ private fun ArtistHeader(
                 description = description,
                 modifier =
                     Modifier
-                        .widthIn(max = ContentMaxWidth)
+                        .widthIn(max = artistSectionMaxWidth())
                         .fillMaxWidth()
                         .padding(horizontal = if (isWide) 32.dp else 20.dp, vertical = 8.dp),
             )
@@ -1023,9 +1026,14 @@ private fun ArtistHeader(
 }
 
 @Composable
+private fun artistSectionMaxWidth(): Dp =
+    if (LocalAppDeviceType.current == AppDeviceType.IPAD) Dp.Unspecified else ContentMaxWidth
+
+@Composable
 private fun ArtistHeaderImage(
     imageUrl: String?,
     square: Boolean,
+    fullBleed: Boolean = false,
     imageHeight: Dp,
     headerVideoLayer: (@Composable (Modifier) -> Unit)?,
     wordmark: String? = null,
@@ -1057,31 +1065,38 @@ private fun ArtistHeaderImage(
         )
     // Start pinned to the top edge on frame 1; portraitSafe smart crop then refines framing while protecting headroom.
     val imageAlignment = Alignment.TopCenter
-    // Phones keep the square profile picture inside the content column; wide layouts run wide banners
-    // full-bleed, while capping vertical crop magnification (<= 1.52x) on square/portrait artist photos
+    // Phones keep the square profile picture inside the content column; iPad runs edge-to-edge full-bleed;
+    // desktop ultra-wide layouts cap vertical crop magnification (<= 1.52x) on square/portrait artist photos
     // so they feather into BlurredArtworkBackground instead of cropping away heads and upper bodies.
     val resolvedAspectRatio = imageAspectRatio
     val foregroundMaxWidth =
         when {
+            fullBleed -> Dp.Unspecified
             square -> ContentMaxWidth
             resolvedAspectRatio != null -> imageHeight * (resolvedAspectRatio.coerceIn(0.45f, 3f) * 1.52f)
             else -> Dp.Unspecified
         }
     val surface = MaterialTheme.colorScheme.surface
     Box(modifier) {
-        BlurredArtworkBackground(
-            url = currentUrl,
-            modifier = Modifier.fillMaxSize(),
-            blurRadiusPx = with(LocalDensity.current) { 56.dp.toPx() },
-            verticalBias = -0.82f,
-        )
+        if (!fullBleed) {
+            BlurredArtworkBackground(
+                url = currentUrl,
+                modifier = Modifier.fillMaxSize(),
+                blurRadiusPx = with(LocalDensity.current) { 56.dp.toPx() },
+                verticalBias = -0.82f,
+            )
+        }
         Box(
             modifier =
-                Modifier
-                    .align(Alignment.Center)
-                    .widthIn(max = foregroundMaxWidth)
-                    .fillMaxHeight()
-                    .then(if (square) Modifier else Modifier.bannerEdgeMask()),
+                if (fullBleed) {
+                    Modifier.fillMaxSize()
+                } else {
+                    Modifier
+                        .align(Alignment.Center)
+                        .widthIn(max = foregroundMaxWidth)
+                        .fillMaxHeight()
+                        .then(if (square) Modifier else Modifier.bannerEdgeMask())
+                },
         ) {
             AsyncImage(
                 url = currentUrl,
@@ -1099,7 +1114,7 @@ private fun ArtistHeaderImage(
             )
         }
         headerVideoLayer?.invoke(Modifier.matchParentSize())
-        if (!square) {
+        if (!square && !fullBleed) {
             Box(
                 Modifier
                     .fillMaxSize()
@@ -2058,7 +2073,7 @@ private fun ArtistAboutCard(
     }
     val photoUrl = displayedUrl
     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        Column(modifier = Modifier.widthIn(max = ContentMaxWidth).fillMaxWidth().padding(top = 15.dp)) {
+        Column(modifier = Modifier.widthIn(max = artistSectionMaxWidth()).fillMaxWidth().padding(top = 15.dp)) {
             SectionTitle(
                 title = stringResource(Res.string.about),
                 modifier = Modifier.padding(horizontal = if (isWide) 24.dp else 16.dp),
