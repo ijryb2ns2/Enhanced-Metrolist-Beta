@@ -336,7 +336,18 @@ object MusicAssistantEngine {
             }
         }
 
-        val intent = classifyIntent(lower, currentSong != null)
+        val reference = extractReferenceHint(trimmed)
+        val discovery = assistantWantsDiscovery(trimmed)
+        val hasMood = moodProfiles.any { profile -> profile.keywords.any { lower.contains(it) } }
+        if (discovery && reference == null && !hasMood) {
+            return analyzeTaste(trimmed, database, repository, useAppleModel, isChinese)
+        }
+        val intent =
+            if (reference != null || discovery) {
+                AssistantActionKind.CURATE_PLAYLIST
+            } else {
+                classifyIntent(lower, currentSong != null)
+            }
         return when (intent) {
             AssistantActionKind.TASTE_ANALYSIS -> {
                 analyzeTaste(
@@ -431,7 +442,11 @@ object MusicAssistantEngine {
                 emptyList()
             }
         val targetSize = previousCard.songs.size.coerceAtLeast(DEFAULT_PLAYLIST_TRACKS)
-        val finalTracks = spaceArtists(deduplicateSongs(kept + replacements), limit = targetSize)
+        val finalTracks =
+            spaceArtists(
+                assistantSelectRecommendations(kept + replacements, allowSynthetic = assistantAllowsSynthetic(userPrompt)),
+                limit = targetSize,
+            )
         val note =
             if (isChinese) {
                 "已從歌單中移除包含「$excludedTarget」的曲目，並補入 ${replacements.size} 首同氛圍替代歌曲。"
@@ -509,7 +524,8 @@ object MusicAssistantEngine {
             )
 
         // Discover fresh tracks inspired by top artists & songs, excluding overplayed top tracks.
-        val playedIds = topSongs.map { it.songId }.toSet()
+        val playedIds = snapshot?.songs.orEmpty().map { it.songId }.toSet()
+        val playedKeys = snapshot?.songItems.orEmpty().map(::assistantSongKey).toSet()
         val candidatePool =
             coroutineScope {
                 val jobs =
@@ -519,7 +535,9 @@ object MusicAssistantEngine {
                             if (!channelId.isNullOrBlank()) {
                                 add(async { runCatching { repository.startArtistRadio(channelId) }.getOrDefault(emptyList()) })
                             }
-                            add(async { searchSongs(repository, "${artist.name} similar songs") })
+                            if (channelId.isNullOrBlank()) {
+                                add(async { searchSongs(repository, artist.name) })
+                            }
                         }
                         topSongs.firstOrNull()?.let { seed ->
                             add(async { runCatching { repository.startRadio(seed.songId) }.getOrDefault(emptyList()) })
@@ -534,11 +552,15 @@ object MusicAssistantEngine {
 
         val freshPicks =
             spaceArtists(
-                deduplicateSongs(candidatePool.filterNot { it.id in playedIds }),
+                assistantSelectRecommendations(
+                    candidatePool,
+                    excludedIds = playedIds,
+                    excludedKeys = playedKeys,
+                    preferLatinTitles = assistantWantsLatinTitles(userPrompt),
+                    allowSynthetic = assistantAllowsSynthetic(userPrompt),
+                ),
                 limit = targetCount,
-            ).ifEmpty {
-                spaceArtists(deduplicateSongs(candidatePool), limit = targetCount)
-            }
+            )
 
         val artistNames = topArtists.take(4).joinToString(", ") { it.name }
         val songNames = topSongs.take(3).joinToString(", ") { it.title }
@@ -608,24 +630,18 @@ object MusicAssistantEngine {
         val nowMs = Clock.System.now().toEpochMilliseconds()
         val targetCount = extractTrackCount(userPrompt) ?: DEFAULT_PLAYLIST_TRACKS
         val artistName = currentSong.artists.firstOrNull()?.name.orEmpty()
-        val (radioSongs, searchExtras) =
-            coroutineScope {
-                val radioJob = async { runCatching { repository.startRadio(currentSong.id) }.getOrDefault(emptyList()) }
-                val extraJob =
-                    async {
-                        val query = listOf(currentSong.title, artistName, "similar vibe").filter { it.isNotBlank() }.joinToString(" ")
-                        searchSongs(repository, query)
-                    }
-                radioJob.await() to extraJob.await()
-            }
+        val radioSongs = runCatching { repository.startRadio(currentSong.id) }.getOrDefault(emptyList())
 
         val excludeVideos = Settings.shared.audioQueueExcludeVideos && !currentSong.isVideoSong
         val combined =
             spaceArtists(
-                deduplicateSongs(
-                    (radioSongs + searchExtras)
-                        .filterNot { it.id == currentSong.id || (excludeVideos && it.isVideoSong) },
-                ),
+                assistantSelectRecommendations(
+                    radioSongs,
+                    excludedIds = setOf(currentSong.id),
+                    excludedKeys = setOf(assistantSongKey(currentSong)),
+                    preferLatinTitles = assistantWantsLatinTitles(userPrompt),
+                    allowSynthetic = assistantAllowsSynthetic(userPrompt),
+                ).filterNot { excludeVideos && it.isVideoSong },
                 limit = targetCount,
             )
 
@@ -813,14 +829,8 @@ object MusicAssistantEngine {
         val wantsPersonalBlend =
             lower.contains("我的") || lower.contains("結合我") || lower.contains("my taste") || lower.contains("for me")
 
-        val recentTopArtists =
-            runCatching {
-                database
-                    .mobileHistoryStatisticsSnapshot(0L, nowMs)
-                    .artists
-                    .take(2)
-                    .map { it.name }
-            }.getOrDefault(emptyList())
+        val history = runCatching { database.mobileHistoryStatisticsSnapshot(0L, nowMs) }.getOrNull()
+        val recentTopArtists = history?.artists.orEmpty().take(2).map { it.name }
         val recentTopArtist = recentTopArtists.firstOrNull().orEmpty()
 
         var usedApple = false
@@ -853,25 +863,61 @@ object MusicAssistantEngine {
 
         val fetchedSongs =
             coroutineScope {
-                val searchJobs = queries.map { q -> async { searchSongs(repository, q) } }
-                val searchPool = searchJobs.awaitAll().flatten()
-                // Expand from a matched seed track via YouTube Music's real Radio engine for rich cohesion.
-                val seedTrack = searchPool.firstOrNull { it.id !in excludeIds } ?: searchPool.firstOrNull()
+                val searchResults = queries.map { q -> async { searchSongs(repository, q) } }.awaitAll()
+                val searchPool = searchResults.flatten()
+                // Prefer an exact artist match over an unrelated song named after that artist.
+                val referenceMatches =
+                    if (referenceSeed != null) {
+                        val normalizedReference = assistantNormalize(referenceSeed)
+                        val artistMatches = searchPool.filter { song ->
+                            song.artists.any { assistantNormalize(it.name) == normalizedReference }
+                        }
+                        artistMatches.ifEmpty { searchPool.filter { assistantMatchesReference(it, referenceSeed) } }
+                    } else {
+                        emptyList()
+                    }
+                val seedTrack =
+                    if (referenceSeed != null) {
+                        referenceMatches.firstOrNull { !assistantHasSyntheticLabel(it) }
+                    } else {
+                        searchPool.firstOrNull { it.id !in excludeIds && !assistantHasSyntheticLabel(it) }
+                    }
                 val radioPool =
                     if (seedTrack != null) {
                         runCatching { repository.startRadio(seedTrack.id) }.getOrDefault(emptyList())
                     } else {
                         emptyList()
                     }
-                searchPool + radioPool
+                if (referenceSeed != null) {
+                    // Unrelated search hits are not recommendations; radio provides the similarity signal.
+                    referenceMatches + radioPool
+                } else {
+                    radioPool + searchPool
+                }
             }
 
+        val explicitOtherLanguage =
+            listOf("中文", "華語", "台語", "日文", "日語", "韓文", "韓語", "chinese", "japanese", "korean", "k-pop", "j-pop")
+                .any { lower.contains(it) }
+        val latinReference = referenceSeed != null && referenceSeed.any { it in 'a'..'z' || it in 'A'..'Z' } &&
+            referenceSeed.none { it in '\u3400'..'\u9fff' || it in '\u3040'..'\u30ff' || it in '\uac00'..'\ud7af' }
         val filtered =
-            if (excludeIds.isNotEmpty()) {
-                deduplicateSongs(fetchedSongs.filterNot { it.id in excludeIds }).ifEmpty { deduplicateSongs(fetchedSongs) }
-            } else {
-                deduplicateSongs(fetchedSongs)
-            }
+            assistantSelectRecommendations(
+                fetchedSongs,
+                excludedIds = excludeIds + if (assistantWantsDiscovery(userPrompt)) {
+                    history?.songs.orEmpty().map { it.songId }.toSet()
+                } else {
+                    emptySet()
+                },
+                excludedKeys = if (assistantWantsDiscovery(userPrompt)) {
+                    history?.songItems.orEmpty().map(::assistantSongKey).toSet()
+                } else {
+                    emptySet()
+                },
+                reference = referenceSeed,
+                preferLatinTitles = assistantWantsLatinTitles(userPrompt) || (latinReference && !explicitOtherLanguage),
+                allowSynthetic = assistantAllowsSynthetic(userPrompt),
+            )
         val curated = spaceArtists(filtered, limit = targetCount)
 
         val defaultTitle =
@@ -889,7 +935,7 @@ object MusicAssistantEngine {
                 }
             } else {
                 if (isChinese) {
-                    "目前網路或曲庫暫時回傳空白，換個情境關鍵字或稍後再試一次即可。"
+                    "目前找不到足夠可靠的符合曲目，試著提供更明確的歌手或風格，或稍後再試。"
                 } else {
                     "No playable matches came back right now—try a different mood, artist, or genre keyword."
                 }
@@ -1040,7 +1086,13 @@ object MusicAssistantEngine {
                         .split("，", ",", "。", "的歌", "那種", "風格")
                         .firstOrNull()
                         ?.trim()
-                if (!tail.isNullOrBlank() && tail.length in 2..40) return tail
+                        ?.removeSuffix("的")
+                        ?.trim()
+                if (!tail.isNullOrBlank() && tail.length in 2..40 && tail.lowercase() !in
+                    setOf("這首", "這首歌", "現在這首", "this song", "this", "the current song")
+                ) {
+                    return tail
+                }
             }
         }
         return null
@@ -1064,16 +1116,7 @@ object MusicAssistantEngine {
             .trim()
 
     private fun deduplicateSongs(songs: List<SongItem>): List<SongItem> {
-        val seenIds = HashSet<String>()
-        val seenKeys = HashSet<String>()
-        val result = mutableListOf<SongItem>()
-        for (song in songs) {
-            val key = "${song.title.lowercase().trim()}|${song.artists.firstOrNull()?.name?.lowercase()?.trim().orEmpty()}"
-            if (seenIds.add(song.id) && seenKeys.add(key)) {
-                result += song
-            }
-        }
-        return result
+        return assistantSelectRecommendations(songs, allowSynthetic = true)
     }
 
     /**
