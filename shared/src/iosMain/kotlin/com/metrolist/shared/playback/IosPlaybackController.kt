@@ -3883,9 +3883,10 @@ internal class IosPlaybackController(
         if (inListenTogether) return
         val normalized = normalizePlaybackTempo(speed) ?: return
         if (interceptDeviceConnect(DcPlaybackCommand(DcPlaybackAction.SPEED, speed = normalized))) return
+        val linkPitch = Settings.shared.varispeed
         Settings.shared.playbackSpeed = normalized
-        player.setPlaybackSpeed(normalized)
-        if (Settings.shared.varispeed) setPlaybackPitch(normalized)
+        if (linkPitch) Settings.shared.playbackPitch = normalized
+        player.setPlaybackSpeed(normalized, linkPitch = linkPitch)
     }
 
     override fun setPlaybackPitch(pitch: Float) {

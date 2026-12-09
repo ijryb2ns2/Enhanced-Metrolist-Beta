@@ -522,8 +522,12 @@ class MusicPlayer internal constructor(
         val pitch = _playbackPitch.value
         val algorithm = preferredTimePitchAlgorithm(speed, pitch)
         _effectiveTapPitch.value = computeEffectiveTapPitch(speed, pitch)
-        player.currentItem?.audioTimePitchAlgorithm = algorithm
-        preparedPlayback?.item?.audioTimePitchAlgorithm = algorithm
+        player.currentItem?.let { item ->
+            if (item.audioTimePitchAlgorithm != algorithm) item.audioTimePitchAlgorithm = algorithm
+        }
+        preparedPlayback?.item?.let { item ->
+            if (item.audioTimePitchAlgorithm != algorithm) item.audioTimePitchAlgorithm = algorithm
+        }
         if (_isPlaying.value && !isResourceReloadSeekPending) {
             player.rate = speed
         }
@@ -2978,15 +2982,26 @@ class MusicPlayer internal constructor(
 
     fun playbackSpeed(): Float = _playbackSpeed.value
 
-    fun setPlaybackSpeed(speed: Float) {
+    fun setPlaybackSpeed(
+        speed: Float,
+        linkPitch: Boolean = false,
+    ) {
         val clamped = normalizePlaybackTempo(speed) ?: return
+        val speedChanged = _playbackSpeed.value != clamped
+        val pitchChanged = linkPitch && _playbackPitch.value != clamped
+        if (!speedChanged && !pitchChanged) return
+        // Update both values before selecting the audio algorithm. Otherwise every slider step
+        // briefly switches to spectral processing before switching back to native varispeed.
         _playbackSpeed.value = clamped
+        if (linkPitch) _playbackPitch.value = clamped
         syncAudioTimePitchMode()
-        updateNowPlayingInfo()
+        if (speedChanged) updateNowPlayingInfo()
     }
 
     fun setPlaybackPitch(pitch: Float) {
-        _playbackPitch.value = normalizePlaybackTempo(pitch) ?: return
+        val normalized = normalizePlaybackTempo(pitch) ?: return
+        if (_playbackPitch.value == normalized) return
+        _playbackPitch.value = normalized
         syncAudioTimePitchMode()
     }
 
