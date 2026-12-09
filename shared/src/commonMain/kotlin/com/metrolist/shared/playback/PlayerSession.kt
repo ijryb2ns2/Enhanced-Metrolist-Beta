@@ -148,6 +148,7 @@ interface PlayerSession {
     val autoMixPreviewLoading: StateFlow<Boolean> get() = NoOpSessionAutoMixPreviewLoading
     val isAutoMixTransitioning: StateFlow<Boolean> get() = NoOpSessionAutoMixTransitioning
     val autoMixWindow: StateFlow<AutoMixWindow?> get() = NoOpSessionAutoMixWindow
+    val autoMixIncomingClock: StateFlow<AutoMixIncomingClock?> get() = NoOpSessionAutoMixIncomingClock
     val videoModeError: StateFlow<String?> get() = NoOpSessionVideoModeError
     val vocalLevel: StateFlow<Float> get() = VocalControlStore.vocalLevel
     val isVocalControlAvailable: StateFlow<Boolean> get() = DefaultVocalControlAvailable
@@ -161,6 +162,9 @@ interface PlayerSession {
     fun disconnectCast()
 }
 
+data class AutoMixIncomingClock(val songId: String, val positionMs: Long, val durationMs: Long)
+
+private val NoOpSessionAutoMixIncomingClock: StateFlow<AutoMixIncomingClock?> = MutableStateFlow(null)
 private val NoOpSessionAutoMixPreviewProgress: StateFlow<Float?> = MutableStateFlow(null)
 private val NoOpSessionAutoMixPreviewLoading: StateFlow<Boolean> = MutableStateFlow(false)
 private val NoOpSessionAutoMixTransitioning: StateFlow<Boolean> = MutableStateFlow(false)

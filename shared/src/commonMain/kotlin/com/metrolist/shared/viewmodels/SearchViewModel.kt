@@ -7,6 +7,7 @@ import com.metrolist.shared.auth.isVisitorPublicationOf
 import com.metrolist.shared.model.SearchFilter
 import com.metrolist.shared.model.SearchResultPage
 import com.metrolist.shared.model.SearchSuggestions
+import com.metrolist.shared.model.SearchSummary
 import com.metrolist.shared.model.SearchSummaryPage
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.YTItem
@@ -27,6 +28,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlin.time.Duration.Companion.milliseconds
@@ -176,11 +178,12 @@ class SearchViewModel(
                 }
 
                 try {
-                    val summary =
+                    val originalSummary =
                         repository.getSearchSummary(
                             currentQuery,
                             recordSearchHistory = recordSearchHistory,
                         )
+                    val summary = rankSearchTopResult(originalSummary, currentQuery)
                     if (isCurrentSearchRequest(_uiState.value, currentQuery, filter = null)) {
                         _uiState.update { state ->
                             state.copy(
@@ -189,6 +192,36 @@ class SearchViewModel(
                                 searchFailed = summary.onlineSearchFailed,
                                 isSearching = false,
                             )
+                        }
+                    }
+                    if (originalSummary.summaries.any { it.isTopResult } && summary.summaries.none { it.isTopResult }) {
+                        // Keep the first response visible while looking for a more relevant song.
+                        val extra =
+                            try {
+                                withTimeoutOrNull(3_000L) {
+                                    repository.searchFiltered(currentQuery, SearchFilter.SONG, recordSearchHistory = false)
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                null
+                            }
+                        if (extra != null && isCurrentSearchRequest(_uiState.value, currentQuery, filter = null)) {
+                            val candidates = extra.withoutBlockedItems().items
+                            val augmented = originalSummary.copy(
+                                summaries = originalSummary.summaries + SearchSummary("", candidates),
+                            )
+                            val replacement = rankSearchTopResult(augmented, currentQuery).summaries.firstOrNull { it.isTopResult }
+                            if (replacement != null) {
+                                val updated = summary.copy(summaries = listOf(replacement) + summary.summaries)
+                                _uiState.update { state ->
+                                    if (isCurrentSearchRequest(state, currentQuery, filter = null)) {
+                                        state.copy(unfilteredSearchSummary = updated, searchSummary = updated.withoutBlockedSongs())
+                                    } else {
+                                        state
+                                    }
+                                }
+                            }
                         }
                     }
                 } catch (e: CancellationException) {

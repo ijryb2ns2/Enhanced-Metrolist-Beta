@@ -380,6 +380,8 @@ class MusicPlayer internal constructor(
     private var audioTapInstalled = false
     private var audioTapGain = MutableStateFlow(1f)
     private var audioTapAutoMixDsp = MutableStateFlow(AutoMixDeckDspState.BYPASS)
+    private val _autoMixIncomingClock = MutableStateFlow<AutoMixIncomingClock?>(null)
+    internal val autoMixIncomingClock: StateFlow<AutoMixIncomingClock?> = _autoMixIncomingClock.asStateFlow()
     private val _autoMixTransitioning = MutableStateFlow(false)
     internal val autoMixTransitioning: StateFlow<Boolean> = _autoMixTransitioning.asStateFlow()
 
@@ -390,6 +392,7 @@ class MusicPlayer internal constructor(
     private var activeAutoMixPlan: AutoMixPlan? = null
         set(value) {
             field = value
+            if (value == null) _autoMixIncomingClock.value = null
             _autoMixTransitioning.value =
                 shouldExposeAutoMixTransitioning(hasActivePlan = value != null, isPreviewActive = isAutoMixPreviewActive)
         }
@@ -2077,6 +2080,7 @@ class MusicPlayer internal constructor(
         previewIncomingCued = false
         lastOutgoingRateUpdateMark = null
         lastIncomingRateUpdateMark = null
+        _autoMixIncomingClock.value = null
         _autoMixPreviewProgress.value = 0f
 
         val plan = preparedAutoMixPlan(prepared, endMs)
@@ -2461,6 +2465,7 @@ class MusicPlayer internal constructor(
             if (incomingStatus == AVPlayerTimeControlStatusPlaying) {
                 crossfadeIncomingStallMark = null
             } else {
+                _autoMixIncomingClock.value = null
                 val stallMark =
                     crossfadeIncomingStallMark ?: TimeSource.Monotonic.markNow().also {
                         crossfadeIncomingStallMark = it
@@ -2644,6 +2649,17 @@ class MusicPlayer internal constructor(
                     AUTOMIX_PREVIEW_ZONE_LEFT + clamped * (AUTOMIX_PREVIEW_ZONE_RIGHT - AUTOMIX_PREVIEW_ZONE_LEFT)
             }
             if (!isAutoMixPreviewActive && progress > 0f && prepared.player.timeControlStatus == AVPlayerTimeControlStatusPlaying) {
+                val incomingSeconds = CMTimeGetSeconds(prepared.player.currentTime())
+                val incomingDuration = CMTimeGetSeconds(prepared.item.duration)
+                if (activeAutoMixPlan != null && incomingSeconds.isFinite() && incomingSeconds >= 0.0) {
+                    val durationMs =
+                        if (incomingDuration.isFinite() && incomingDuration > 0.0) {
+                            (incomingDuration * 1000).toLong()
+                        } else {
+                            (prepared.song.duration ?: 0L) * 1000L
+                        }
+                    _autoMixIncomingClock.value = AutoMixIncomingClock(prepared.song.id, (incomingSeconds * 1000).toLong(), durationMs)
+                }
                 beginCrossfadeReporting(prepared)
             }
             if (progress >= 1f) {

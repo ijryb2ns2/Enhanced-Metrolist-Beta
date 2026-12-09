@@ -6,6 +6,7 @@ import com.metrolist.shared.cast.CastState
 import com.metrolist.shared.model.RadioQueueChip
 import com.metrolist.shared.model.RepeatMode
 import com.metrolist.shared.model.SongItem
+import com.metrolist.shared.playback.AutoMixIncomingClock
 import com.metrolist.shared.playback.AutoMixTransitionConfig
 import com.metrolist.shared.playback.AutoMixWindow
 import com.metrolist.shared.playback.MusicQueueEntry
@@ -306,6 +307,7 @@ class PlaybackControllerPlayerSession(
     override val autoMixPreviewProgress: StateFlow<Float?> get() = controller.autoMixPreviewProgress
     override val isAutoMixTransitioning: StateFlow<Boolean> get() = controller.isAutoMixTransitioning
     override val autoMixWindow: StateFlow<AutoMixWindow?> get() = controller.autoMixWindow
+    override val autoMixIncomingClock: StateFlow<AutoMixIncomingClock?> get() = controller.autoMixIncomingClock
     override val autoMixPreviewLoading: StateFlow<Boolean> get() = controller.autoMixPreviewLoading
     override val videoModeError: StateFlow<String?> get() = controller.videoModeError
 

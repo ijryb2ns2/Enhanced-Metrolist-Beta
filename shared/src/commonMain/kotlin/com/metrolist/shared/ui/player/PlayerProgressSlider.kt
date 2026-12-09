@@ -57,6 +57,7 @@ import com.metrolist.shared.playback.AutoMixWindow
 import com.metrolist.shared.playback.LocalPlayerSession
 import com.metrolist.shared.playback.PendingSeekPosition
 import com.metrolist.shared.playback.interpolatePlaybackPosition
+import com.metrolist.shared.playback.smoothPlaybackPosition
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.settings.SliderStyle
 import com.metrolist.shared.ui.components.LiveBadge
@@ -124,7 +125,6 @@ internal fun PlayerProgressSlider(
             duration,
             interpolationSpeed,
             isProgressAnimating,
-            isAutoMixTransitioning,
             currentPosition.takeUnless { isProgressAnimating },
         ) {
             val seededPosition =
@@ -138,6 +138,7 @@ internal fun PlayerProgressSlider(
                 while (true) {
                     withFrameNanos { frameNanos ->
                         val newSample = latestPosition
+                        val backwardSeek = newSample < lastFlowSample
                         if (newSample != lastFlowSample || sampleFrameNanos == 0L) {
                             if (newSample != lastFlowSample) {
                                 lastFlowSample = newSample
@@ -145,13 +146,16 @@ internal fun PlayerProgressSlider(
                             }
                             sampleFrameNanos = frameNanos
                         }
-                        value =
+                        val nextPosition =
                             interpolatePlaybackPosition(
                                 sampledPositionMs = sampledPosition,
                                 elapsedRealtimeMs = (frameNanos - sampleFrameNanos) / 1_000_000L,
                                 playbackSpeed = latestSpeed,
                                 durationMs = latestDuration,
                             )
+                        // Small corrections from sampled native clocks should not move the thumb
+                        // backwards; genuine backward seeks must still be reflected immediately.
+                        value = smoothPlaybackPosition(value, nextPosition, backwardSeek)
                     }
                 }
             }

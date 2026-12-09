@@ -60,10 +60,12 @@ internal fun rememberAutoMixMetadataHandoff(uiState: PlayerViewModel.PlayerUiSta
             animationSpec = tween(durationMillis = 1_600),
             label = "autoMixMetadataHandoff",
         )
-    val item = if (fade > 0.004f) shown else null
+    // Auditioning must never leak the incoming song into the normal player, even for one frame.
+    val visibleFade = if (isPreviewing) 0f else fade
+    val item = if (visibleFade > 0.004f) shown else null
     return AutoMixMetadataHandoff(
-        outgoingAlpha = 1f - fade,
-        incomingAlpha = fade,
+        outgoingAlpha = 1f - visibleFade,
+        incomingAlpha = visibleFade,
         incomingTitle = item?.title,
         incomingArtists = item?.artists,
         incomingSongId = item?.id,

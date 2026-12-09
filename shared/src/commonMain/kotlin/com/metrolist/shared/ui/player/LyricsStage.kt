@@ -346,6 +346,17 @@ internal fun LyricsStageScreen(
     val isAutoMixing = !isAutoMixPreviewing && rawAutoMixing
     val autoMixHandoff = rememberAutoMixMetadataHandoff(stageUiState)
     val handoffEase = FastOutSlowInEasing.transform(autoMixHandoff.incomingAlpha.coerceIn(0f, 1f))
+    val incomingClockFlow = remember(playerSession) {
+        playerSession?.autoMixIncomingClock
+            ?.map { clock -> clock?.copy(positionMs = clock.positionMs / 200L * 200L) }
+            ?.distinctUntilChanged()
+    }
+    val incomingClock by incomingClockFlow?.collectAsState(initial = playerSession?.autoMixIncomingClock?.value)
+        ?: remember { mutableStateOf(null) }
+    val matchedIncomingClock = incomingClock?.takeIf {
+        !isAutoMixPreviewing && it.songId == autoMixHandoff.incomingSongId && it.songId != stageUiState.currentSong?.id
+    }
+    val visibleIncomingClock = matchedIncomingClock?.takeIf { handoffEase >= 0.5f && it.durationMs > 0L }
     val prefetchedLyrics by viewModel.prefetchedLyrics.collectWhilePlayerActive()
     val nextStageSong = stageUiState.autoMixNextMetadata()
     val stagePlatformContext = LocalPlatformContext.current
@@ -864,6 +875,7 @@ internal fun LyricsStageScreen(
                     if (showIncomingLyricsPreview) {
                         StageIncomingLyricsPreview(
                             entries = latchedIncomingLyrics,
+                            incomingPositionMs = matchedIncomingClock?.positionMs ?: 0L,
                             incomingTitle = autoMixHandoff.incomingTitle,
                             incomingArtists = autoMixHandoff.incomingArtists,
                             showTranslations = showTranslations,
@@ -1267,6 +1279,7 @@ internal fun LyricsStageScreen(
                                 if (showIncomingLyricsPreview) {
                                     StageIncomingLyricsPreview(
                                         entries = latchedIncomingLyrics,
+                                        incomingPositionMs = matchedIncomingClock?.positionMs ?: 0L,
                                         incomingTitle = autoMixHandoff.incomingTitle,
                                         incomingArtists = autoMixHandoff.incomingArtists,
                                         showTranslations = portraitShowTranslations,
@@ -1352,13 +1365,14 @@ internal fun LyricsStageScreen(
                         ) {
                             AppleMusicProgressDock(
                                 viewModel = viewModel,
-                                duration = duration,
-                                positionMs = stagePositionMs.longValue,
+                                duration = visibleIncomingClock?.durationMs ?: duration,
+                                positionMs = visibleIncomingClock?.positionMs ?: stagePositionMs.longValue,
+                                overridePositionMs = visibleIncomingClock?.positionMs,
                                 isPlaying = isPlaying,
                                 isLive = isLive,
                                 isCasting = isCasting,
-                                canSeek = canControlPlayback && !isLive,
-                                songId = songId,
+                                canSeek = canControlPlayback && !isLive && visibleIncomingClock == null,
+                                songId = visibleIncomingClock?.songId ?: songId,
                                 ink = portraitText,
                                 isAutoMixing = isAutoMixing,
                                 onAutoMixClick = onShowAutoMixEditor?.takeIf { Settings.shared.autoMixEnabled },
@@ -1618,12 +1632,13 @@ internal fun LyricsStageScreen(
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 PlayerProgressSlider(
                                     viewModel = viewModel,
-                                    duration = duration,
+                                    duration = visibleIncomingClock?.durationMs ?: duration,
+                                    positionMs = visibleIncomingClock?.positionMs,
                                     isPlaying = isPlaying,
                                     textBackgroundColor = splitText,
-                                    canSeek = canControlPlayback && !isLive,
+                                    canSeek = canControlPlayback && !isLive && visibleIncomingClock == null,
                                     isCasting = isCasting,
-                                    songId = songId,
+                                    songId = visibleIncomingClock?.songId ?: songId,
                                     isLive = isLive,
                                     progressColor = Color.White,
                                     showTimers = false,
@@ -1633,7 +1648,7 @@ internal fun LyricsStageScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
-                                        text = formatDuration(stagePositionMs.longValue),
+                                        text = formatDuration(visibleIncomingClock?.positionMs ?: stagePositionMs.longValue),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = splitText.copy(alpha = 0.8f),
                                     )
@@ -1674,7 +1689,10 @@ internal fun LyricsStageScreen(
                                         }
                                     }
                                     Text(
-                                        text = "-" + formatDuration((duration - stagePositionMs.longValue).coerceAtLeast(0L)),
+                                        text = "-" + formatDuration(
+                                            ((visibleIncomingClock?.durationMs ?: duration) -
+                                                (visibleIncomingClock?.positionMs ?: stagePositionMs.longValue)).coerceAtLeast(0L),
+                                        ),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = splitText.copy(alpha = 0.8f),
                                     )
@@ -1870,6 +1888,7 @@ internal fun LyricsStageScreen(
                                     if (showIncomingLyricsPreview) {
                                         StageIncomingLyricsPreview(
                                             entries = latchedIncomingLyrics,
+                                            incomingPositionMs = matchedIncomingClock?.positionMs ?: 0L,
                                             incomingTitle = autoMixHandoff.incomingTitle,
                                             incomingArtists = autoMixHandoff.incomingArtists,
                                             showTranslations = splitShowTranslations,
@@ -3783,6 +3802,7 @@ private fun normalizeStageTone(
 @Composable
 private fun StageIncomingLyricsPreview(
     entries: List<LyricsEntry>,
+    incomingPositionMs: Long,
     incomingTitle: String?,
     incomingArtists: String?,
     showTranslations: Boolean,
@@ -3794,8 +3814,10 @@ private fun StageIncomingLyricsPreview(
     lineHeightSp: Float = 38f,
 ) {
     val previewLines =
-        remember(entries) {
-            entries.asSequence().filter(::stageIsSingable).take(4).toList()
+        remember(entries, incomingPositionMs / 250L) {
+            val singable = entries.filter(::stageIsSingable)
+            val current = singable.indexOfLast { it.time <= incomingPositionMs }.coerceAtLeast(0)
+            singable.drop(current).take(4)
         }
     val alignment = if (centered) Alignment.CenterHorizontally else Alignment.Start
     val textAlign = if (centered) TextAlign.Center else TextAlign.Start
@@ -3806,9 +3828,9 @@ private fun StageIncomingLyricsPreview(
     ) {
         if (previewLines.isNotEmpty()) {
             val firstTime = previewLines.first().time
-            if (firstTime >= STAGE_INTRO_DOTS_MIN_MS) {
+            if (firstTime >= STAGE_INTRO_DOTS_MIN_MS && incomingPositionMs < firstTime) {
                 LyricsThreeDotsIndicator(
-                    progress = { 0.18f },
+                    progress = { (incomingPositionMs.toFloat() / firstTime).coerceIn(0f, 1f) },
                     isPlaying = isPlaying,
                     color = Color.White.copy(alpha = 0.85f),
                     dotSize = 11.dp,

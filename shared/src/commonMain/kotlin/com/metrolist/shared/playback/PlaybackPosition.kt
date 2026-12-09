@@ -1,5 +1,8 @@
 package com.metrolist.shared.playback
 
+internal fun smoothPlaybackPosition(previous: Long, next: Long, backwardSeek: Boolean): Long =
+    if (!backwardSeek && next < previous && previous - next <= 250L) previous else next
+
 fun interpolatePlaybackPosition(
     sampledPositionMs: Long,
     elapsedRealtimeMs: Long,

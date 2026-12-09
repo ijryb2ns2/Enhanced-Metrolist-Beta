@@ -1334,6 +1334,17 @@ fun PlayerScreen(
 
     val autoMixHandoff = rememberAutoMixMetadataHandoff(uiState)
     val autoMixHandoffEase = FastOutSlowInEasing.transform(autoMixHandoff.incomingAlpha.coerceIn(0f, 1f))
+    val autoMixIncomingClockFlow = remember(playerConnection) {
+        playerConnection?.autoMixIncomingClock
+            ?.map { clock -> clock?.copy(positionMs = clock.positionMs / 200L * 200L) }
+            ?.distinctUntilChanged()
+    }
+    val autoMixIncomingClock by autoMixIncomingClockFlow?.collectAsState(initial = playerConnection?.autoMixIncomingClock?.value)
+        ?: remember { mutableStateOf(null) }
+    val visibleAutoMixClock = autoMixIncomingClock?.takeIf {
+        !isAutoMixPreviewing && !uiState.isLyricsVisible && autoMixHandoffEase >= 0.5f &&
+            it.songId == autoMixHandoff.incomingSongId && it.songId != currentSong?.id && it.durationMs > 0L
+    }
     val showUnexpandedAutoMixHandoff =
         autoMixHandoff.hasIncoming && autoMixHandoff.incomingSongId != currentSong?.id
     val prefetchedNextLyrics by viewModel.prefetchedLyrics.collectWhilePlayerActive()
@@ -2730,12 +2741,18 @@ fun PlayerScreen(
                                                         }
                                                     val incomingLine =
                                                         if (showUnexpandedAutoMixHandoff) {
-                                                            prefetchedNextLyrics
-                                                                ?.takeIf { it.songId == autoMixHandoff.incomingSongId }
-                                                                ?.entries
-                                                                ?.firstOrNull { it.text.isNotBlank() }
-                                                                ?.text
-                                                                ?: autoMixHandoff.incomingTitle
+                                                            val incomingEntries =
+                                                                prefetchedNextLyrics
+                                                                    ?.takeIf { it.songId == autoMixHandoff.incomingSongId }
+                                                                    ?.entries.orEmpty()
+                                                            val incomingPosition =
+                                                                autoMixIncomingClock
+                                                                    ?.takeIf { it.songId == autoMixHandoff.incomingSongId }
+                                                                    ?.positionMs ?: 0L
+                                                            (incomingEntries.lastOrNull {
+                                                                it.text.isNotBlank() && it.time <= incomingPosition
+                                                            } ?: incomingEntries.firstOrNull { it.text.isNotBlank() })
+                                                                ?.text ?: autoMixHandoff.incomingTitle
                                                         } else {
                                                             null
                                                         }
@@ -3418,14 +3435,16 @@ fun PlayerScreen(
                                             Spacer(modifier = Modifier.height(if (isCompactApplePortrait) 10.dp else 14.dp))
                                             AppleMusicProgressDock(
                                                 viewModel = viewModel,
-                                                duration = duration,
-                                                positionMs = transitionPositionMs ?: livePortraitPosition,
-                                                overridePositionMs = transitionPositionMs,
+                                                duration = visibleAutoMixClock?.durationMs ?: duration,
+                                                positionMs =
+                                                    visibleAutoMixClock?.positionMs ?: transitionPositionMs ?: livePortraitPosition,
+                                                overridePositionMs = visibleAutoMixClock?.positionMs ?: transitionPositionMs,
                                                 isPlaying = isPlaying,
                                                 isLive = uiState.isLive || playbackResource?.isLive == true,
                                                 isCasting = castState.isConnected,
-                                                canSeek = !isListenTogetherGuest && transitionPositionMs == null,
-                                                songId = currentSong?.id,
+                                                canSeek =
+                                                    !isListenTogetherGuest && transitionPositionMs == null && visibleAutoMixClock == null,
+                                                songId = visibleAutoMixClock?.songId ?: currentSong?.id,
                                                 ink = applePortraitInk,
                                                 isAutoMixing = portraitIsAutoMixing,
                                                 onAutoMixClick =
@@ -3441,13 +3460,14 @@ fun PlayerScreen(
                                             Spacer(modifier = Modifier.height(12.dp))
                                             PlayerProgressSlider(
                                                 viewModel = viewModel,
-                                                duration = duration,
-                                                positionMs = transitionPositionMs,
+                                                duration = visibleAutoMixClock?.durationMs ?: duration,
+                                                positionMs = visibleAutoMixClock?.positionMs ?: transitionPositionMs,
                                                 isPlaying = isPlaying,
                                                 textBackgroundColor = textBackgroundColor,
-                                                canSeek = !isListenTogetherGuest && transitionPositionMs == null,
+                                                canSeek =
+                                                    !isListenTogetherGuest && transitionPositionMs == null && visibleAutoMixClock == null,
                                                 isCasting = castState.isConnected,
-                                                songId = currentSong?.id,
+                                                songId = visibleAutoMixClock?.songId ?: currentSong?.id,
                                                 progressColor = textBackgroundColor.takeIf { playerType == PlayerType.CLASSIC },
                                                 isLive = uiState.isLive || playbackResource?.isLive == true,
                                             )
