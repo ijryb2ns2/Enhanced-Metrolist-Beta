@@ -483,6 +483,7 @@ private fun ArtistScreenContent(
         val isWide = widthBreakpoint >= AdaptiveWidthBreakpoint.EXPANDED
         val isMedium = widthBreakpoint == AdaptiveWidthBreakpoint.MEDIUM
         val isIpad = LocalAppDeviceType.current == AppDeviceType.IPAD
+        val isIphone = LocalAppDeviceType.current == AppDeviceType.IPHONE
         // Phones show the whole square profile picture; tablets/wide layouts show a taller portrait-safe hero.
         val squareHeader = !isWide && !isMedium
         val headerImageHeight =
@@ -525,9 +526,14 @@ private fun ArtistScreenContent(
             )
         // The picture stays put while the list scrolls; the page content slides up over it.
         ArtistHeaderImage(
-            imageUrl = if (squareHeader) artist.thumbnail ?: artist.banner else artist.banner ?: artist.thumbnail,
+            // Prefer the uncropped header image on iPhone, just as on iPad. The channel avatar
+            // can already be a server-side square crop that has lost members at either edge.
+            imageUrl =
+                if (squareHeader && !isIphone) artist.thumbnail ?: artist.banner else artist.banner ?: artist.thumbnail,
             square = squareHeader,
             fullBleed = isIpad,
+            preserveLandscapePhoto = isIphone && squareHeader,
+            fallbackImageUrl = artist.thumbnail.takeIf { isIphone && squareHeader },
             imageHeight = heroImageHeight,
             headerVideoLayer = headerVideoLayer,
             wordmark = if (heroActionsActive) artist.displayTitle else null,
@@ -1029,11 +1035,18 @@ private fun ArtistHeader(
 private fun artistSectionMaxWidth(): Dp =
     if (LocalAppDeviceType.current == AppDeviceType.IPAD) Dp.Unspecified else ContentMaxWidth
 
+internal fun shouldFitArtistHeroLandscape(
+    preserveLandscapePhoto: Boolean,
+    aspectRatio: Float?,
+): Boolean = preserveLandscapePhoto && aspectRatio != null && aspectRatio.isFinite() && aspectRatio > 1.1f
+
 @Composable
 private fun ArtistHeaderImage(
     imageUrl: String?,
     square: Boolean,
     fullBleed: Boolean = false,
+    preserveLandscapePhoto: Boolean = false,
+    fallbackImageUrl: String? = null,
     imageHeight: Dp,
     headerVideoLayer: (@Composable (Modifier) -> Unit)?,
     wordmark: String? = null,
@@ -1069,6 +1082,7 @@ private fun ArtistHeaderImage(
     // desktop ultra-wide layouts cap vertical crop magnification (<= 1.52x) on square/portrait artist photos
     // so they feather into BlurredArtworkBackground instead of cropping away heads and upper bodies.
     val resolvedAspectRatio = imageAspectRatio
+    val fitLandscapePhoto = shouldFitArtistHeroLandscape(preserveLandscapePhoto, resolvedAspectRatio)
     val foregroundMaxWidth =
         when {
             fullBleed -> Dp.Unspecified
@@ -1100,16 +1114,16 @@ private fun ArtistHeaderImage(
         ) {
             AsyncImage(
                 url = currentUrl,
-                previewUrl = previousUrl,
+                previewUrl = previousUrl ?: fallbackImageUrl,
                 modifier =
                     Modifier.fillMaxSize().graphicsLayer {
-                        scaleX = kenBurnsScale
-                        scaleY = kenBurnsScale
+                        scaleX = if (fitLandscapePhoto) 1f else kenBurnsScale
+                        scaleY = if (fitLandscapePhoto) 1f else kenBurnsScale
                         transformOrigin = TransformOrigin(0.5f, 0.08f)
                     },
-                contentScale = ContentScale.Crop,
-                alignment = imageAlignment,
-                portraitSafe = true,
+                contentScale = if (fitLandscapePhoto) ContentScale.Fit else ContentScale.Crop,
+                alignment = if (fitLandscapePhoto) Alignment.Center else imageAlignment,
+                portraitSafe = !fitLandscapePhoto,
                 onImageAspectRatio = { imageAspectRatio = it },
             )
         }
